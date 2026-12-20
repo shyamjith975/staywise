@@ -719,48 +719,69 @@ export default function ExistingTenantWizardModal() {
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
-      className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 font-sans overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 font-sans overflow-y-auto"
     >
-      <div className="w-full max-w-3xl bg-white border border-[#D2DDD7] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] my-auto animate-in fade-in zoom-in-95 duration-200">
+      <div className="w-full max-w-3xl bg-white border border-[#D2DDD7] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] my-auto animate-in fade-in zoom-in-95 duration-200">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E0E0] bg-[#ffffff]">
-          <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center">
+        <div className="flex items-start sm:items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E0E0E0] bg-[#ffffff] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 shrink-0 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center">
               <UserPlus className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-[#171717]">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-[#171717] leading-snug">
                 Onboard {activeCategoryKey === 'Commercial' ? 'Lessee & Partners' : activeCategoryKey === 'Warehouse' ? 'Operator & Partners' : activeCategoryKey === 'PG' ? 'PG Residents (Sharing)' : activeCategoryKey === 'Flat' ? 'Tenant & Roommates' : 'Lessee & Co-Lessees'}
               </h2>
-              <p className="text-[11px] text-[#666666]">{activeConfig.subtitle}</p>
+              <p className="text-[11px] text-[#666666] leading-snug mt-0.5">{activeConfig.subtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="h-8 w-8 rounded-full flex items-center justify-center text-[#666666] hover:text-[#171717] hover:bg-[#E8F0EC] transition cursor-pointer"
+            className="h-8 w-8 shrink-0 rounded-full flex items-center justify-center text-[#666666] hover:text-[#171717] hover:bg-[#E8F0EC] transition cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Dynamic Step Indicator */}
-        <div className="px-6 py-3 bg-[#E8F0EC] border-b border-[#E0E0E0] flex items-center justify-between text-xs">
-          <span className={`font-bold ${step >= 1 ? 'text-[#06110c]' : 'text-[#888888]'}`}>
-            1. {activeCategoryKey === 'Commercial' || activeCategoryKey === 'Warehouse' ? 'Lease & Partner Terms' : activeCategoryKey === 'PG' ? 'Room Sharing & Bed Terms' : 'Tenancy & Roommate Terms'}
-          </span>
-          <span className="text-[#888888]">→</span>
-          <span className={`font-bold ${step >= 2 ? 'text-[#06110c]' : 'text-[#888888]'}`}>
-            {partyCount > 1 ? activeConfig.step2Title : '2. Send Invite Link'}
-          </span>
-          <span className="text-[#888888]">→</span>
-          <span className={`font-bold ${step === 3 ? 'text-[#06110c]' : 'text-[#888888]'}`}>
-            3. Agreement &amp; Connected
-          </span>
+        <div className="px-4 sm:px-6 py-2.5 bg-[#E8F0EC] border-b border-[#E0E0E0] grid grid-cols-3 gap-2 items-center shrink-0">
+          {[
+            {
+              n: 1,
+              short: activeCategoryKey === 'Commercial' || activeCategoryKey === 'Warehouse' ? 'Lease Terms' : activeCategoryKey === 'PG' ? 'Sharing Terms' : 'Tenancy Terms',
+              full: activeCategoryKey === 'Commercial' || activeCategoryKey === 'Warehouse' ? '1. Lease & Partner Terms' : activeCategoryKey === 'PG' ? '1. Room Sharing & Bed Terms' : '1. Tenancy & Roommate Terms'
+            },
+            {
+              n: 2,
+              short: partyCount > 1 ? 'Invite Links' : 'Invite Link',
+              full: partyCount > 1 ? activeConfig.step2Title : '2. Send Invite Link'
+            },
+            {
+              n: 3,
+              short: 'Connected',
+              full: '3. Agreement & Connected'
+            }
+          ].map(s => (
+            <div
+              key={s.n}
+              className={`flex items-center justify-center sm:justify-start gap-1.5 text-center sm:text-left min-w-0 ${
+                step >= s.n ? 'text-[#06110c] font-bold' : 'text-[#888888] font-medium'
+              }`}
+            >
+              <span className={`h-5 w-5 shrink-0 rounded-full text-[10px] font-black flex items-center justify-center ${
+                step >= s.n ? 'bg-[#06110c] text-white' : 'bg-white text-[#888888] border border-[#D2DDD7]'
+              }`}>
+                {s.n}
+              </span>
+              <span className="text-[10px] sm:text-xs leading-tight truncate sm:hidden">{s.short}</span>
+              <span className="hidden sm:inline text-xs leading-tight truncate">{s.full.replace(/^\d+\.\s*/, '')}</span>
+            </div>
+          ))}
         </div>
 
         {/* Body Content */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-4 bg-[#ffffff]">
+        <div className="p-4 sm:p-6 overflow-y-auto overflow-x-hidden space-y-4 bg-[#ffffff]">
           {validationError && (
             <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in">
               <div className="flex items-center gap-2">
@@ -781,11 +802,11 @@ export default function ExistingTenantWizardModal() {
             <form onSubmit={handleSendInvite} className="space-y-4 text-xs">
               {/* 1. Tenancy Type Selection */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
                   <label className="block text-[#171717] font-bold">
-                    Tenancy Category (What type of property/lease?)
+                    Tenancy Category
                   </label>
-                  <span className="text-[10px] text-[#06110c] font-bold bg-[#E8F0EC] px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] text-[#06110c] font-bold bg-[#E8F0EC] px-2 py-0.5 rounded-full shrink-0">
                     Agreement auto-adapts
                   </span>
                 </div>
@@ -820,13 +841,13 @@ export default function ExistingTenantWizardModal() {
               </div>
 
               {/* 2. Property & Unit/Room Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[#171717] font-semibold block mb-1">Target Property</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div className="min-w-0">
+                  <label className="text-[#171717] font-semibold block mb-1.5">Target Property</label>
                   <select
                     value={formData.propertyId}
                     onChange={(e) => handlePropertyChange(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c] font-semibold"
+                    className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-semibold focus:outline-none focus:border-[#06110c]"
                   >
                     {ownerProperties.map(p => (
                       <option key={p.id} value={p.id}>
@@ -836,8 +857,8 @@ export default function ExistingTenantWizardModal() {
                   </select>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                     <label className="text-[#171717] font-semibold">
                       {activeConfig.unitFieldLabel} <span className="text-rose-600">*</span>
                     </label>
@@ -846,11 +867,11 @@ export default function ExistingTenantWizardModal() {
                     )}
                   </div>
                   {activeCategoryKey === 'PG' && selectedPropPgRooms.length > 0 ? (
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <select
                         value={selectedRoomObj?.roomNumber || ''}
                         onChange={(e) => handleSelectPgRoom(e.target.value)}
-                        className="flex-1 px-3 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] font-semibold focus:outline-none focus:border-[#06110c]"
+                        className="w-full sm:flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-semibold focus:outline-none focus:border-[#06110c]"
                       >
                         <option value="">Select PG room...</option>
                         {selectedPropPgRooms.map(r => {
@@ -871,7 +892,7 @@ export default function ExistingTenantWizardModal() {
                           setFormData({ ...formData, unitNumber: e.target.value });
                           clearFieldError('unitNumber');
                         }}
-                        className="w-24 px-2.5 py-2 rounded-xl border bg-white border-[#D2DDD7] text-[#171717] font-bold"
+                        className="w-full sm:w-24 min-w-0 h-10 px-3 rounded-xl border bg-white border-[#D2DDD7] text-[#171717] text-xs font-bold focus:outline-none focus:border-[#06110c]"
                       />
                     </div>
                   ) : (
@@ -883,7 +904,7 @@ export default function ExistingTenantWizardModal() {
                         setFormData({ ...formData, unitNumber: e.target.value });
                         clearFieldError('unitNumber');
                       }}
-                      className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
+                      className={`w-full min-w-0 h-10 px-3.5 rounded-xl border text-[#171717] text-xs placeholder-[#888888] focus:outline-none transition ${
                         fieldErrors.unitNumber
                           ? 'border-rose-500 bg-rose-50/20'
                           : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
@@ -895,21 +916,21 @@ export default function ExistingTenantWizardModal() {
 
               {/* 3. Dynamic Category-Aware Sharing / Partners / Roommates Selector */}
               <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2.5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
                     <label className="text-[#171717] font-bold text-xs flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-[#06110c]" />
+                      <Users className="h-3.5 w-3.5 text-[#06110c] shrink-0" />
                       <span>{activeConfig.structureHeading}</span>
                     </label>
-                    <p className="text-[10px] text-[#666666]">{activeConfig.structureHelper}</p>
+                    <p className="text-[10px] text-[#666666] mt-0.5 leading-snug">{activeConfig.structureHelper}</p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1 p-1 bg-white rounded-xl border border-[#D2DDD7]">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1 p-1 bg-white rounded-xl border border-[#D2DDD7] shrink-0">
                     {activeConfig.options.map(opt => (
                       <button
                         key={opt.count}
                         type="button"
                         onClick={() => applyPartyCount(opt.count)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                        className={`px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap text-center ${
                           partyCount === opt.count
                             ? 'bg-[#06110c] text-white shadow-2xs'
                             : 'text-[#666666] hover:text-[#171717] hover:bg-[#E8F0EC]/60'
@@ -950,35 +971,35 @@ export default function ExistingTenantWizardModal() {
                     <Briefcase className="h-3.5 w-3.5" />
                     <span>Business / Entity Lease Details</span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="text-[#171717] font-semibold block mb-1">Company / Firm Name</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                    <div className="sm:col-span-2 min-w-0">
+                      <label className="text-[#171717] font-semibold block mb-1.5">Company / Firm Name</label>
                       <input
                         type="text"
                         placeholder="e.g. BlueFin Capital LLP"
                         value={formData.companyName}
                         onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-[#171717] placeholder-[#888888]"
+                        className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-white border border-teal-200 text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-teal-600"
                       />
                     </div>
-                    <div>
-                      <label className="text-[#171717] font-semibold block mb-1">GSTIN (Optional)</label>
+                    <div className="min-w-0">
+                      <label className="text-[#171717] font-semibold block mb-1.5">GSTIN (Optional)</label>
                       <input
                         type="text"
                         placeholder="29ABCDE1234F1Z5"
                         value={formData.gstin}
                         onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-[#171717] font-mono placeholder-[#888888]"
+                        className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-white border border-teal-200 text-[#171717] text-xs font-mono placeholder-[#888888] focus:outline-none focus:border-teal-600"
                       />
                     </div>
-                    <div>
-                      <label className="text-[#171717] font-semibold block mb-1">Lock-in (Months)</label>
+                    <div className="min-w-0">
+                      <label className="text-[#171717] font-semibold block mb-1.5">Lock-in (Months)</label>
                       <input
                         type="number"
                         min={0}
                         value={formData.lockInMonths}
                         onChange={(e) => setFormData({ ...formData, lockInMonths: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-[#171717]"
+                        className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-white border border-teal-200 text-[#171717] text-xs focus:outline-none focus:border-teal-600"
                       />
                     </div>
                   </div>
@@ -1034,9 +1055,9 @@ export default function ExistingTenantWizardModal() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                       <label className="text-[#171717] font-semibold">Full Name <span className="text-rose-600">*</span></label>
                       {fieldErrors.name && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.name}</span>}
                     </div>
@@ -1045,13 +1066,13 @@ export default function ExistingTenantWizardModal() {
                       placeholder={activeConfig.namePlaceholder}
                       value={formData.name}
                       onChange={(e) => { setFormData({ ...formData, name: e.target.value }); clearFieldError('name'); }}
-                      className={`w-full px-3 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none ${
+                      className={`w-full min-w-0 h-10 px-3.5 rounded-xl border text-[#171717] text-xs placeholder-[#888888] focus:outline-none ${
                         fieldErrors.name ? 'border-rose-500 bg-rose-50/20' : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
                       }`}
                     />
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                       <label className="text-[#171717] font-semibold">Mobile <span className="text-rose-600">*</span></label>
                       {fieldErrors.phone && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.phone}</span>}
                     </div>
@@ -1060,13 +1081,13 @@ export default function ExistingTenantWizardModal() {
                       placeholder="+91 98470 XXXXX"
                       value={formData.phone}
                       onChange={(e) => { setFormData({ ...formData, phone: e.target.value }); clearFieldError('phone'); }}
-                      className={`w-full px-3 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none ${
+                      className={`w-full min-w-0 h-10 px-3.5 rounded-xl border text-[#171717] text-xs placeholder-[#888888] focus:outline-none ${
                         fieldErrors.phone ? 'border-rose-500 bg-rose-50/20' : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
                       }`}
                     />
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                       <label className="text-[#171717] font-semibold">Email <span className="text-rose-600">*</span></label>
                       {fieldErrors.email && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.email}</span>}
                     </div>
@@ -1075,7 +1096,7 @@ export default function ExistingTenantWizardModal() {
                       placeholder="party1@example.com"
                       value={formData.email}
                       onChange={(e) => { setFormData({ ...formData, email: e.target.value }); clearFieldError('email'); }}
-                      className={`w-full px-3 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none ${
+                      className={`w-full min-w-0 h-10 px-3.5 rounded-xl border text-[#171717] text-xs placeholder-[#888888] focus:outline-none ${
                         fieldErrors.email ? 'border-rose-500 bg-rose-50/20' : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
                       }`}
                     />
@@ -1213,9 +1234,9 @@ export default function ExistingTenantWizardModal() {
               )}
 
               {/* 7. Rent, Deposit & Optional CAM */}
-              <div className={`grid gap-3 ${activeConfig.showBusinessFields ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
+              <div className={`grid gap-3 items-end ${activeConfig.showBusinessFields ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                     <label className="text-[#171717] font-semibold">
                       {activeConfig.rentFieldLabel} <span className="text-rose-600">*</span>
                     </label>
@@ -1226,32 +1247,32 @@ export default function ExistingTenantWizardModal() {
                     placeholder="e.g. 24000"
                     value={formData.monthlyRent}
                     onChange={(e) => { setFormData({ ...formData, monthlyRent: e.target.value }); clearFieldError('monthlyRent'); }}
-                    className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none font-tabular ${
+                    className={`w-full min-w-0 h-10 px-3.5 rounded-xl border text-[#171717] text-xs placeholder-[#888888] focus:outline-none font-tabular ${
                       fieldErrors.monthlyRent ? 'border-rose-500 bg-rose-50/20' : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
                     }`}
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[#171717] font-semibold mb-1">{activeConfig.depositFieldLabel}</label>
+                <div className="min-w-0">
+                  <label className="block text-[#171717] font-semibold mb-1.5">{activeConfig.depositFieldLabel}</label>
                   <input
                     type="number"
                     placeholder="e.g. 48000"
                     value={formData.deposit}
                     onChange={(e) => setFormData({ ...formData, deposit: e.target.value })}
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] placeholder-[#888888] focus:outline-none focus:border-[#06110c] font-tabular"
+                    className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-[#06110c] font-tabular"
                   />
                 </div>
 
                 {activeConfig.showBusinessFields && (
-                  <div>
-                    <label className="block text-[#171717] font-semibold mb-1">Monthly CAM Charges (₹)</label>
+                  <div className="min-w-0">
+                    <label className="block text-[#171717] font-semibold mb-1.5">Monthly CAM Charges (₹)</label>
                     <input
                       type="number"
                       placeholder="e.g. 15000"
                       value={formData.camCharges}
                       onChange={(e) => setFormData({ ...formData, camCharges: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-xl bg-teal-50/60 border border-teal-200 text-[#171717] placeholder-[#888888] font-tabular"
+                      className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-teal-50/60 border border-teal-200 text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-teal-600 font-tabular"
                     />
                   </div>
                 )}
@@ -1306,14 +1327,14 @@ export default function ExistingTenantWizardModal() {
 
               {/* 9. PG Food & Mess Checkbox (ONLY for PG/Co-Living) */}
               {activeConfig.showFoodOption && (
-                <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="h-8 w-8 rounded-xl bg-white text-[#06110c] flex items-center justify-center">
+                <div className="p-3.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-8 w-8 shrink-0 rounded-xl bg-white text-[#06110c] flex items-center justify-center">
                       <Utensils className="h-4 w-4" />
                     </div>
-                    <div>
-                      <div className="font-bold text-[#171717] text-xs">Include PG Food &amp; Mess Subscription</div>
-                      <div className="text-[10px] text-[#666666]">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#171717] text-xs leading-snug">Include PG Food &amp; Mess Subscription</div>
+                      <div className="text-[10px] text-[#666666] leading-snug mt-0.5">
                         {formData.includeFood
                           ? 'Dining card active on resident portal (breakfast, lunch, dinner passes included)'
                           : 'Accommodation-only plan (no food charges included in agreement)'}
@@ -1324,37 +1345,37 @@ export default function ExistingTenantWizardModal() {
                     type="checkbox"
                     checked={formData.includeFood}
                     onChange={(e) => setFormData({ ...formData, includeFood: e.target.checked })}
-                    className="h-4 w-4 rounded accent-[#06110c] cursor-pointer"
+                    className="h-4 w-4 shrink-0 rounded accent-[#06110c] cursor-pointer"
                   />
                 </div>
               )}
 
-              {/* 10. Dates */}
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[#171717] font-semibold mb-1">Lease Start</label>
+              {/* 10. Dates (Mobile-first stacked layout with uniform iOS-safe height & width) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="min-w-0">
+                  <label className="block text-[#171717] font-semibold mb-1.5">Lease Start</label>
                   <input
                     type="date"
                     value={formData.leaseStart}
                     onChange={(e) => setFormData({ ...formData, leaseStart: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717]"
+                    className="block w-full min-w-0 max-w-full h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-medium appearance-none focus:outline-none focus:border-[#06110c]"
                   />
                 </div>
-                <div>
-                  <label className="block text-[#171717] font-semibold mb-1">Lease End</label>
+                <div className="min-w-0">
+                  <label className="block text-[#171717] font-semibold mb-1.5">Lease End</label>
                   <input
                     type="date"
                     value={formData.leaseEnd}
                     onChange={(e) => setFormData({ ...formData, leaseEnd: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717]"
+                    className="block w-full min-w-0 max-w-full h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-medium appearance-none focus:outline-none focus:border-[#06110c]"
                   />
                 </div>
-                <div>
-                  <label className="block text-[#171717] font-semibold mb-1">Rent Due Date</label>
+                <div className="min-w-0">
+                  <label className="block text-[#171717] font-semibold mb-1.5">Rent Due Date</label>
                   <select
                     value={formData.rentDueDate}
                     onChange={(e) => setFormData({ ...formData, rentDueDate: Number(e.target.value) })}
-                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717]"
+                    className="block w-full min-w-0 max-w-full h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-medium focus:outline-none focus:border-[#06110c]"
                   >
                     <option value={1}>1st of month</option>
                     <option value={5}>5th of month</option>
@@ -1425,56 +1446,58 @@ export default function ExistingTenantWizardModal() {
                         {party.sharePct}% • ₹{party.rent.toLocaleString('en-IN')}/mo
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                       <input
                         type="text"
                         readOnly
                         value={link}
-                        className="flex-1 px-3 py-2 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] text-xs select-all font-mono"
+                        className="w-full sm:flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] text-xs select-all font-mono"
                       />
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(party.key, link)}
-                        className="px-3 py-2 rounded-xl bg-[#06110c] text-white font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                        <span>{isCopied ? 'Copied' : 'Copy'}</span>
-                      </button>
-                      <a
-                        href={link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-2 rounded-xl bg-[#171717] text-white font-bold flex items-center gap-1"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Open</span>
-                      </a>
-                      <a
-                        href={`https://wa.me/?text=${encodeURIComponent(`Hi ${party.name}, here is your ${activeConfig.agreementTitle} onboarding link for ${targetProp?.name} (${formData.unitNumber}): ${link}`)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1"
-                      >
-                        <Share2 className="h-3.5 w-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(party.key, link)}
+                          className="flex-1 sm:flex-initial justify-center h-10 px-3 rounded-xl bg-[#06110c] text-white font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <a
+                          href={link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 sm:flex-initial justify-center h-10 px-3 rounded-xl bg-[#171717] text-white font-bold flex items-center gap-1"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Open</span>
+                        </a>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(`Hi ${party.name}, here is your ${activeConfig.agreementTitle} onboarding link for ${targetProp?.name} (${formData.unitNumber}): ${link}`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 sm:flex-initial justify-center h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                          <span>WhatsApp</span>
+                        </a>
+                      </div>
                     </div>
                   </div>
                 );
               })}
 
-              <div className="pt-2 flex items-center justify-between gap-3">
+              <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="px-4 py-2.5 rounded-2xl bg-[#E8F0EC] text-[#171717] hover:bg-[#D2DDD7] font-bold cursor-pointer"
+                  className="px-4 py-2.5 rounded-2xl bg-[#E8F0EC] text-[#171717] hover:bg-[#D2DDD7] font-bold cursor-pointer text-center"
                 >
                   Edit Terms
                 </button>
                 <button
                   type="button"
                   onClick={handleSimulateTenantAcceptance}
-                  className="flex-1 py-3 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-3 px-4 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold shadow-md transition flex items-center justify-center gap-2 cursor-pointer text-center"
                 >
                   <ShieldCheck className="h-4 w-4" />
                   <span>
