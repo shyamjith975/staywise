@@ -23,6 +23,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserAccount } from '../lib/db/database';
+import { generateLeaseAgreementDocument } from '../lib/lease/agreementGenerator';
 import { 
   generatePropertyId, 
   generateTenantId, 
@@ -324,8 +325,8 @@ interface AppStateContextType {
   setPropertyToEdit: (property: Property | null) => void;
   
   // Actions
-  addProperty: (property: Partial<Property>) => void;
-  updateProperty: (propertyId: string, updates: Partial<Property>) => void;
+  addProperty: (property: Partial<Property>) => Promise<{ success: boolean; error?: string }>;
+  updateProperty: (propertyId: string, updates: Partial<Property>) => Promise<{ success: boolean; error?: string }>;
   deleteProperty: (propertyId: string) => void;
   addExistingTenant: (tenantData: {
     name: string;
@@ -340,17 +341,32 @@ interface AppStateContextType {
     rentDueDate: number;
     tenancyType?: TenancyType;
     hasFood?: boolean;
-    roomSharing?: 'Single' | '2_Sharing' | '3_Sharing';
+    roomSharing?: string;
+    companyName?: string;
+    gstin?: string;
+    camCharges?: number;
+    lockInMonths?: number;
+    bedCode?: string;
     coTenant?: {
       name: string;
       phone: string;
       email: string;
       rentSharePercentage?: number;
+      bedCode?: string;
+      roleLabel?: string;
     };
+    coTenants?: Array<{
+      name: string;
+      phone: string;
+      email: string;
+      rentSharePercentage?: number;
+      bedCode?: string;
+      roleLabel?: string;
+    }>;
     aadhaarNumber?: string;
     panNumber?: string;
     documents?: any[];
-  }) => Promise<void>;
+  }) => Promise<{ success: boolean; error?: string }>;
   payInvoice: (invoiceId: string, method: 'UPI' | 'Bank Transfer' | 'Card' | 'Autopay' | 'FlexPay') => void;
   approveTicket: (ticketId: string) => void;
   createMaintenanceTicket: (ticket: Partial<MaintenanceTicket>) => void;
@@ -376,7 +392,7 @@ interface AppStateContextType {
 
   // Tenant Connections & Move-Out Lifecycle
   tenantConnectionRequests: TenantConnectionRequest[];
-  createTenantConnectionRequest: (req: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>) => void;
+  createTenantConnectionRequest: (req: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>) => Promise<{ success: boolean; error?: string }>;
   approveTenantConnectionRequest: (id: string) => void;
   rejectTenantConnectionRequest: (id: string) => void;
   requestTenantMoveOut: (requestId: string, details: { moveOutDate: string; moveOutReason: string }) => void;
@@ -548,6 +564,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const url = new URL(window.location.href);
       url.searchParams.set('view', activeView);
       url.searchParams.set('role', activeRole);
+      if (activeView !== 'settings') {
+        url.searchParams.delete('tab');
+      }
       if (activePortfolio && activePortfolio !== 'all') {
         url.searchParams.set('portfolio', activePortfolio);
       } else {
@@ -1116,7 +1135,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
   };
 
-  const addProperty = async (newPropData: Partial<Property>) => {
+  const addProperty = async (newPropData: Partial<Property>): Promise<{ success: boolean; error?: string }> => {
     const assignedOwnerId = newPropData.ownerId || currentUser.id || 'user-owner-vikram';
     const newPropId = newPropData.id || generatePropertyId();
     const newProp: Property = {
@@ -1138,8 +1157,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       status: 'VACANT',
       healthScore: 90,
       verificationStatus: 'PENDING',
-      submittedDocs: ['Title_Deed_Ownership_2026.pdf', 'Building_Permit_NOC.pdf', 'Fire_Safety_Certificate.pdf'],
+      submittedDocs: newPropData.submittedDocs || ['Title_Deed_Ownership_2026.pdf', 'Building_Permit_NOC.pdf', 'Fire_Safety_Certificate.pdf'],
       amenities: newPropData.amenities || ['Parking', 'Security'],
+      electricityDiscom: newPropData.electricityDiscom,
+      electricityTariffPerUnit: newPropData.electricityTariffPerUnit,
+      electricityBillingMode: newPropData.electricityBillingMode,
+      dgBackupRatePerUnit: newPropData.dgBackupRatePerUnit,
+      consumerNumber: newPropData.consumerNumber,
+      pgRoomsConfig: newPropData.pgRoomsConfig,
       units: []
     };
     
@@ -1147,7 +1172,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setProperties(prev => [newProp, ...prev.filter(p => p.id !== newProp.id)]);
     // CRITICAL: Reset activePortfolio to 'all' so new property is immediately visible in owner view
     setActivePortfolio('all');
-    addNotification('Property Submitted for Verification', `${newProp.name} has been added. Pending Admin document audit and approval.`, 'SYSTEM');
 
     // Persist to database via API
     try {
@@ -1161,13 +1185,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(newProp)
       });
       const data = await res.json();
-      if (data?.success && data?.data) {
-        setProperties(prev => [data.data, ...prev.filter(p => p.id !== newProp.id && p.id !== data.data.id)]);
+      if (!res.ok || !data?.success || !data?.data) {
+        // Roll back optimistic property on database/validation failure
+        setProperties(prev => prev.filter(p => p.id !== newProp.id));
+        const errMsg = data?.error || 'Failed to save property to database.';
+        addNotification('Property Save Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
       }
-      broadcastSync('PROPERTY_ADDED', newProp);
+
+      setProperties(prev => [data.data, ...prev.filter(p => p.id !== newProp.id && p.id !== data.data.id)]);
+      addNotification('Property Submitted for Verification', `${data.data.name} has been added to the database. Pending Admin audit.`, 'SYSTEM');
+      broadcastSync('PROPERTY_ADDED', data.data);
       await loadDatabaseData(undefined, true);
-    } catch (err) {
+      return { success: true };
+    } catch (err: any) {
       console.error('[API /api/properties] Persist failed:', err);
+      setProperties(prev => prev.filter(p => p.id !== newProp.id));
+      const errMsg = err?.message || 'Network error while saving property.';
+      addNotification('Property Save Failed', errMsg, 'SYSTEM');
+      return { success: false, error: errMsg };
     }
   };
 
@@ -1194,30 +1230,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const updateProperty = async (propertyId: string, updates: Partial<Property>) => {
+  const updateProperty = async (propertyId: string, updates: Partial<Property>): Promise<{ success: boolean; error?: string }> => {
+    const previousProperty = properties.find(p => p.id === propertyId);
     // Optimistic UI update
     setProperties(prev => prev.map(p => p.id === propertyId ? { ...p, ...updates } : p));
-
-    // Synchronize linked tenant rent & dues if expectedMonthlyRent changes
-    if (updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0) {
-      setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, monthlyRent: updates.expectedMonthlyRent! } : t));
-      setInvoices(prev => prev.map(inv => (inv.propertyId === propertyId && inv.status !== 'Paid') ? { 
-        ...inv, 
-        baseRent: updates.expectedMonthlyRent!, 
-        totalAmount: updates.expectedMonthlyRent! + (inv.camCharges || 0) + (inv.utilityCharges || 0) 
-      } : inv));
-    }
-    if (updates.name) {
-      setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, propertyName: updates.name! } : t));
-      setInvoices(prev => prev.map(inv => inv.propertyId === propertyId ? { ...inv, propertyName: updates.name! } : inv));
-    }
-
-    addNotification('Property Updated', `Property details updated and linked tenant dues synchronized.`, 'SYSTEM');
 
     // Persist to database via API
     try {
       const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
-      await fetch(`/api/properties/${propertyId}`, {
+      const res = await fetch(`/api/properties/${propertyId}`, {
         method: 'PUT',
         headers: { 
           'Content-Type': 'application/json',
@@ -1225,10 +1246,42 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         },
         body: JSON.stringify(updates)
       });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        if (previousProperty) {
+          setProperties(prev => prev.map(p => p.id === propertyId ? previousProperty : p));
+        }
+        const errMsg = data?.error || 'Failed to update property.';
+        addNotification('Property Update Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
+
+      // Synchronize linked tenant rent & dues if expectedMonthlyRent changes
+      if (updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0) {
+        setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, monthlyRent: updates.expectedMonthlyRent! } : t));
+        setInvoices(prev => prev.map(inv => (inv.propertyId === propertyId && inv.status !== 'Paid') ? { 
+          ...inv, 
+          baseRent: updates.expectedMonthlyRent!, 
+          totalAmount: updates.expectedMonthlyRent! + (inv.camCharges || 0) + (inv.utilityCharges || 0) 
+        } : inv));
+      }
+      if (updates.name) {
+        setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, propertyName: updates.name! } : t));
+        setInvoices(prev => prev.map(inv => inv.propertyId === propertyId ? { ...inv, propertyName: updates.name! } : inv));
+      }
+
+      addNotification('Property Updated', `Property details updated and linked tenant dues synchronized.`, 'SYSTEM');
       broadcastSync('PROPERTY_UPDATED', { propertyId, updates });
       await loadDatabaseData(undefined, true);
-    } catch (err) {
+      return { success: true };
+    } catch (err: any) {
       console.error('[API /api/properties/[id]] Update failed:', err);
+      if (previousProperty) {
+        setProperties(prev => prev.map(p => p.id === propertyId ? previousProperty : p));
+      }
+      const errMsg = err?.message || 'Network error updating property.';
+      addNotification('Property Update Failed', errMsg, 'SYSTEM');
+      return { success: false, error: errMsg };
     }
   };
 
@@ -1309,42 +1362,57 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     rentDueDate: number;
     tenancyType?: TenancyType;
     hasFood?: boolean;
-    roomSharing?: 'Single' | '2_Sharing' | '3_Sharing';
+    roomSharing?: string;
+    companyName?: string;
+    gstin?: string;
+    camCharges?: number;
+    lockInMonths?: number;
+    bedCode?: string;
     coTenant?: {
       name: string;
       phone: string;
       email: string;
       rentSharePercentage?: number;
+      bedCode?: string;
+      roleLabel?: string;
     };
+    coTenants?: Array<{
+      name: string;
+      phone: string;
+      email: string;
+      rentSharePercentage?: number;
+      bedCode?: string;
+      roleLabel?: string;
+    }>;
     aadhaarNumber?: string;
     panNumber?: string;
     documents?: any[];
-  }) => {
-    const isSharing = data.roomSharing === '2_Sharing' && Boolean(data.coTenant?.name);
-    const coRentSharePct = isSharing ? (data.coTenant?.rentSharePercentage || 50) : 0;
-    const primaryRentSharePct = isSharing ? (100 - coRentSharePct) : 100;
+  }): Promise<{ success: boolean; error?: string }> => {
+    const coList = (Array.isArray(data.coTenants) && data.coTenants.length > 0
+      ? data.coTenants
+      : data.coTenant?.name ? [data.coTenant] : []
+    ).filter(c => c && c.name && c.email);
+    const isSharing = coList.length > 0;
+    const partyCount = 1 + coList.length;
+    const coRentSharePct = isSharing ? (coList[0]?.rentSharePercentage || Math.floor(100 / partyCount)) : 0;
+    const totalCoPct = isSharing ? coList.reduce((acc, c) => acc + (c.rentSharePercentage || Math.floor(100 / partyCount)), 0) : 0;
+    const primaryRentSharePct = isSharing ? Math.max(0, 100 - totalCoPct) : 100;
 
     const primaryMonthlyRent = isSharing 
       ? Math.round((data.monthlyRent * primaryRentSharePct) / 100) 
       : data.monthlyRent;
-    const coMonthlyRent = isSharing 
-      ? (data.monthlyRent - primaryMonthlyRent) 
-      : 0;
-
     const primaryDeposit = isSharing 
       ? Math.round((data.deposit * primaryRentSharePct) / 100) 
       : data.deposit;
-    const coDeposit = isSharing 
-      ? (data.deposit - primaryDeposit) 
-      : 0;
 
     const tenantId = generateTenantId();
-    const coTenantId = isSharing ? generateTenantId() : undefined;
+    const coTenantIds = coList.map(() => generateTenantId());
+    const coTenantId = coTenantIds[0];
     const targetProp = properties.find(p => p.id === data.propertyId);
     if (!targetProp) {
       addNotification('Property Required', 'You must add at least one property before onboarding a tenant.', 'SYSTEM');
       setIsAddPropertyOpen(true);
-      return;
+      return { success: false, error: 'You must add at least one property before onboarding a tenant.' };
     }
     const propName = targetProp.name;
 
@@ -1368,31 +1436,43 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       emergencyContact: 'Family Primary Contact',
       tenancyType: data.tenancyType || 'Residential',
       hasFood: data.hasFood ?? false,
-      roomSharing: data.roomSharing || 'Single',
+      roomSharing: data.roomSharing || (isSharing ? `${partyCount}_Sharing` : 'Single'),
       coTenantId: coTenantId,
-      coTenantName: data.coTenant?.name,
-      coTenantPhone: data.coTenant?.phone,
-      coTenantEmail: data.coTenant?.email,
+      coTenantName: coList[0]?.name,
+      coTenantPhone: coList[0]?.phone,
+      coTenantEmail: coList[0]?.email,
       rentSharePercentage: primaryRentSharePct,
+      companyName: data.companyName,
+      gstin: data.gstin,
       aadhaarNumber: data.aadhaarNumber,
       panNumber: data.panNumber,
       documents: data.documents || []
     };
 
     const newTenantsList = [newTenant];
-    let newCoTenant: Tenant | undefined = undefined;
+    const newCoTenants: Tenant[] = [];
+    let allocRent = primaryMonthlyRent;
+    let allocDep = primaryDeposit;
 
-    if (isSharing && data.coTenant && coTenantId) {
-      newCoTenant = {
-        id: coTenantId,
-        name: data.coTenant.name,
-        phone: data.coTenant.phone,
-        email: data.coTenant.email,
+    for (let i = 0; i < coList.length; i++) {
+      const ct = coList[i];
+      const pct = ct.rentSharePercentage || Math.floor(100 / partyCount);
+      const isLast = i === coList.length - 1;
+      const rAmt = isLast ? Math.max(0, data.monthlyRent - allocRent) : Math.round((data.monthlyRent * pct) / 100);
+      const dAmt = isLast ? Math.max(0, data.deposit - allocDep) : Math.round((data.deposit * pct) / 100);
+      allocRent += rAmt;
+      allocDep += dAmt;
+
+      const createdCo: Tenant = {
+        id: coTenantIds[i],
+        name: ct.name,
+        phone: ct.phone,
+        email: ct.email,
         propertyId: data.propertyId,
         propertyName: propName,
         unitNumber: data.unitNumber,
-        monthlyRent: coMonthlyRent,
-        depositPaid: coDeposit,
+        monthlyRent: rAmt,
+        depositPaid: dAmt,
         leaseStart: data.leaseStart,
         leaseEnd: data.leaseEnd,
         rentDueDate: data.rentDueDate,
@@ -1400,27 +1480,32 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         reliabilityScore: 100,
         kycVerified: true,
         rewardsBalance: 500,
-        emergencyContact: `${data.name} (Roommate)`,
+        emergencyContact: `${data.name} (${ct.roleLabel || 'Co-Tenant'})`,
         tenancyType: data.tenancyType || 'Residential',
         hasFood: data.hasFood ?? false,
-        roomSharing: '2_Sharing',
+        roomSharing: data.roomSharing || `${partyCount}_Sharing`,
         coTenantId: tenantId,
         coTenantName: data.name,
         coTenantPhone: data.phone,
         coTenantEmail: data.email,
-        rentSharePercentage: coRentSharePct,
+        rentSharePercentage: pct,
+        companyName: data.companyName,
+        gstin: data.gstin,
         documents: []
       };
-      newTenantsList.push(newCoTenant);
+      newCoTenants.push(createdCo);
+      newTenantsList.push(createdCo);
     }
+    const newCoTenant = newCoTenants[0];
+    const coMonthlyRent = newCoTenant?.monthlyRent || 0;
 
     setTenants(prev => [...prev, ...newTenantsList]);
 
     // Update Property Unit status to OCCUPIED
     setProperties(prev => prev.map(p => {
       if (p.id === data.propertyId) {
-        const occupantNames = isSharing && data.coTenant 
-          ? `${data.name} & ${data.coTenant.name} (Sharing)` 
+        const occupantNames = isSharing
+          ? [data.name, ...coList.map(c => c.name)].join(', ') + ` (${data.roomSharing?.replace('_', ' ') || `${partyCount} Sharing`})`
           : data.name;
 
         const updatedUnits = p.units.map(u => {
@@ -1438,8 +1523,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         });
         return {
           ...p,
-          occupiedUnits: p.occupiedUnits + 1,
-          expectedMonthlyRent: p.expectedMonthlyRent + data.monthlyRent,
+          occupiedUnits: p.occupiedUnits + (isSharing ? partyCount : 1),
           units: updatedUnits
         };
       }
@@ -1464,34 +1548,33 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
     const invoicesToAdd = [newInvoice];
 
-    let coInvoice: RentInvoice | undefined = undefined;
-    if (isSharing && newCoTenant) {
-      coInvoice = {
-        id: generateInvoiceId(),
-        invoiceNumber: generateInvoiceNumber(),
-        tenantId: newCoTenant.id,
-        tenantName: newCoTenant.name,
-        propertyId: data.propertyId,
-        propertyName: propName,
-        unitNumber: data.unitNumber,
-        period: 'October 2026',
-        baseRent: coMonthlyRent,
-        totalAmount: coMonthlyRent,
-        paidAmount: 0,
-        dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
-        status: 'Due'
-      };
-      invoicesToAdd.push(coInvoice);
-    }
+    const coInvoices: RentInvoice[] = newCoTenants.map(ct => ({
+      id: generateInvoiceId(),
+      invoiceNumber: generateInvoiceNumber(),
+      tenantId: ct.id,
+      tenantName: ct.name,
+      propertyId: data.propertyId,
+      propertyName: propName,
+      unitNumber: data.unitNumber,
+      period: 'October 2026',
+      baseRent: ct.monthlyRent,
+      totalAmount: ct.monthlyRent,
+      paidAmount: 0,
+      dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
+      status: 'Due'
+    }));
+    invoicesToAdd.push(...coInvoices);
+    const coInvoice = coInvoices[0];
 
     setInvoices(prev => [...invoicesToAdd, ...prev]);
 
     // Record Security Deposit in double-entry ledger with collision-free ID
+    const allNamesLabel = isSharing ? [data.name, ...coList.map(c => c.name)].join(', ') : data.name;
     const ledgerEntry: LedgerEntry = {
       id: generateLedgerId(),
       timestamp: 'Just now',
-      description: isSharing && data.coTenant
-        ? `Security Deposit Onboarded (Dual Sharing) - Unit ${data.unitNumber} (${data.name} & ${data.coTenant.name})`
+      description: isSharing
+        ? `Security Deposit Onboarded (${partyCount}-Party ${data.tenancyType || 'Shared'}) - Unit ${data.unitNumber} (${allNamesLabel})`
         : `Security Deposit Onboarded - Unit ${data.unitNumber} (${data.name})`,
       type: 'CREDIT',
       amount: data.deposit,
@@ -1502,10 +1585,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
     setLedger(prev => [ledgerEntry, ...prev]);
 
-    const notifyMsg = isSharing && data.coTenant
-      ? `${data.name} and ${data.coTenant.name} have been onboarded as shared roommates in Unit ${data.unitNumber}.`
+    const notifyMsg = isSharing
+      ? `${allNamesLabel} have been onboarded into Unit ${data.unitNumber} (${data.roomSharing?.replace('_', ' ') || `${partyCount} Sharing`}).`
       : `${data.name} has accepted the digital onboarding invite for Unit ${data.unitNumber}.`;
     addNotification('Tenant Connected', notifyMsg, 'RENT');
+
+    // Suppress unused variable warnings
+    void coRentSharePct; void coMonthlyRent;
 
     // Authoritative API call to persist to SQLite database
     try {
@@ -1519,14 +1605,29 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(data)
       });
       const resJson = await res.json();
+      if (!res.ok || !resJson?.success) {
+        // Roll back optimistic tenant, invoices, and ledger entry
+        const coIdsSet = new Set(coTenantIds);
+        const coInvIdsSet = new Set(coInvoices.map(ci => ci.id));
+        setTenants(prev => prev.filter(t => t.id !== tenantId && !coIdsSet.has(t.id)));
+        setInvoices(prev => prev.filter(i => i.id !== newInvoice.id && !coInvIdsSet.has(i.id)));
+        setLedger(prev => prev.filter(l => l.id !== ledgerEntry.id));
+        const errMsg = resJson?.error || 'Failed to onboard tenant into database.';
+        addNotification('Tenant Onboarding Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
+
       if (resJson.success && resJson.data) {
         const d = resJson.data;
+        const coIdsSet = new Set(coTenantIds);
+        const coInvIdsSet = new Set(coInvoices.map(ci => ci.id));
         if (d.tenant) {
           setTenants(prev => {
-            const base = prev.filter(t => t.id !== tenantId && (!coTenantId || t.id !== coTenantId));
-            const list = [d.tenant, ...base];
-            if (d.coTenant) list.push(d.coTenant);
-            return list;
+            const base = prev.filter(t => t.id !== tenantId && !coIdsSet.has(t.id));
+            const extraCos = Array.isArray(d.coTenants) && d.coTenants.length > 0
+              ? d.coTenants
+              : (d.coTenant ? [d.coTenant] : []);
+            return [d.tenant, ...extraCos, ...base];
           });
         }
         if (d.property) {
@@ -1534,10 +1635,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         }
         if (d.invoice) {
           setInvoices(prev => {
-            const base = prev.filter(i => i.id !== newInvoice.id && (!coInvoice || i.id !== coInvoice.id));
-            const list = [d.invoice, ...base];
-            if (d.coInvoice) list.push(d.coInvoice);
-            return list;
+            const base = prev.filter(i => i.id !== newInvoice.id && !coInvIdsSet.has(i.id));
+            const extraInvs = Array.isArray(d.coInvoices) && d.coInvoices.length > 0
+              ? d.coInvoices
+              : (d.coInvoice ? [d.coInvoice] : []);
+            return [d.invoice, ...extraInvs, ...base];
           });
         }
         if (d.ledgerEntry) {
@@ -1546,8 +1648,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       broadcastSync('TENANT_ONBOARDED', { tenantId });
       await loadDatabaseData(undefined, true);
-    } catch (err) {
+      return { success: true };
+    } catch (err: any) {
       console.error('[API /api/tenants] Onboarding persist failed:', err);
+      setTenants(prev => prev.filter(t => t.id !== tenantId && (!coTenantId || t.id !== coTenantId)));
+      setInvoices(prev => prev.filter(i => i.id !== newInvoice.id && (!coInvoice || i.id !== coInvoice.id)));
+      setLedger(prev => prev.filter(l => l.id !== ledgerEntry.id));
+      const errMsg = err?.message || 'Network error while onboarding tenant.';
+      addNotification('Tenant Onboarding Failed', errMsg, 'SYSTEM');
+      return { success: false, error: errMsg };
     }
   };
 
@@ -1873,7 +1982,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     addNotification('Meal Plan Deleted', `Meal plan removed from mess operations.`, 'SYSTEM');
   };
 
-  const createTenantConnectionRequest = async (reqData: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>) => {
+  const createTenantConnectionRequest = async (reqData: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>): Promise<{ success: boolean; error?: string }> => {
     const newReq: TenantConnectionRequest = {
       ...reqData,
       id: `conn-${Date.now()}`,
@@ -1885,16 +1994,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
       return updated;
     });
-    addNotification('Connection Request Sent', `Your connection request for Unit ${reqData.unitNumber} with mandatory eKYC & verified docs was submitted. Awaiting owner approval.`, 'SYSTEM');
 
     try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
       const res = await fetch('/api/tenant-connections', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify(newReq)
       });
       const data = await res.json();
-      if (data?.success && data?.data) {
+      if (!res.ok || !data?.success) {
+        setTenantConnectionRequests(prev => prev.filter(r => r.id !== newReq.id));
+        const errMsg = data?.error || 'Failed to submit connection request.';
+        addNotification('Connection Request Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
+      addNotification('Connection Request Sent', `Your connection request for Unit ${reqData.unitNumber} with mandatory eKYC & verified docs was submitted. Awaiting owner approval.`, 'SYSTEM');
+      if (data?.data) {
         setTenantConnectionRequests(prev => {
           const updated = [data.data, ...prev.filter(r => r.id !== newReq.id && r.id !== data.data.id)];
           try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
@@ -1903,8 +2022,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       broadcastSync('CONNECTION_REQUEST_CREATED', newReq);
       await loadDatabaseData(undefined, true);
-    } catch (e) {
+      return { success: true };
+    } catch (e: any) {
       console.warn('[TenantConnection] SQLite sync error:', e);
+      return { success: false, error: e?.message || 'Network error creating connection request.' };
     }
   };
 
@@ -1940,6 +2061,36 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const existingDocs = Array.isArray(req.documents) ? req.documents : [];
+    const hasAgreementDoc = existingDocs.some((d: any) => d?.type === 'RENTAL_AGREEMENT');
+    const ownerUser = users.find(u => u.id === (req.ownerId || targetProp.ownerId)) || currentUser;
+    const autoAgreementDoc = hasAgreementDoc
+      ? null
+      : generateLeaseAgreementDocument({
+          tenantName: req.tenantName,
+          tenantEmail: req.tenantEmail,
+          tenantPhone: req.tenantPhone,
+          aadhaarNumber: req.aadhaarNumber,
+          panNumber: req.panNumber,
+          ownerName: ownerUser?.name || targetProp.portfolio || 'Verified Property Owner',
+          ownerEmail: ownerUser?.email || req.ownerEmail,
+          ownerId: ownerUser?.id || targetProp.ownerId,
+          propertyName: targetProp.name,
+          propertyAddress: targetProp.address,
+          propertyCity: targetProp.city,
+          unitNumber: req.unitNumber,
+          tenancyType: req.tenancyType || 'Residential',
+          monthlyRent: req.monthlyRent,
+          depositAmount: req.depositAmount || req.monthlyRent * 2,
+          depositScheme: 'STANDARD_ADVANCE',
+          leaseStartDate: req.leaseStartDate || '2026-10-01',
+          leaseEndDate: '2027-09-30',
+          rentDueDate: 5,
+          includeFoodPlan: req.tenancyType === 'PG' && Boolean(req.includeFoodPlan)
+        });
+    const finalDocs = autoAgreementDoc ? [...existingDocs, autoAgreementDoc] : existingDocs;
+    const agreementUrl = autoAgreementDoc?.agreementUrl || req.agreementUrl;
+
     const newTenant: Tenant = {
       id: `tenant-${Date.now()}`,
       userId: req.tenantUserId,
@@ -1950,8 +2101,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       propertyName: targetProp.name,
       unitNumber: req.unitNumber,
       monthlyRent: req.monthlyRent,
-      depositPaid: req.depositScheme === 'ZERO_DEPOSIT_PROTECT' ? 0 : (req.depositAmount || 0),
-      depositScheme: req.depositScheme || 'ZERO_DEPOSIT_PROTECT',
+      depositPaid: req.depositAmount || 0,
+      depositScheme: 'STANDARD_ADVANCE',
       leaseStart: req.leaseStartDate || '01 Oct 2026',
       leaseEnd: '30 Sep 2027',
       rentDueDate: 5,
@@ -1964,7 +2115,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       hasFood: req.tenancyType === 'PG' && Boolean(req.includeFoodPlan),
       aadhaarNumber: req.aadhaarNumber,
       panNumber: req.panNumber,
-      documents: req.documents || [],
+      documents: finalDocs,
       status: 'Active'
     };
 
@@ -1990,22 +2141,33 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setInvoices(prev => [newInvoice, ...prev]);
 
     setTenantConnectionRequests(prev => {
-      const updated = prev.map(r => r.id === id ? { ...r, status: 'APPROVED' as const } : r);
+      const updated = prev.map(r => r.id === id ? { ...r, status: 'APPROVED' as const, documents: finalDocs, agreementUrl } : r);
       try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
       return updated;
     });
 
-    addNotification('Tenant Connected', `${req.tenantName} is now officially connected with verified eKYC & Agreement to Unit ${req.unitNumber}.`, 'SYSTEM');
+    addNotification(
+      'Tenant Connected & Agreement Generated',
+      `${req.tenantName} is now connected to ${targetProp.name} (Unit ${req.unitNumber}) and the Digital Rental Agreement was generated automatically.`,
+      'SYSTEM'
+    );
 
     try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
       await fetch('/api/tenant-connections', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status: 'APPROVED' })
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({ id, status: 'APPROVED', agreementUrl })
       });
       await fetch('/api/tenants', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({
           userId: req.tenantUserId,
           name: newTenant.name,
@@ -2041,9 +2203,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
     addNotification('Request Declined', 'The tenant connection request has been declined.', 'SYSTEM');
     try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
       await fetch('/api/tenant-connections', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({ id, status: 'REJECTED' })
       });
     } catch (e) {}
@@ -2062,9 +2228,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
     addNotification('Move-Out Requested', 'Move-out inspection & deposit settlement requested. Awaiting owner verification.', 'RENT');
     try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
       await fetch('/api/tenant-connections', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({
           id: requestId,
           status: 'MOVE_OUT_PENDING',
@@ -2107,9 +2277,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     addNotification('Move-Out Verified', `Move-out verified for ${req.tenantName}. Tenant moved to Past Residents archive.`, 'RENT');
     try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
       await fetch('/api/tenant-connections', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({
           id: requestId,
           status: 'MOVED_OUT',
@@ -2574,35 +2748,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const applyForDepositProtect = async (appData: Partial<DepositProtectionApplication>): Promise<boolean> => {
-    try {
-      const res = await fetch('/api/deposit-protect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tenantId: currentUser?.id,
-          tenantName: currentUser?.name,
-          tenantEmail: currentUser?.email,
-          ...appData
-        })
-      });
-      const json = await res.json();
-      if (json.success && json.data) {
-        if (json.data.application) {
-          setDepositApplications(prev => [json.data.application, ...prev]);
-        }
-        if (json.data.contract) {
-          setProtectionContracts(prev => [json.data.contract, ...prev]);
-        }
-        addNotification('Deposit Protect Active! 🛡️', `Zero-Deposit Guarantee Policy #${json.data.contract?.policyNumber || 'ACTIVE'} generated!`, 'SYSTEM');
-        loadDatabaseData(undefined, true);
-        return true;
-      }
-      return false;
-    } catch (err) {
-      console.error('[applyForDepositProtect] Error:', err);
-      return false;
-    }
+  const applyForDepositProtect = async (_appData: Partial<DepositProtectionApplication>): Promise<boolean> => {
+    addNotification('Feature Disabled', 'Zero-Deposit Protect is currently disabled on this platform.', 'SYSTEM');
+    return false;
   };
 
   const submitConditionReport = async (reportData: Partial<PropertyConditionReport>): Promise<boolean> => {

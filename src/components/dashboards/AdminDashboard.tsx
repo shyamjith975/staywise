@@ -53,6 +53,7 @@ import {
 } from 'lucide-react';
 import { color } from '../../lib/colors';
 import CostControlCentre from '../modules/admin/CostControlCentre';
+import RentProtectHub from '../modules/rentprotect/RentProtectHub';
 
 export default function AdminDashboard() {
   const { 
@@ -73,7 +74,7 @@ export default function AdminDashboard() {
     users
   } = useAppState();
 
-  const [activeTab, setActiveTab] = useState<'OWNERS' | 'ANALYTICS' | 'MAINTENANCE_DISPUTES' | 'REFERRALS' | 'PROPERTIES' | 'LEDGER' | 'COST_CONTROL'>('OWNERS');
+  const [activeTab, setActiveTab] = useState<'OWNERS' | 'ANALYTICS' | 'MAINTENANCE_DISPUTES' | 'REFERRALS' | 'PROPERTIES' | 'LEDGER' | 'COST_CONTROL' | 'RENT_PROTECT'>('OWNERS');
   const [propertyFilter, setPropertyFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
   const [ticketFilter, setTicketFilter] = useState<'ALL' | 'DISPUTED' | 'EMERGENCY' | 'RESOLVED'>('ALL');
   const [selectedAuditDocs, setSelectedAuditDocs] = useState<{ name: string; docs: string[] } | null>(null);
@@ -452,6 +453,17 @@ export default function AdminDashboard() {
           <span className="h-5 px-1.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] flex items-center justify-center">
             Live
           </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('RENT_PROTECT')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition whitespace-nowrap ${
+            activeTab === 'RENT_PROTECT'
+              ? 'bg-[#06110c] text-white shadow-sm'
+              : 'text-[#666666] hover:text-[#171717]'
+          }`}
+        >
+          <ShieldCheck className="h-4 w-4 text-emerald-500" />
+          <span>Rent Protect</span>
         </button>
       </div>
 
@@ -1560,6 +1572,9 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+
+      {/* TAB: RENT PROTECT GOVERNANCE */}
+      {activeTab === 'RENT_PROTECT' && <RentProtectHub />}
 
       {/* MODAL: SUBMITTED DOCUMENTS AUDIT VIEWER */}
       {selectedAuditDocs && (

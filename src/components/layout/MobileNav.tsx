@@ -231,25 +231,6 @@ export default function MobileNav() {
                       </div>
                       <ChevronRight className={`h-4 w-4 ${activeView === 'rentflow' ? 'text-white' : 'text-slate-400'}`} />
                     </button>
-
-                    <button
-                      onClick={() => handleNavClick('deposit_protect')}
-                      className={`p-3 rounded-2xl text-left transition flex items-center justify-between border ${
-                        activeView === 'deposit_protect' 
-                          ? 'bg-[#171717] text-white border-[#171717]' 
-                          : 'bg-[#ffffff] text-slate-800 border-slate-200/80 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className={`h-8 w-8 rounded-xl flex items-center justify-center ${activeView === 'deposit_protect' ? 'bg-white/10 text-emerald-400' : 'bg-[#E8F0EC] text-[#06110c]'}`}>
-                          <ShieldCheck className="h-4 w-4 text-[#a31c1b]" />
-                        </div>
-                        <div>
-                          <div className="text-xs font-bold">Zero-Deposit Protect</div>
-                          <div className={`text-[10px] ${activeView === 'deposit_protect' ? 'text-slate-300' : 'text-slate-500'}`}>Institutional security guarantee</div>
-                        </div>
-                      </div>
-                    </button>
                   </div>
                 </div>
 
@@ -462,22 +443,6 @@ export default function MobileNav() {
                       <div>
                         <div className="text-xs font-bold">WisePoints Rewards</div>
                         <div className="text-[10px] text-slate-500">Rent points, merchant perks &amp; discounts</div>
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-slate-400" />
-                  </button>
-
-                  <button
-                    onClick={() => handleNavClick('deposit_protect')}
-                    className="p-3 rounded-2xl bg-[#ffffff] border border-slate-200 text-left hover:bg-white transition flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="h-8 w-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                        <ShieldCheck className="h-4 w-4 text-[#06110c]" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold">Zero-Deposit Protect</div>
-                        <div className="text-[10px] text-slate-500">Rent without large upfront security deposit</div>
                       </div>
                     </div>
                     <ChevronRight className="h-4 w-4 text-slate-400" />

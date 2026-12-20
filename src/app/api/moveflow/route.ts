@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../lib/db';
+import { invalidateBootstrapCache } from '../../../lib/cache/apiCache';
 
 export async function GET() {
   try {
@@ -15,6 +16,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const { id } = await req.json();
     const updated = await db.moveFlow.toggle(id);
+    invalidateBootstrapCache();
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     console.error('[API /api/moveflow] PATCH Error:', error);

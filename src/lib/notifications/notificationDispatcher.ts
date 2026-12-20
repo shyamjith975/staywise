@@ -185,13 +185,22 @@ export class NotificationDispatcher {
   public enqueue(payload: NotificationPayload): { enqueued: boolean; deliveryId: string; reason?: string } {
     const key = payload.idempotencyKey || `ntf_${payload.recipientId}_${payload.category}_${Date.now()}`;
 
-    // 1. Check idempotency deduplication window (24 hours)
+    // 1. Check idempotency deduplication window (both already-dispatched and pending queue)
     const existing = this.sentIdempotencyKeys.get(key);
     if (existing) {
       return {
         enqueued: false,
         deliveryId: existing.deliveryId,
         reason: 'IDEMPOTENT_DUPLICATE_SKIPPED: Notification with this key was already dispatched.'
+      };
+    }
+
+    const pendingJob = this.jobQueue.find(j => j.idempotencyKey === key);
+    if (pendingJob) {
+      return {
+        enqueued: false,
+        deliveryId: pendingJob.jobId,
+        reason: 'IDEMPOTENT_DUPLICATE_SKIPPED: Notification with this key is already queued.'
       };
     }
 

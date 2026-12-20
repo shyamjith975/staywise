@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../lib/db';
+import { invalidateBootstrapCache } from '../../../lib/cache/apiCache';
 
 export async function GET() {
   try {
@@ -16,6 +17,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { id, updates } = body;
     const updated = await db.disputes.update(id, updates);
+    invalidateBootstrapCache();
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     console.error('[API /api/disputes] POST Error:', error);

@@ -133,6 +133,25 @@ export interface PropertyUnit {
   bathrooms: number;
 }
 
+export type RoomSharingType =
+  | 'Single'
+  | '2-Sharing'
+  | '3-Sharing'
+  | '4-Sharing'
+  | '5-Sharing'
+  | '6-Sharing';
+
+export interface PGRoomConfigItem {
+  roomNumber: string;
+  floor: number;
+  sharingType: RoomSharingType;
+  rentPerBed: number;
+  depositPerBed: number;
+  ac?: boolean;
+  attachedBath?: boolean;
+  foodIncluded?: boolean;
+}
+
 export interface Property {
   id: string;
   ownerId?: string;
@@ -160,6 +179,7 @@ export interface Property {
   electricityBillingMode?: 'Sub-meter OCR' | 'Equal Split' | 'Included in Rent' | 'Direct DISCOM Pass-through';
   dgBackupRatePerUnit?: number;
   consumerNumber?: string;
+  pgRoomsConfig?: PGRoomConfigItem[];
 }
 
 export interface Tenant {
@@ -187,12 +207,14 @@ export interface Tenant {
   hasFood?: boolean;
   depositScheme?: 'ZERO_DEPOSIT_PROTECT' | 'STANDARD_ADVANCE';
   vacatedAt?: string;
-  roomSharing?: 'Single' | '2_Sharing' | '3_Sharing';
+  roomSharing?: string;
   coTenantId?: string;
   coTenantName?: string;
   coTenantPhone?: string;
   coTenantEmail?: string;
   rentSharePercentage?: number;
+  companyName?: string;
+  gstin?: string;
   aadhaarNumber?: string;
   panNumber?: string;
   documents?: { id: string; name: string; size?: string; date: string; type?: string; url?: string }[];
@@ -237,7 +259,7 @@ export interface LedgerEntry {
   account: string;
   entityType: 'RENT' | 'MAINTENANCE' | 'SECURITY_DEPOSIT' | 'SETTLEMENT';
   referenceId: string;
-  settlementStatus: 'PENDING' | 'CLEARED' | 'RECONCILED';
+  settlementStatus: 'PENDING' | 'CLEARED' | 'RECONCILED' | 'FLAGGED';
 }
 
 export type MaintenancePriority = 'Emergency' | 'High' | 'Medium' | 'Low';
@@ -412,9 +434,10 @@ export interface PGBed {
   id: string;
   bedCode: string;
   roomId: string;
+  propertyId?: string;
   roomNumber: string;
   floor: number;
-  sharingType: 'Single' | '2-Sharing' | '3-Sharing' | '4-Sharing';
+  sharingType: RoomSharingType | string;
   status: PGBedStatus;
   monthlyRent: number;
   deposit: number;
@@ -435,7 +458,7 @@ export interface PGRoom {
   propertyId: string;
   roomNumber: string;
   floor: number;
-  sharingType: 'Single' | '2-Sharing' | '3-Sharing' | '4-Sharing';
+  sharingType: RoomSharingType | string;
   beds: PGBed[];
   electricitySplitMethod: 'Equal' | 'Submeter' | 'Room-level';
   submeterReading?: number;
@@ -955,6 +978,19 @@ export interface ProtectionClaim {
   disputeReason?: string;
   settlementDate?: string;
   settlementTxnId?: string;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  ownerId: string;
+  tenantId: string;
+  propertyId?: string;
+  senderId: string;
+  senderRole: UserRole;
+  senderName: string;
+  message: string;
+  attachmentName?: string;
   createdAt: string;
 }
 

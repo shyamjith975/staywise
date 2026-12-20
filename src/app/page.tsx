@@ -58,7 +58,7 @@ import MoveFlowRetentionView from '../components/modules/moveflow/MoveFlowRetent
 import FindHomeView from '../components/modules/discovery/FindHomeView';
 import LandingPageView from '../components/landing/LandingPageView';
 import StaywiseRewardsHub from '../components/modules/rewards/StaywiseRewardsHub';
-import DepositProtectHub from '../components/modules/deposit/DepositProtectHub';
+import RentProtectHub from '../components/modules/rentprotect/RentProtectHub';
 
 function MainAppShell() {
   const { 
@@ -135,8 +135,8 @@ function MainAppShell() {
           return <RentFlowOverview />;
         case 'rewards':
           return <StaywiseRewardsHub />;
-        case 'deposit_protect':
-          return <DepositProtectHub />;
+        case 'rent_protect':
+          return <RentProtectHub />;
         case 'maintenance':
           return <MaintenanceList />;
         case 'ai':
@@ -171,8 +171,8 @@ function MainAppShell() {
           return <EstateHospitalityDashboard initialTab="STAFF" />;
         case 'pricing':
           return <EstateHospitalityDashboard initialTab="PRICING" />;
-        case 'deposit_protect':
-          return <DepositProtectHub />;
+        case 'rent_protect':
+          return <RentProtectHub />;
         case 'settings':
           return <EstateSettingsView />;
         case 'overview':
@@ -186,8 +186,8 @@ function MainAppShell() {
     // Dedicated Super Admin Governance Center
     if (activeRole === 'admin') {
       switch (activeView) {
-        case 'deposit_protect':
-          return <DepositProtectHub />;
+        case 'rent_protect':
+          return <RentProtectHub />;
         case 'properties':
           return <PropertyList />;
         case 'tenants':
@@ -230,8 +230,8 @@ function MainAppShell() {
         return <RentFlowOverview />;
       case 'rewards':
         return <StaywiseRewardsHub />;
-      case 'deposit_protect':
-        return <DepositProtectHub />;
+      case 'rent_protect':
+        return <RentProtectHub />;
       case 'maintenance':
         return <MaintenanceList />;
       case 'leads':

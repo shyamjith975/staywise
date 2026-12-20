@@ -57,7 +57,8 @@ import {
   ProtectionContract,
   PropertyConditionReport,
   ProtectionClaim,
-  ClaimStatus
+  ClaimStatus,
+  ChatMessage
 } from '../../types';
 import { SUBSCRIPTION_PLANS, calculateSubscriptionHash } from '../security/subscriptionCatalog';
 import { hashPassword, verifyPassword, isSha256 } from '../security/auth';
@@ -102,6 +103,7 @@ export interface UserAccount {
   ekycVerified?: boolean;
   aadhaarNumber?: string;
   panNumber?: string;
+  status?: 'ACTIVE' | 'SUSPENDED';
   createdAt: string;
 }
 
@@ -272,6 +274,29 @@ class DatabaseEngine {
   private syncRootDb(): void {
     // Automatically invalidate in-memory bootstrap cache on any database mutation
     invalidateBootstrapCache();
+  }
+
+  public getSqlite(): DatabaseSync {
+    return this.sqlite;
+  }
+
+  public syncCache(): void {
+    this.syncRootDb();
+  }
+
+  public withTransaction<T>(fn: () => T): T {
+    this.sqlite.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      this.sqlite.exec('COMMIT;');
+      this.syncRootDb();
+      return result;
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK;');
+      } catch (rbErr) {}
+      throw err;
+    }
   }
 
   private ensureSchema(): void {
@@ -883,6 +908,193 @@ class DatabaseEngine {
         created_at TEXT NOT NULL
       );
 
+      -- ==========================================
+      -- STAYWISE RENT PROTECT (3RD-PARTY GUARANTEE)
+      -- ==========================================
+      CREATE TABLE IF NOT EXISTS rent_protect_invitations (
+        id TEXT PRIMARY KEY,
+        token TEXT UNIQUE NOT NULL,
+        owner_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        unit_number TEXT NOT NULL,
+        tenant_name TEXT NOT NULL,
+        tenant_email TEXT NOT NULL,
+        tenant_phone TEXT,
+        monthly_rent REAL NOT NULL,
+        security_deposit REAL NOT NULL DEFAULT 0,
+        lease_duration_months INTEGER NOT NULL DEFAULT 12,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        accepted_by_user_id TEXT,
+        created_at TEXT NOT NULL,
+        accepted_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_applications (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        property_type TEXT NOT NULL,
+        unit_number TEXT NOT NULL,
+        monthly_rent REAL NOT NULL,
+        security_deposit REAL NOT NULL DEFAULT 0,
+        lease_start TEXT NOT NULL,
+        lease_end TEXT NOT NULL,
+        lease_duration_months INTEGER NOT NULL DEFAULT 12,
+        proposed_guarantee_months INTEGER NOT NULL DEFAULT 3,
+        max_cover_amount REAL NOT NULL,
+        consent_given INTEGER NOT NULL DEFAULT 0,
+        kyc_verified INTEGER NOT NULL DEFAULT 0,
+        partner_provider TEXT NOT NULL DEFAULT 'Sandbox Partner',
+        partner_environment TEXT NOT NULL DEFAULT 'sandbox',
+        partner_ref TEXT,
+        partner_decision TEXT,
+        partner_decision_locked INTEGER NOT NULL DEFAULT 0,
+        approval_expires_at TEXT,
+        additional_docs_requested TEXT,
+        rejection_reason TEXT,
+        status TEXT NOT NULL DEFAULT 'NEW',
+        idempotency_key TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_quotes (
+        id TEXT PRIMARY KEY,
+        application_id TEXT NOT NULL,
+        partner_provider TEXT NOT NULL,
+        fee_amount REAL NOT NULL,
+        coverage_limit REAL NOT NULL,
+        cover_months INTEGER NOT NULL,
+        expires_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        partner_quote_ref TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_payments (
+        id TEXT PRIMARY KEY,
+        application_id TEXT NOT NULL,
+        quote_id TEXT NOT NULL,
+        payer_user_id TEXT NOT NULL,
+        payer_role TEXT NOT NULL,
+        expected_amount REAL NOT NULL,
+        paid_amount REAL NOT NULL,
+        payment_method TEXT NOT NULL,
+        transaction_id TEXT UNIQUE,
+        idempotency_key TEXT UNIQUE,
+        status TEXT NOT NULL DEFAULT 'INITIATED',
+        reconciliation_status TEXT NOT NULL DEFAULT 'PENDING',
+        refund_status TEXT,
+        refund_txn_id TEXT,
+        flagged_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_guarantees (
+        id TEXT PRIMARY KEY,
+        application_id TEXT NOT NULL,
+        guarantee_number TEXT UNIQUE NOT NULL,
+        owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        unit_number TEXT NOT NULL,
+        monthly_rent REAL NOT NULL,
+        coverage_limit REAL NOT NULL,
+        cover_months INTEGER NOT NULL DEFAULT 3,
+        partner_provider TEXT NOT NULL,
+        partner_ref TEXT,
+        document_id TEXT,
+        start_date TEXT NOT NULL,
+        expiry_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING_ISSUANCE',
+        reassessment_required INTEGER NOT NULL DEFAULT 0,
+        renewal_status TEXT,
+        terminated_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_documents (
+        id TEXT PRIMARY KEY,
+        guarantee_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        storage_path TEXT NOT NULL,
+        verified_by_partner INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'VERIFIED',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_defaults (
+        id TEXT PRIMARY KEY,
+        guarantee_id TEXT NOT NULL,
+        invoice_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        amount_due REAL NOT NULL,
+        amount_paid REAL NOT NULL DEFAULT 0,
+        outstanding_amount REAL NOT NULL,
+        due_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'OVERDUE',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_claims (
+        id TEXT PRIMARY KEY,
+        guarantee_id TEXT NOT NULL,
+        default_id TEXT,
+        owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        claimed_amount REAL NOT NULL,
+        eligible_amount REAL NOT NULL,
+        excess_amount REAL NOT NULL DEFAULT 0,
+        approved_amount REAL NOT NULL DEFAULT 0,
+        rejected_amount REAL NOT NULL DEFAULT 0,
+        deductible REAL NOT NULL DEFAULT 0,
+        evidence_urls_json TEXT NOT NULL DEFAULT '[]',
+        description TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'SUBMITTED',
+        rejection_reason TEXT,
+        additional_docs_requested TEXT,
+        settlement_amount REAL,
+        settlement_txn_id TEXT,
+        settlement_date TEXT,
+        sla_deadline_at TEXT,
+        escalated_at TEXT,
+        partner_ref TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_webhooks (
+        id TEXT PRIMARY KEY,
+        event_id TEXT UNIQUE NOT NULL,
+        provider TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PROCESSED',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rent_protect_audit_logs (
+        id TEXT PRIMARY KEY,
+        actor_id TEXT NOT NULL,
+        actor_role TEXT NOT NULL,
+        action TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        details_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -903,6 +1115,19 @@ class DatabaseEngine {
         attempts INTEGER DEFAULT 0,
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS chat_messages (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        property_id TEXT,
+        sender_id TEXT NOT NULL,
+        sender_role TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        message TEXT NOT NULL,
+        attachment_name TEXT,
+        created_at TEXT NOT NULL
+      );
     `);
 
     // Automatic non-destructive schema migrations
@@ -918,6 +1143,8 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN rent_share_percentage INTEGER DEFAULT 100;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN aadhaar_number TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN pan_number TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN company_name TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN gstin TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN documents_json TEXT DEFAULT "[]";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN tenancy_type TEXT DEFAULT "PG";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN include_food_plan INTEGER DEFAULT 1;'); } catch (e) {}
@@ -937,6 +1164,7 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN ekyc_verified INTEGER DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN aadhaar_number TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN pan_number TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT "ACTIVE";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN electricity_discom TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN electricity_tariff_per_unit REAL;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN electricity_billing_mode TEXT;'); } catch (e) {}
@@ -992,7 +1220,8 @@ class DatabaseEngine {
       'CREATE INDEX IF NOT EXISTS idx_ledger_ref_type ON ledger(reference_id, type);',
       'CREATE INDEX IF NOT EXISTS idx_tenants_user_prop ON tenants(user_id, property_id);',
       'CREATE INDEX IF NOT EXISTS idx_contracts_tenant_status ON protection_contracts(tenant_id, status);',
-      'CREATE INDEX IF NOT EXISTS idx_rewards_ledger_user_created ON rewards_ledger(user_id, created_at);'
+      'CREATE INDEX IF NOT EXISTS idx_rewards_ledger_user_created ON rewards_ledger(user_id, created_at);',
+      'CREATE INDEX IF NOT EXISTS idx_chat_owner_tenant ON chat_messages(owner_id, tenant_id, created_at);'
     ];
 
     for (const sql of indexStatements) {
@@ -1238,6 +1467,7 @@ class DatabaseEngine {
         ekycVerified: Boolean(r.ekyc_verified || 0),
         aadhaarNumber: r.aadhaar_number || undefined,
         panNumber: r.pan_number || undefined,
+        status: (r.status as any) || 'ACTIVE',
         createdAt: r.created_at
       }));
     },
@@ -1265,6 +1495,7 @@ class DatabaseEngine {
         ekycVerified: Boolean(row.ekyc_verified || 0),
         aadhaarNumber: row.aadhaar_number || undefined,
         panNumber: row.pan_number || undefined,
+        status: (row.status as any) || 'ACTIVE',
         createdAt: row.created_at
       };
       DatabaseEngine.userEmailCache.set(cleanEmail, { user, cachedAt: now });
@@ -1294,6 +1525,7 @@ class DatabaseEngine {
         ekycVerified: Boolean(row.ekyc_verified || 0),
         aadhaarNumber: row.aadhaar_number || undefined,
         panNumber: row.pan_number || undefined,
+        status: (row.status as any) || 'ACTIVE',
         createdAt: row.created_at
       };
       DatabaseEngine.userCache.set(id, { user, cachedAt: now });
@@ -1333,11 +1565,18 @@ class DatabaseEngine {
         ekycVerified: Boolean(row.ekyc_verified || 0),
         aadhaarNumber: row.aadhaar_number || undefined,
         panNumber: row.pan_number || undefined,
+        status: (row.status as any) || 'ACTIVE',
         createdAt: row.created_at
       };
     },
     setTwoFactor: async (userId: string, enabled: boolean): Promise<boolean> => {
       const res = this.sqlite.prepare('UPDATE users SET two_factor_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, userId);
+      this.syncRootDb();
+      DatabaseEngine.invalidateUserCache(userId);
+      return (res as any).changes > 0;
+    },
+    setStatus: async (userId: string, status: 'ACTIVE' | 'SUSPENDED'): Promise<boolean> => {
+      const res = this.sqlite.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, userId);
       this.syncRootDb();
       DatabaseEngine.invalidateUserCache(userId);
       return (res as any).changes > 0;
@@ -1840,12 +2079,25 @@ class DatabaseEngine {
         );
       }
 
-      // Auto-generate PG rooms and beds if property is PG/Hostel
-      if (payload.type === 'PG' || payload.type === 'Hostel' || payload.type === 'Co-living') {
+      // Auto-generate PG rooms and beds if property is PG/Hostel/Co-living
+      const isPgType = (t?: string) => {
+        const l = (t || '').toLowerCase();
+        return l.includes('pg') || l.includes('hostel') || l.includes('co-living') || l.includes('coliving') || l.includes('dorm') || l.includes('student housing') || l.includes('working-professional');
+      };
+      const bedsPerSharing = (s?: string) => {
+        if (!s) return 2;
+        const m = String(s).match(/(\d+)/);
+        if (m) return Math.min(8, Math.max(1, parseInt(m[1], 10)));
+        if (String(s).toLowerCase().includes('single')) return 1;
+        if (String(s).toLowerCase().includes('triple')) return 3;
+        if (String(s).toLowerCase().includes('quad')) return 4;
+        return 2;
+      };
+      if (isPgType(payload.type)) {
         try {
           const insertPgRoom = this.sqlite.prepare(`
-            INSERT OR REPLACE INTO pg_rooms (id, property_id, room_number, floor, sharing_type, room_rent_total)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO pg_rooms (id, property_id, room_number, floor, sharing_type, room_rent_total, electricity_split_method, submeter_reading)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           `);
           const insertPgBed = this.sqlite.prepare(`
             INSERT OR REPLACE INTO pg_beds (
@@ -1854,20 +2106,62 @@ class DatabaseEngine {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
 
-          const roomsCount = Math.max(1, Math.ceil(unitCount / 2));
-          for (let rIdx = 1; rIdx <= roomsCount; rIdx++) {
-            const floor = Math.ceil(rIdx / 4);
-            const roomNum = `${floor}0${((rIdx - 1) % 4) + 1}`;
-            const roomId = `pg-r-${id}-${roomNum}`;
-            insertPgRoom.run(roomId, id, roomNum, floor, 'Double Sharing', rentPerUnit * 2);
+          const roomConfigs = Array.isArray((payload as any).pgRoomsConfig) && (payload as any).pgRoomsConfig.length > 0
+            ? (payload as any).pgRoomsConfig
+            : null;
 
-            for (let bIdx = 0; bIdx < 2; bIdx++) {
-              const bedCode = `${roomNum}-${String.fromCharCode(65 + bIdx)}`;
-              const bedId = `bed-${id}-${bedCode.toLowerCase()}`;
-              insertPgBed.run(
-                bedId, bedCode, roomId, roomNum, floor, 'Double Sharing', 'Available',
-                rentPerUnit, rentPerUnit * 2, 1, 1, 1, 1, 1
-              );
+          if (roomConfigs) {
+            for (const rc of roomConfigs) {
+              const roomNum = String(rc.roomNumber || '101').trim();
+              const floor = Math.max(1, Number(rc.floor) || 1);
+              const sharingType = String(rc.sharingType || '2-Sharing');
+              const bedCount = bedsPerSharing(sharingType);
+              const rentPerBed = Math.max(500, Number(rc.rentPerBed) || rentPerUnit || 6500);
+              const depositPerBed = Math.max(0, rc.depositPerBed !== undefined ? Number(rc.depositPerBed) : rentPerBed * 2);
+              const roomId = `pg-r-${id}-${roomNum}`;
+              insertPgRoom.run(roomId, id, roomNum, floor, sharingType, rentPerBed * bedCount, 'Submeter', 0);
+
+              for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+                const bedCode = `${roomNum}-${String.fromCharCode(65 + bIdx)}`;
+                const bedId = `bed-${id}-${bedCode.toLowerCase()}`;
+                insertPgBed.run(
+                  bedId,
+                  bedCode,
+                  roomId,
+                  roomNum,
+                  floor,
+                  sharingType,
+                  'Available',
+                  rentPerBed,
+                  depositPerBed,
+                  rc.ac === false ? 0 : 1,
+                  rc.attachedBath === false ? 0 : 1,
+                  rc.foodIncluded === false ? 0 : 1,
+                  1,
+                  1
+                );
+              }
+            }
+          } else {
+            const roomsCount = Math.max(1, Math.ceil(unitCount / 2));
+            let remainingBeds = unitCount;
+            for (let rIdx = 1; rIdx <= roomsCount; rIdx++) {
+              const floor = Math.ceil(rIdx / 4);
+              const roomNum = `${floor}0${((rIdx - 1) % 4) + 1}`;
+              const roomId = `pg-r-${id}-${roomNum}`;
+              const bedCount = Math.min(2, Math.max(1, remainingBeds));
+              remainingBeds -= bedCount;
+              const sharingLabel = bedCount === 1 ? 'Single' : '2-Sharing';
+              insertPgRoom.run(roomId, id, roomNum, floor, sharingLabel, rentPerUnit * bedCount, 'Submeter', 0);
+
+              for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+                const bedCode = `${roomNum}-${String.fromCharCode(65 + bIdx)}`;
+                const bedId = `bed-${id}-${bedCode.toLowerCase()}`;
+                insertPgBed.run(
+                  bedId, bedCode, roomId, roomNum, floor, sharingLabel, 'Available',
+                  rentPerUnit, rentPerUnit * 2, 1, 1, 1, 1, 1
+                );
+              }
             }
           }
         } catch (e) {
@@ -1955,6 +2249,53 @@ class DatabaseEngine {
     verify: async (id: string, status: 'APPROVED' | 'REJECTED' = 'APPROVED'): Promise<Property | null> => {
       const propStatus = status === 'APPROVED' ? 'ACTIVE' : 'UNDER_MAINTENANCE';
       this.sqlite.prepare('UPDATE properties SET verification_status = ?, status = ? WHERE id = ?').run(status, propStatus, id);
+
+      // Ensure approved PG/Hostel/Co-Living properties always have pg_rooms & pg_beds entries
+      if (status === 'APPROVED') {
+        try {
+          const propRow = this.sqlite.prepare('SELECT id, type, total_units, expected_monthly_rent FROM properties WHERE id = ?').get(id) as any;
+          if (propRow) {
+            const tl = String(propRow.type || '').toLowerCase();
+            const isPg = tl.includes('pg') || tl.includes('hostel') || tl.includes('co-living') || tl.includes('coliving') || tl.includes('dorm');
+            if (isPg) {
+              const existingRooms = this.sqlite.prepare('SELECT COUNT(*) as c FROM pg_rooms WHERE property_id = ?').get(id) as any;
+              if (!existingRooms || Number(existingRooms.c) === 0) {
+                const unitCount = Math.max(1, Number(propRow.total_units) || 1);
+                const rentPerBed = Math.max(500, Math.round((Number(propRow.expected_monthly_rent) || 10000) / unitCount));
+                const insertPgRoom = this.sqlite.prepare(`
+                  INSERT OR REPLACE INTO pg_rooms (id, property_id, room_number, floor, sharing_type, room_rent_total, electricity_split_method, submeter_reading)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                `);
+                const insertPgBed = this.sqlite.prepare(`
+                  INSERT OR REPLACE INTO pg_beds (
+                    id, bed_code, room_id, room_number, floor, sharing_type, status,
+                    monthly_rent, deposit, ac, attached_bath, food_included, wifi_included, laundry_included
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `);
+                const roomsCount = Math.max(1, Math.ceil(unitCount / 2));
+                let remainingBeds = unitCount;
+                for (let rIdx = 1; rIdx <= roomsCount; rIdx++) {
+                  const floor = Math.ceil(rIdx / 4);
+                  const roomNum = `${floor}0${((rIdx - 1) % 4) + 1}`;
+                  const roomId = `pg-r-${id}-${roomNum}`;
+                  const bedCount = Math.min(2, Math.max(1, remainingBeds));
+                  remainingBeds -= bedCount;
+                  const sharingLabel = bedCount === 1 ? 'Single' : '2-Sharing';
+                  insertPgRoom.run(roomId, id, roomNum, floor, sharingLabel, rentPerBed * bedCount, 'Submeter', 0);
+                  for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+                    const bedCode = `${roomNum}-${String.fromCharCode(65 + bIdx)}`;
+                    const bedId = `bed-${id}-${bedCode.toLowerCase()}`;
+                    insertPgBed.run(bedId, bedCode, roomId, roomNum, floor, sharingLabel, 'Available', rentPerBed, rentPerBed * 2, 1, 1, 1, 1, 1);
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('[DB] Failed to ensure PG rooms on verify:', e);
+        }
+      }
+
       this.syncRootDb();
       return this.properties.findById(id);
     },
@@ -2028,6 +2369,8 @@ class DatabaseEngine {
         rentSharePercentage: r.rent_share_percentage ?? 100,
         aadhaarNumber: r.aadhaar_number || undefined,
         panNumber: r.pan_number || undefined,
+        companyName: r.company_name || undefined,
+        gstin: r.gstin || undefined,
         status: (r.status as any) || 'Active',
         vacatedAt: r.vacated_at || undefined,
         depositScheme: (r.deposit_scheme as any) || undefined,
@@ -2068,6 +2411,8 @@ class DatabaseEngine {
         rentSharePercentage: row.rent_share_percentage ?? 100,
         aadhaarNumber: row.aadhaar_number || undefined,
         panNumber: row.pan_number || undefined,
+        companyName: row.company_name || undefined,
+        gstin: row.gstin || undefined,
         status: (row.status as any) || 'Active',
         vacatedAt: row.vacated_at || undefined,
         depositScheme: (row.deposit_scheme as any) || undefined,
@@ -2083,8 +2428,8 @@ class DatabaseEngine {
           monthly_rent, deposit_paid, lease_start, lease_end, rent_due_date, salary_date,
           autopay_active, reliability_score, kyc_verified, rewards_balance, emergency_contact,
           tenancy_type, has_food, room_sharing, co_tenant_id, co_tenant_name, co_tenant_phone,
-          co_tenant_email, rent_share_percentage, aadhaar_number, pan_number, status, vacated_at, deposit_scheme, documents_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          co_tenant_email, rent_share_percentage, aadhaar_number, pan_number, company_name, gstin, status, vacated_at, deposit_scheme, documents_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       insert.run(
@@ -2117,6 +2462,8 @@ class DatabaseEngine {
         tenant.rentSharePercentage ?? 100,
         sb(tenant.aadhaarNumber, null),
         sb(tenant.panNumber, null),
+        sb(tenant.companyName, null),
+        sb(tenant.gstin, null),
         tenant.status || 'Active',
         sb((tenant as any).vacatedAt, null),
         sb(tenant.depositScheme, null),
@@ -2150,22 +2497,37 @@ class DatabaseEngine {
       password?: string;
       tenancyType?: TenancyType;
       hasFood?: boolean;
-      roomSharing?: 'Single' | '2_Sharing' | '3_Sharing';
+      roomSharing?: string;
+      companyName?: string;
+      gstin?: string;
+      bedCode?: string;
       coTenant?: {
         name: string;
         phone: string;
         email: string;
         rentSharePercentage?: number;
+        bedCode?: string;
+        roleLabel?: string;
       };
+      coTenants?: Array<{
+        name: string;
+        phone: string;
+        email: string;
+        rentSharePercentage?: number;
+        bedCode?: string;
+        roleLabel?: string;
+      }>;
       aadhaarNumber?: string;
       panNumber?: string;
       documents?: any[];
     }): Promise<{ 
       tenant: Tenant; 
       coTenant?: Tenant;
+      coTenants?: Tenant[];
       property: Property | null; 
       invoice: RentInvoice; 
       coInvoice?: RentInvoice;
+      coInvoices?: RentInvoice[];
       ledgerEntry: LedgerEntry; 
       user: UserAccount 
     }> => {
@@ -2182,23 +2544,35 @@ class DatabaseEngine {
       const resolvedPropertyId = prop ? prop.id : (data.propertyId || 'prop-beach-road');
       const propName = prop ? prop.name : 'Staywise Residency';
 
-      const isSharing = data.roomSharing === '2_Sharing' && Boolean(data.coTenant?.name);
-      const coRentSharePct = isSharing ? (data.coTenant?.rentSharePercentage || 50) : 0;
-      const primaryRentSharePct = isSharing ? (100 - coRentSharePct) : 100;
+      // Normalize coTenants list (supports 2, 3, 4+ roommates/partners + backward compat with single coTenant)
+      const incomingCoTenants = (Array.isArray(data.coTenants) && data.coTenants.length > 0
+        ? data.coTenants
+        : data.coTenant?.name ? [data.coTenant] : []
+      ).filter(c => c && c.name && c.email);
+
+      const isSharing = incomingCoTenants.length > 0;
+      const partyCount = 1 + incomingCoTenants.length;
+      const rawCoShares = incomingCoTenants.map(c => Number(c.rentSharePercentage) || Math.floor(100 / partyCount));
+      const coShareSum = rawCoShares.reduce((a, b) => a + b, 0);
+      const primaryRentSharePct = isSharing ? Math.max(0, 100 - coShareSum) : 100;
 
       const primaryMonthlyRent = isSharing 
         ? Math.round((data.monthlyRent * primaryRentSharePct) / 100) 
         : data.monthlyRent;
-      const coMonthlyRent = isSharing 
-        ? (data.monthlyRent - primaryMonthlyRent) 
-        : 0;
-
       const primaryDeposit = isSharing 
         ? Math.round((data.deposit * primaryRentSharePct) / 100) 
         : data.deposit;
-      const coDeposit = isSharing 
-        ? (data.deposit - primaryDeposit) 
-        : 0;
+
+      const tTypeLower = String(data.tenancyType || prop?.type || 'Residential').toLowerCase();
+      const roleDescriptor = tTypeLower.includes('commercial') || tTypeLower.includes('office')
+        ? 'Business Partner / Co-Lessee'
+        : tTypeLower.includes('warehouse') || tTypeLower.includes('industrial')
+        ? 'Joint Operator'
+        : tTypeLower.includes('pg') || tTypeLower.includes('hostel') || tTypeLower.includes('co-living')
+        ? 'Shared Roommate'
+        : tTypeLower.includes('villa') || tTypeLower.includes('estate')
+        ? 'Co-Lessee'
+        : 'Roommate / Co-Tenant';
 
       // 1. Ensure Primary Tenant User Account
       let user = data.userId ? await this.users.findById(data.userId) : null;
@@ -2219,27 +2593,37 @@ class DatabaseEngine {
           phone: data.phone
         });
       }
+      if (data.aadhaarNumber || data.panNumber) {
+        await this.users.updateEkyc(user.id, {
+          aadhaarNumber: data.aadhaarNumber,
+          panNumber: data.panNumber,
+          ekycVerified: true
+        });
+      }
 
-      const coTenantId = isSharing ? generateTenantId() : undefined;
-      let coUser: UserAccount | null | undefined = undefined;
+      const firstCo = incomingCoTenants[0];
+      const coTenantIds = incomingCoTenants.map(() => generateTenantId());
+      const coTenantId = coTenantIds[0];
 
-      // 1b. If Co-Tenant Sharing, Ensure Co-Tenant User Account
-      if (isSharing && data.coTenant) {
-        coUser = (await this.users.findByEmail(data.coTenant.email)) || undefined;
-        if (!coUser) {
-          coUser = await this.users.create({
+      // 1b. Ensure User Accounts for ALL Co-Tenants / Partners / Roommates
+      const coUsers: (UserAccount | undefined)[] = [];
+      for (const ct of incomingCoTenants) {
+        let existingCoUser = (await this.users.findByEmail(ct.email)) || undefined;
+        if (!existingCoUser) {
+          existingCoUser = await this.users.create({
             id: generateUserId('tenant'),
-            email: data.coTenant.email,
+            email: ct.email,
             password: 'Tenant@123',
-            name: data.coTenant.name,
+            name: ct.name,
             role: 'tenant',
             roleLabel: 'Tenant / Resident',
             avatar: '👩‍🎓',
-            title: `Co-Resident • Apt ${data.unitNumber}`,
-            description: `${propName} • Shared Room Lease Connected`,
-            phone: data.coTenant.phone
+            title: `${ct.roleLabel || roleDescriptor} • ${data.unitNumber}`,
+            description: `${propName} • Shared Lease Connected`,
+            phone: ct.phone
           });
         }
+        coUsers.push(existingCoUser);
       }
 
       // 2. Create Primary Tenant Record
@@ -2264,32 +2648,46 @@ class DatabaseEngine {
         emergencyContact: 'Family Primary Contact',
         tenancyType: data.tenancyType || 'Residential',
         hasFood: data.hasFood ?? false,
-        roomSharing: data.roomSharing || 'Single',
+        roomSharing: data.roomSharing || (isSharing ? `${partyCount}_Sharing` : 'Single'),
         coTenantId: coTenantId,
-        coTenantName: data.coTenant?.name,
-        coTenantPhone: data.coTenant?.phone,
-        coTenantEmail: data.coTenant?.email,
+        coTenantName: firstCo?.name,
+        coTenantPhone: firstCo?.phone,
+        coTenantEmail: firstCo?.email,
         rentSharePercentage: primaryRentSharePct,
+        companyName: data.companyName,
+        gstin: data.gstin,
         aadhaarNumber: data.aadhaarNumber,
         panNumber: data.panNumber,
         documents: data.documents || []
       };
       await this.tenants.create(newTenant);
 
-      // 2b. Create Co-Tenant Record if Sharing
-      let newCoTenant: Tenant | undefined = undefined;
-      if (isSharing && data.coTenant && coTenantId && coUser) {
-        newCoTenant = {
-          id: coTenantId,
-          userId: coUser.id,
-          name: data.coTenant.name,
-          email: data.coTenant.email,
-          phone: data.coTenant.phone,
+      // 2b. Create ALL Co-Tenant / Partner / Roommate Records
+      const newCoTenants: Tenant[] = [];
+      let allocatedRentSum = primaryMonthlyRent;
+      let allocatedDepositSum = primaryDeposit;
+      for (let i = 0; i < incomingCoTenants.length; i++) {
+        const ct = incomingCoTenants[i];
+        const ctId = coTenantIds[i];
+        const ctUser = coUsers[i];
+        const pct = rawCoShares[i];
+        const isLast = i === incomingCoTenants.length - 1;
+        const ctRent = isLast ? Math.max(0, data.monthlyRent - allocatedRentSum) : Math.round((data.monthlyRent * pct) / 100);
+        const ctDeposit = isLast ? Math.max(0, data.deposit - allocatedDepositSum) : Math.round((data.deposit * pct) / 100);
+        allocatedRentSum += ctRent;
+        allocatedDepositSum += ctDeposit;
+
+        const createdCo: Tenant = {
+          id: ctId,
+          userId: ctUser?.id,
+          name: ct.name,
+          email: ct.email,
+          phone: ct.phone,
           propertyId: resolvedPropertyId,
           propertyName: propName,
           unitNumber: data.unitNumber,
-          monthlyRent: coMonthlyRent,
-          depositPaid: coDeposit,
+          monthlyRent: ctRent,
+          depositPaid: ctDeposit,
           leaseStart: data.leaseStart,
           leaseEnd: data.leaseEnd,
           rentDueDate: data.rentDueDate || 5,
@@ -2297,28 +2695,67 @@ class DatabaseEngine {
           reliabilityScore: 100,
           kycVerified: true,
           rewardsBalance: 500,
-          emergencyContact: `${data.name} (Roommate)`,
+          emergencyContact: `${data.name} (${ct.roleLabel || roleDescriptor})`,
           tenancyType: data.tenancyType || 'Residential',
           hasFood: data.hasFood ?? false,
-          roomSharing: '2_Sharing',
+          roomSharing: data.roomSharing || `${partyCount}_Sharing`,
           coTenantId: tenantId,
           coTenantName: data.name,
           coTenantPhone: data.phone,
           coTenantEmail: data.email,
-          rentSharePercentage: coRentSharePct,
+          rentSharePercentage: pct,
+          companyName: data.companyName,
+          gstin: data.gstin,
           documents: []
         };
-        await this.tenants.create(newCoTenant);
+        await this.tenants.create(createdCo);
+        newCoTenants.push(createdCo);
+      }
+      const newCoTenant = newCoTenants[0];
+
+      // 3. Update Property Unit, PG Beds & Metrics
+      const allOccupantNames = isSharing
+        ? [data.name, ...incomingCoTenants.map(c => c.name)].join(', ') + ` (${data.roomSharing?.replace('_', ' ') || `${partyCount} Sharing`})`
+        : data.name;
+
+      // 3a. Sync PG bed occupancy if matching pg_rooms / pg_beds exist for this property
+      let updatedPgBedsCount = 0;
+      try {
+        const cleanRoomNum = String(data.unitNumber || '').replace(/^room\s*/i, '').trim();
+        const pgRoom = this.sqlite.prepare(
+          'SELECT id, room_number FROM pg_rooms WHERE property_id = ? AND (LOWER(room_number) = LOWER(?) OR LOWER(room_number) = LOWER(?)) LIMIT 1'
+        ).get(resolvedPropertyId, data.unitNumber, cleanRoomNum) as any;
+
+        if (pgRoom) {
+          const allParties = [
+            { id: tenantId, name: data.name, phone: data.phone, bedCode: data.bedCode },
+            ...newCoTenants.map((ct, idx) => ({ id: ct.id, name: ct.name, phone: ct.phone, bedCode: incomingCoTenants[idx]?.bedCode }))
+          ];
+          for (const party of allParties) {
+            let bedRow: any = null;
+            if (party.bedCode) {
+              bedRow = this.sqlite.prepare('SELECT id FROM pg_beds WHERE room_id = ? AND LOWER(bed_code) = LOWER(?) LIMIT 1').get(pgRoom.id, party.bedCode);
+            }
+            if (!bedRow) {
+              bedRow = this.sqlite.prepare("SELECT id FROM pg_beds WHERE room_id = ? AND status = 'Available' ORDER BY bed_code ASC LIMIT 1").get(pgRoom.id);
+            }
+            if (bedRow) {
+              this.sqlite.prepare(
+                "UPDATE pg_beds SET status = 'Occupied', tenant_id = ?, tenant_name = ?, tenant_phone = ? WHERE id = ?"
+              ).run(party.id, party.name, party.phone || null, bedRow.id);
+              updatedPgBedsCount++;
+            }
+          }
+        }
+      } catch (bedErr) {
+        console.warn('[DB] Failed to update PG bed occupancy on onboard:', bedErr);
       }
 
-      // 3. Update Property Unit & Metrics
       if (prop) {
-        const occupantNames = isSharing && data.coTenant 
-          ? `${data.name} & ${data.coTenant.name} (Sharing)` 
-          : data.name;
+        const occupantNames = allOccupantNames;
 
         // Upsert or update unit
-        const existingUnit = this.sqlite.prepare('SELECT id FROM property_units WHERE property_id = ? AND unit_number = ?').get(data.propertyId, data.unitNumber) as any;
+        const existingUnit = this.sqlite.prepare('SELECT id FROM property_units WHERE property_id = ? AND unit_number = ?').get(resolvedPropertyId, data.unitNumber) as any;
         if (existingUnit) {
           this.sqlite.prepare(`
             UPDATE property_units SET
@@ -2337,11 +2774,11 @@ class DatabaseEngine {
               status, current_tenant_id, current_tenant_name, lease_end, area_sq_ft, bedrooms, bathrooms
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
-            `unit-${data.propertyId}-${data.unitNumber}`,
-            data.propertyId,
+            `unit-${resolvedPropertyId}-${data.unitNumber}`,
+            resolvedPropertyId,
             data.unitNumber,
             1,
-            isSharing ? 'Shared Residential Suite' : 'Standard Residential',
+            isSharing ? `${roleDescriptor} Suite` : (data.tenancyType || 'Standard Residential'),
             data.monthlyRent,
             data.deposit,
             'OCCUPIED',
@@ -2354,14 +2791,24 @@ class DatabaseEngine {
           );
         }
 
-        // Increment property occupancy
-        this.sqlite.prepare(`
-          UPDATE properties SET
-            occupied_units = occupied_units + 1,
-            expected_monthly_rent = expected_monthly_rent + ?,
-            status = 'ACTIVE'
-          WHERE id = ?
-        `).run(data.monthlyRent, data.propertyId);
+        // Increment property occupancy (avoid inflating expected_monthly_rent for PGs with pre-configured bed rents)
+        const occIncrement = Math.max(1, updatedPgBedsCount || partyCount);
+        if (updatedPgBedsCount > 0) {
+          this.sqlite.prepare(`
+            UPDATE properties SET
+              occupied_units = occupied_units + ?,
+              status = 'ACTIVE'
+            WHERE id = ?
+          `).run(occIncrement, resolvedPropertyId);
+        } else {
+          this.sqlite.prepare(`
+            UPDATE properties SET
+              occupied_units = occupied_units + 1,
+              expected_monthly_rent = expected_monthly_rent + ?,
+              status = 'ACTIVE'
+            WHERE id = ?
+          `).run(data.monthlyRent, resolvedPropertyId);
+        }
       }
 
       // 4. Generate Initial Rent Invoice for Primary Tenant
@@ -2370,7 +2817,7 @@ class DatabaseEngine {
         invoiceNumber: generateInvoiceNumber(),
         tenantId: tenantId,
         tenantName: data.name,
-        propertyId: data.propertyId,
+        propertyId: resolvedPropertyId,
         propertyName: propName,
         unitNumber: data.unitNumber,
         period: 'October 2026',
@@ -2382,31 +2829,33 @@ class DatabaseEngine {
       };
       await this.invoices.create(newInvoice);
 
-      // 4b. Generate Initial Rent Invoice for Co-Tenant if sharing
-      let coInvoice: RentInvoice | undefined = undefined;
-      if (isSharing && newCoTenant) {
-        coInvoice = {
+      // 4b. Generate Initial Rent Invoices for ALL Co-Tenants / Partners / Roommates
+      const coInvoices: RentInvoice[] = [];
+      for (const ct of newCoTenants) {
+        const ci: RentInvoice = {
           id: generateInvoiceId(),
           invoiceNumber: generateInvoiceNumber(),
-          tenantId: newCoTenant.id,
-          tenantName: newCoTenant.name,
-          propertyId: data.propertyId,
+          tenantId: ct.id,
+          tenantName: ct.name,
+          propertyId: resolvedPropertyId,
           propertyName: propName,
           unitNumber: data.unitNumber,
           period: 'October 2026',
-          baseRent: coMonthlyRent,
-          totalAmount: coMonthlyRent,
+          baseRent: ct.monthlyRent,
+          totalAmount: ct.monthlyRent,
           paidAmount: 0,
           dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
           status: 'Due'
         };
-        await this.invoices.create(coInvoice);
+        await this.invoices.create(ci);
+        coInvoices.push(ci);
       }
+      const coInvoice = coInvoices[0];
 
       // 5. Statutory Deposit Entry in Ledger
       const ledgerEntry = await this.ledger.create({
-        description: isSharing && data.coTenant
-          ? `Security Deposit Onboarded (Dual Sharing) - Unit ${data.unitNumber} (${data.name} & ${data.coTenant.name})`
+        description: isSharing
+          ? `Security Deposit Onboarded (${roleDescriptor}s • ${partyCount}-way) - Unit ${data.unitNumber} (${allOccupantNames})`
           : `Security Deposit Onboarded - Unit ${data.unitNumber} (${data.name})`,
         type: 'CREDIT',
         amount: data.deposit,
@@ -2417,13 +2866,15 @@ class DatabaseEngine {
       });
 
       this.syncRootDb();
-      const updatedProp = await this.properties.findById(data.propertyId);
+      const updatedProp = await this.properties.findById(resolvedPropertyId);
       return {
         tenant: newTenant,
         coTenant: newCoTenant,
+        coTenants: newCoTenants,
         property: updatedProp,
         invoice: newInvoice,
         coInvoice,
+        coInvoices,
         ledgerEntry,
         user
       };
@@ -2436,14 +2887,18 @@ class DatabaseEngine {
       try {
         this.sqlite.prepare(`
           UPDATE tenants SET
-            name = ?, email = ?, phone = ?,
+            user_id = ?, name = ?, email = ?, phone = ?,
             monthly_rent = ?, deposit_paid = ?,
             lease_start = ?, lease_end = ?,
             rent_due_date = ?, salary_date = ?,
-            autopay_active = ?, emergency_contact = ?,
+            autopay_active = ?, kyc_verified = ?, emergency_contact = ?,
+            room_sharing = ?, co_tenant_id = ?, co_tenant_name = ?,
+            co_tenant_phone = ?, co_tenant_email = ?, rent_share_percentage = ?,
+            aadhaar_number = ?, pan_number = ?, documents_json = ?,
             status = ?, vacated_at = ?
           WHERE id = ?
         `).run(
+          sb(merged.userId, null),
           merged.name,
           merged.email,
           merged.phone,
@@ -2454,7 +2909,17 @@ class DatabaseEngine {
           merged.rentDueDate,
           sb(merged.salaryDate, null),
           merged.autopayActive ? 1 : 0,
+          merged.kycVerified ? 1 : 0,
           merged.emergencyContact,
+          merged.roomSharing || 'Single',
+          sb(merged.coTenantId, null),
+          sb(merged.coTenantName, null),
+          sb(merged.coTenantPhone, null),
+          sb(merged.coTenantEmail, null),
+          merged.rentSharePercentage ?? 100,
+          sb(merged.aadhaarNumber, null),
+          sb(merged.panNumber, null),
+          merged.documents ? JSON.stringify(merged.documents) : '[]',
           merged.status || 'Active',
           sb((merged as any).vacatedAt, null),
           id
@@ -2653,8 +3118,9 @@ class DatabaseEngine {
     pay: async (
       id: string,
       paymentMethod: 'UPI' | 'Bank Transfer' | 'Card' | 'Autopay' | 'FlexPay',
-      amount?: number
-    ): Promise<{ invoice: RentInvoice; ledgerEntry: LedgerEntry } | null> => {
+      amount?: number,
+      options?: { allowPartial?: boolean }
+    ): Promise<{ invoice: RentInvoice; ledgerEntry: LedgerEntry; outstandingBalance: number } | null> => {
       const inv = await this.invoices.findById(id);
       if (!inv) return null;
 
@@ -2662,53 +3128,79 @@ class DatabaseEngine {
         throw new Error('ALREADY_PAID');
       }
 
-      const authoritativeDue = inv.totalAmount - (inv.paidAmount || 0);
+      const authoritativeDue = Math.max(0, inv.totalAmount - (inv.paidAmount || 0));
+      const allowPartial = Boolean(options?.allowPartial);
+
       if (amount !== undefined && amount !== null) {
-        if (Math.abs(amount - authoritativeDue) > 0.01 && Math.abs(amount - inv.totalAmount) > 0.01) {
+        if (amount <= 0 || amount > authoritativeDue + 0.01) {
+          throw new Error('PRICE_TAMPERING_DETECTED');
+        }
+        if (!allowPartial && Math.abs(amount - authoritativeDue) > 0.01 && Math.abs(amount - inv.totalAmount) > 0.01) {
           throw new Error('PRICE_TAMPERING_DETECTED');
         }
       }
 
-      const payAmount = authoritativeDue > 0 ? authoritativeDue : inv.totalAmount;
+      const payAmount = (allowPartial && amount !== undefined && amount !== null)
+        ? Number(amount)
+        : (authoritativeDue > 0 ? authoritativeDue : inv.totalAmount);
+      const newPaidAmount = Math.min(inv.totalAmount, (inv.paidAmount || 0) + payAmount);
+      const outstandingBalance = Math.max(0, inv.totalAmount - newPaidAmount);
+      const nextStatus = outstandingBalance <= 0.01 ? 'Paid' : 'Partially Paid';
       const paidDate = new Date().toISOString().split('T')[0];
       const txnId = `TXN-STAY-${Date.now()}`;
+      const ledgerId = generateLedgerId();
+      const nowIso = new Date().toISOString();
 
-      this.sqlite.prepare(`
-        UPDATE invoices SET
-          status = 'Paid',
-          paid_amount = total_amount,
-          payment_method = ?,
-          paid_date = ?,
-          transaction_id = ?
-        WHERE id = ?
-      `).run(paymentMethod, paidDate, txnId, id);
+      this.withTransaction(() => {
+        this.sqlite.prepare(`
+          UPDATE invoices SET
+            status = ?,
+            paid_amount = ?,
+            payment_method = ?,
+            paid_date = ?,
+            transaction_id = ?
+          WHERE id = ?
+        `).run(nextStatus, newPaidAmount, paymentMethod, paidDate, txnId, id);
 
-      if (inv.propertyId) {
-        try {
+        if (inv.propertyId) {
           this.sqlite.prepare(`
             UPDATE properties SET
               collected_rent = COALESCE(collected_rent, 0) + ?,
               pending_rent = MAX(0, COALESCE(pending_rent, 0) - ?)
             WHERE id = ?
           `).run(payAmount, payAmount, inv.propertyId);
-        } catch (e) {
-          console.warn('[DB] Failed to update property rent totals:', e);
         }
-      }
 
-      const ledgerEntry = await this.ledger.create({
-        description: `Rent payment received for ${inv.propertyName} (${inv.unitNumber}) via ${paymentMethod} [SQLite Verified Settlement]`,
+        this.sqlite.prepare(`
+          INSERT INTO ledger (id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          ledgerId,
+          nowIso,
+          `Rent payment (${nextStatus}) received for ${inv.propertyName} (${inv.unitNumber}) via ${paymentMethod} [SQLite Verified Settlement]`,
+          'CREDIT',
+          payAmount,
+          '1010-ESCROW-COLLECTION',
+          'RENT',
+          inv.invoiceNumber,
+          'CLEARED',
+          nowIso
+        );
+      });
+
+      const updatedInv = await this.invoices.findById(id);
+      const ledgerEntry: LedgerEntry = {
+        id: ledgerId,
+        timestamp: nowIso,
+        description: `Rent payment (${nextStatus}) received for ${inv.propertyName} (${inv.unitNumber}) via ${paymentMethod}`,
         type: 'CREDIT',
         amount: payAmount,
         account: '1010-ESCROW-COLLECTION',
         entityType: 'RENT',
         referenceId: inv.invoiceNumber,
         settlementStatus: 'CLEARED'
-      });
-
-      this.syncRootDb();
-      const updatedInv = await this.invoices.findById(id);
-      return { invoice: updatedInv!, ledgerEntry };
+      };
+      return { invoice: updatedInv!, ledgerEntry, outstandingBalance };
     }
   };
 
@@ -3259,15 +3751,31 @@ class DatabaseEngine {
   // ==========================================
   public pg = {
     getBeds: async (): Promise<PGBed[]> => {
-      const rows = this.sqlite.prepare('SELECT * FROM pg_beds').all();
+      const normalizeStatus = (s?: string): PGBed['status'] => {
+        const l = String(s || '').trim().toLowerCase();
+        if (l === 'occupied' || l === 'rented') return 'Occupied';
+        if (l === 'available' || l === 'vacant' || l === '') return 'Available';
+        if (l === 'reserved') return 'Reserved';
+        if (l === 'notice given' || l === 'notice_given' || l === 'notice') return 'Notice Given';
+        if (l === 'cleaning') return 'Cleaning';
+        if (l === 'maintenance' || l === 'under_maintenance') return 'Maintenance';
+        if (l === 'blocked') return 'Blocked';
+        return 'Available';
+      };
+      const rows = this.sqlite.prepare(`
+        SELECT b.*, r.property_id as property_id
+        FROM pg_beds b
+        LEFT JOIN pg_rooms r ON r.id = b.room_id
+      `).all() as any[];
       return rows.map(r => ({
         id: r.id,
         bedCode: r.bed_code || undefined,
         roomId: r.room_id,
+        propertyId: r.property_id || undefined,
         roomNumber: r.room_number,
         floor: r.floor,
         sharingType: r.sharing_type,
-        status: r.status,
+        status: normalizeStatus(r.status),
         monthlyRent: r.monthly_rent,
         deposit: r.deposit,
         tenantId: r.tenant_id || undefined,
@@ -3979,6 +4487,19 @@ class DatabaseEngine {
             status = ?, inspection_notes = ?, deposit_settled_amount = ?
           WHERE id = ?
         `).run(status, extra.inspectionNotes || '', extra.depositSettledAmount, id);
+      } else if (extra?.agreementUrl !== undefined || extra?.documents !== undefined) {
+        this.sqlite.prepare(`
+          UPDATE tenant_connection_requests SET
+            status = ?,
+            agreement_url = COALESCE(?, agreement_url),
+            documents_json = COALESCE(?, documents_json)
+          WHERE id = ?
+        `).run(
+          status,
+          extra.agreementUrl ?? null,
+          extra.documents ? JSON.stringify(extra.documents) : null,
+          id
+        );
       } else {
         this.sqlite.prepare(`UPDATE tenant_connection_requests SET status = ? WHERE id = ?`).run(status, id);
       }
@@ -4483,6 +5004,97 @@ class DatabaseEngine {
 
       this.syncRootDb();
       return true;
+    }
+  };
+
+  public rentProtect = {
+    findDocumentById: async (id: string) => {
+      const row = this.sqlite.prepare('SELECT * FROM rent_protect_documents WHERE id = ? OR guarantee_id = ? LIMIT 1').get(id, id) as any;
+      if (row) {
+        return {
+          id: row.id,
+          guaranteeId: row.guarantee_id,
+          ownerId: row.owner_id,
+          tenantId: row.tenant_id,
+          fileName: row.file_name,
+          mimeType: row.mime_type,
+          sizeBytes: row.size_bytes,
+          sha256: row.sha256,
+          storagePath: row.storage_path,
+          verifiedByPartner: Boolean(row.verified_by_partner),
+          status: row.status
+        };
+      }
+      const gRow = this.sqlite.prepare('SELECT * FROM rent_protect_guarantees WHERE guarantee_number = ? OR id = ? LIMIT 1').get(id, id) as any;
+      if (!gRow) return null;
+      return {
+        id: gRow.document_id || gRow.id,
+        guaranteeId: gRow.id,
+        ownerId: gRow.owner_id,
+        tenantId: gRow.tenant_id,
+        fileName: `${gRow.guarantee_number}.pdf`,
+        mimeType: 'application/pdf',
+        sizeBytes: 0,
+        sha256: '',
+        storagePath: `/vault/rent-protect/${gRow.guarantee_number}.pdf`,
+        verifiedByPartner: gRow.status === 'ACTIVE',
+        status: gRow.status
+      };
+    }
+  };
+
+  // ==========================================
+  // LIVE & HISTORICAL CHATS (OWNER <-> TENANT)
+  // ==========================================
+  public chats = {
+    findByThread: async (ownerId: string, tenantId: string, limit: number = 100): Promise<ChatMessage[]> => {
+      return this.chats.findByThreadIds(ownerId, [tenantId], limit);
+    },
+
+    findByThreadIds: async (ownerId: string, tenantIds: string[], limit: number = 100): Promise<ChatMessage[]> => {
+      const uniqueIds = Array.from(new Set(tenantIds.filter(Boolean)));
+      if (uniqueIds.length === 0) return [];
+      const placeholders = uniqueIds.map(() => '?').join(', ');
+      const rows = this.sqlite.prepare(`
+        SELECT * FROM chat_messages
+        WHERE owner_id = ? AND tenant_id IN (${placeholders})
+        ORDER BY created_at ASC
+        LIMIT ?
+      `).all(ownerId, ...uniqueIds, limit) as any[];
+      return rows.map(r => ({
+        id: r.id,
+        ownerId: r.owner_id,
+        tenantId: r.tenant_id,
+        propertyId: r.property_id || undefined,
+        senderId: r.sender_id,
+        senderRole: r.sender_role as UserRole,
+        senderName: r.sender_name,
+        message: r.message,
+        attachmentName: r.attachment_name || undefined,
+        createdAt: r.created_at
+      }));
+    },
+
+    create: async (msg: ChatMessage): Promise<ChatMessage> => {
+      this.sqlite.prepare(`
+        INSERT INTO chat_messages (
+          id, owner_id, tenant_id, property_id, sender_id, sender_role,
+          sender_name, message, attachment_name, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        msg.id,
+        msg.ownerId,
+        msg.tenantId,
+        sb(msg.propertyId, null),
+        msg.senderId,
+        msg.senderRole,
+        msg.senderName,
+        msg.message,
+        sb(msg.attachmentName, null),
+        msg.createdAt
+      );
+      this.syncRootDb();
+      return msg;
     }
   };
 }

@@ -398,12 +398,17 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
     try {
       const res = await fetch('/api/auth/otp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({ action: 'send', phone: `+91${cleanPhone}` })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setSignupOtpError(data?.error || 'Failed to dispatch verification code.');
+      const text = await res.text();
+      let data: any = null;
+      try { data = JSON.parse(text); } catch {}
+      if (!res.ok || !data?.success) {
+        const fallback = res.status === 429
+          ? 'Too many verification requests. Please wait a moment and try again.'
+          : 'Failed to dispatch verification code.';
+        setSignupOtpError(data?.message || data?.error || fallback);
       } else {
         setSignupOtpSent(true);
         if (data.devHint) {
@@ -420,6 +425,10 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
   const handleVerifySignupOtp = async () => {
     setSignupOtpError(null);
     const cleanPhone = signupPhone.trim().replace(/\D/g, '');
+    if (cleanPhone.length !== 10) {
+      setSignupOtpError('Please enter a valid 10-digit mobile number (numbers only).');
+      return;
+    }
     const cleanCode = signupOtpCode.trim();
     if (cleanCode.length < 4) {
       setSignupOtpError('Please enter the 4-digit verification code.');
@@ -429,7 +438,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
     try {
       const res = await fetch('/api/auth/otp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
           action: 'verify',
           phone: `+91${cleanPhone}`,
@@ -437,9 +446,14 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
           mode: 'verify_only'
         })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setSignupOtpError(data?.error || 'Invalid or expired verification code.');
+      const text = await res.text();
+      let data: any = null;
+      try { data = JSON.parse(text); } catch {}
+      if (!res.ok || !data?.success) {
+        const fallback = res.status === 429
+          ? 'Too many verification requests. Please wait a moment and try again.'
+          : 'Invalid or expired verification code.';
+        setSignupOtpError(data?.message || data?.error || fallback);
       } else {
         setIsSignupPhoneVerified(true);
         setSignupOtpSent(false);
@@ -608,7 +622,11 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
 
   const handleOtpSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otpPhone || otpPhone.length < 10) return;
+    const digits = otpPhone.replace(/\D/g, '');
+    if (!otpPhone || digits.length < 10) {
+      setOtpError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
     setOtpLoading(true);
     setOtpError(null);
     setOtpHint(null);
@@ -626,7 +644,10 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
       try { data = JSON.parse(text); } catch {}
 
       if (!res.ok || !data?.success) {
-        setOtpError(data?.error || 'Failed to dispatch verification code.');
+        const fallback = res.status === 429
+          ? 'Too many verification requests. Please wait a moment and try again.'
+          : 'Failed to dispatch verification code.';
+        setOtpError(data?.message || data?.error || fallback);
       } else {
         setOtpSent(true);
         if (data.devHint) setOtpHint(data.devHint);
@@ -656,10 +677,13 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
       try { data = JSON.parse(text); } catch {}
 
       if (!res.ok || !data?.success) {
-        setOtpError(data?.error || 'Invalid or expired verification code.');
+        const fallback = res.status === 429
+          ? 'Too many verification requests. Please wait a moment and try again.'
+          : 'Invalid or expired verification code.';
+        setOtpError(data?.message || data?.error || fallback);
       } else {
         setIsOtpModalOpen(false);
-        login('tenant', data.user);
+        login('tenant', data.user, data.token);
       }
     } catch {
       setOtpError('Verification connection failed.');
@@ -992,6 +1016,14 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                   </div>
                 </div>
 
+                {/* Visible OTP error even before OTP box opens (e.g., 429 rate-limit / validation errors) */}
+                {signupOtpError && !isSignupPhoneVerified && (
+                  <div className="text-rose-400 text-[11px] bg-rose-950/40 p-2.5 rounded-xl border border-rose-900/50 flex items-center gap-2 animate-in fade-in">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{signupOtpError}</span>
+                  </div>
+                )}
+
                 {/* Inline OTP Verification Box */}
                 {signupOtpSent && !isSignupPhoneVerified && (
                   <div className="p-3.5 rounded-2xl bg-[#0a1f18] border border-[#23534B] space-y-2.5 animate-in fade-in slide-in-from-top-1">
@@ -1013,13 +1045,6 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                       <div className="text-emerald-400 text-[10px] bg-emerald-950/40 p-2 rounded-xl border border-emerald-900/50 flex items-center gap-1.5 font-mono">
                         <span>🔑</span>
                         <span>{signupOtpHint}</span>
-                      </div>
-                    )}
-
-                    {signupOtpError && (
-                      <div className="text-rose-400 text-[10px] bg-rose-950/40 p-2 rounded-xl border border-rose-900/50 flex items-center gap-1.5">
-                        <AlertCircle className="h-3 w-3 shrink-0" />
-                        <span>{signupOtpError}</span>
                       </div>
                     )}
 
@@ -1867,7 +1892,13 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
               <h3 className="font-extrabold text-sm text-white">Login with WhatsApp / OTP</h3>
               <button 
                 type="button"
-                onClick={() => { setIsOtpModalOpen(false); setOtpSent(false); }}
+                onClick={() => {
+                  setIsOtpModalOpen(false);
+                  setOtpSent(false);
+                  setOtpError(null);
+                  setOtpHint(null);
+                  setOtpCode('');
+                }}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="h-5 w-5" />

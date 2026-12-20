@@ -69,6 +69,35 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const authoritativeDue = Math.max(0, inv.totalAmount - (inv.paidAmount || 0));
+      if (
+        amount !== undefined &&
+        amount !== null &&
+        Math.abs(Number(amount) - authoritativeDue) > 0.01 &&
+        Math.abs(Number(amount) - inv.totalAmount) > 0.01
+      ) {
+        await db.ledger.create({
+          description: `FLAGGED Payment Webhook Amount Mismatch: Txn #${transactionId} received ₹${amount} vs expected ₹${authoritativeDue} for Invoice #${inv.invoiceNumber}`,
+          type: 'DEBIT',
+          amount: 0,
+          account: '9998-PAYMENT-RECONCILIATION-FLAG',
+          entityType: 'RENT',
+          referenceId: invoiceId,
+          settlementStatus: 'FLAGGED'
+        });
+
+        return NextResponse.json(
+          {
+            success: false,
+            flagged: true,
+            code: 'WEBHOOK_AMOUNT_MISMATCH',
+            error: `Transaction flagged: received ₹${amount}, expected authoritative due ₹${authoritativeDue}.`,
+            transactionId
+          },
+          { status: 422 }
+        );
+      }
+
       // Settle invoice if not already paid
       if (inv.status !== 'Paid') {
         await db.invoices.pay(invoiceId, paymentMethod as any, amount || inv.totalAmount);

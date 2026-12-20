@@ -91,10 +91,22 @@ export async function POST(
       );
     }
 
-    // 4. White-Hat Defense: Detect Burp Suite Price Tampering
-    const authoritativeDue = inv.totalAmount - (inv.paidAmount || 0);
+    // 4. White-Hat Defense: Detect Burp Suite Price Tampering (unless explicit partial payment is authorized)
+    const authoritativeDue = Math.max(0, inv.totalAmount - (inv.paidAmount || 0));
+    const allowPartial = Boolean(rawBody.allowPartial === true || rawBody.isPartialPayment === true);
+
     if (amount !== undefined && amount !== null) {
-      if (Math.abs(amount - authoritativeDue) > 0.01 && Math.abs(amount - inv.totalAmount) > 0.01) {
+      if (allowPartial) {
+        if (amount <= 0 || amount > authoritativeDue + 0.01) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Invalid partial payment amount ₹${amount}. Must be > ₹0 and <= outstanding balance ₹${authoritativeDue}.`
+            },
+            { status: 422 }
+          );
+        }
+      } else if (Math.abs(amount - authoritativeDue) > 0.01 && Math.abs(amount - inv.totalAmount) > 0.01) {
         console.warn(
           `[SECURITY AUDIT] Burp Suite Parameter Tampering Blocked! ` +
           `Invoice ID: ${id}, Authoritative: ₹${authoritativeDue}, Intercepted/Tampered: ₹${amount}`
@@ -118,10 +130,12 @@ export async function POST(
     }
 
     // 5. Execute authoritative settlement in database
+    const payAmount = allowPartial && amount !== undefined ? Number(amount) : authoritativeDue;
     const result = await db.invoices.pay(
       id, 
       paymentMethod as any, 
-      authoritativeDue
+      payAmount,
+      { allowPartial }
     );
 
     if (!result) {

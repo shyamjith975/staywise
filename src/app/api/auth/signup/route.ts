@@ -9,6 +9,18 @@ export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.json();
 
+    // Reject self-registration privilege escalation attempts (RP-110)
+    if (rawBody?.role === 'admin') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'FORBIDDEN: Privileged administrator accounts cannot be created via public signup.',
+          code: 'ROLE_ESCALATION_DENIED'
+        },
+        { status: 403 }
+      );
+    }
+
     // 1. Rigorous input validation & sanitization
     const validation = validateSignupPayload(rawBody);
     if (!validation.isValid) {
@@ -225,11 +237,12 @@ export async function POST(req: NextRequest) {
     }, { status: 201 });
 
     // Set secure HTTP-only session cookie
+    const isHttps = req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
     response.cookies.set({
       name: 'staywise_token',
       value: session.token,
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       sameSite: 'lax',
       path: '/',
       maxAge: 48 * 60 * 60 // 48 hours

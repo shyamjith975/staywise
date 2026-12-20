@@ -49,7 +49,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { color } from '../../lib/colors';
-import { AuthorizedDelegate } from '../../types';
+import { AuthorizedDelegate, ChatMessage } from '../../types';
 
 interface BankAccount {
   id: string;
@@ -70,19 +70,6 @@ interface StoredDocument {
   status: 'Verified' | 'Valid' | 'Active';
 }
 
-interface ActivityFeedItem {
-  id: string;
-  name: string;
-  time: string;
-  action: string;
-  avatar: string;
-  type: 'message' | 'file' | 'text_only';
-  text?: string;
-  reaction?: string;
-  fileName?: string;
-  fileSize?: string;
-}
-
 interface TaskItem {
   id: string;
   title: string;
@@ -95,6 +82,7 @@ interface TaskItem {
 export default function OwnerDashboard() {
   const { 
     properties, 
+    tenants,
     invoices, 
     tickets, 
     leads, 
@@ -209,70 +197,13 @@ export default function OwnerDashboard() {
   const [hoveredDay, setHoveredDay] = useState<'01' | '02' | '03' | '04' | '05' | '06' | '07'>('03');
   const [selectedChartRange, setSelectedChartRange] = useState('01-07 May');
 
-  // Chat input state
+  // Live & Historical Chat State (cross-checked by ownerId & tenantId)
   const [chatMessage, setChatMessage] = useState('');
-
-  // Dynamically derive activity feed from real ledger & maintenance tickets
-  const derivedActivityFeed = useMemo(() => {
-    const feed: ActivityFeedItem[] = [];
-
-    // 1. From real database ledger records
-    if (ledger && ledger.length > 0) {
-      ledger.slice(0, 4).forEach((l) => {
-        feed.push({
-          id: `act-led-${l.id}`,
-          name: l.type === 'CREDIT' ? 'Rent Collection Engine' : 'Accounts & Escrow',
-          time: 'Today',
-          action: l.description,
-          avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?q=80&w=200&auto=format&fit=crop',
-          type: 'message',
-          text: `Statutory ledger entry cleared: ₹${l.amount.toLocaleString('en-IN')} via ${l.account}. Settlement status: ${l.settlementStatus}.`,
-          reaction: '✅'
-        });
-      });
-    }
-
-    // 2. From real database tickets
-    if (tickets && tickets.length > 0) {
-      tickets.slice(0, 2).forEach((t) => {
-        feed.push({
-          id: `act-tick-${t.id}`,
-          name: t.tenantName || 'Resident',
-          time: 'Recent',
-          action: `Logged maintenance ticket #${t.ticketNumber || t.id}`,
-          avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=200&auto=format&fit=crop',
-          type: 'message',
-          text: `${t.title} - Priority: ${t.priority}. Status: ${t.status}.`,
-          reaction: '🔧'
-        });
-      });
-    }
-
-    return feed;
-  }, [ledger, tickets]);
-
-  const [activityFeed, setActivityFeed] = useState<ActivityFeedItem[]>([]);
-
-  useEffect(() => {
-    setActivityFeed(derivedActivityFeed);
-  }, [derivedActivityFeed]);
-
-  const handleSendMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatMessage.trim()) return;
-    const newEntry: ActivityFeedItem = {
-      id: `act-${Date.now()}`,
-      name: currentUser.name || 'Owner',
-      time: 'Just now',
-      action: 'Sent a note to property team',
-      avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?q=80&w=200&auto=format&fit=crop',
-      type: 'message',
-      text: chatMessage,
-      reaction: ''
-    };
-    setActivityFeed([newEntry, ...activityFeed]);
-    setChatMessage('');
-  };
+  const [selectedChatTenantId, setSelectedChatTenantId] = useState<string>('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   // Dynamically derive live operational tasks from real database records (tickets, invoices, bills)
   const derivedTasks = useMemo(() => {
@@ -444,6 +375,110 @@ export default function OwnerDashboard() {
     : electricityBills.filter(b => activeProperties.some(p => p.id === b.propertyId));
   const ownerPropIds = activeProperties.map(p => p.id);
   const ownerPropNames = activeProperties.map(p => p.name.toLowerCase());
+
+  // Tenants strictly scoped to this owner's properties (active first, then past tenants for old chats)
+  const chatTenants = useMemo(() => {
+    const scoped = (tenants || []).filter(
+      t =>
+        (t.propertyId && ownerPropIds.includes(t.propertyId)) ||
+        (t.propertyName && ownerPropNames.includes(t.propertyName.toLowerCase()))
+    );
+    return [...scoped].sort((a, b) => {
+      const aPast = a.status === 'Moved Out' ? 1 : 0;
+      const bPast = b.status === 'Moved Out' ? 1 : 0;
+      return aPast - bPast;
+    });
+  }, [tenants, ownerPropIds.join(','), ownerPropNames.join(',')]);
+
+  const effectiveChatTenant = useMemo(
+    () => chatTenants.find(t => t.id === selectedChatTenantId) || chatTenants[0] || null,
+    [chatTenants, selectedChatTenantId]
+  );
+
+  const effectiveChatOwnerId = useMemo(() => {
+    const matchedProp = activeProperties.find(p => p.id === effectiveChatTenant?.propertyId);
+    return matchedProp?.ownerId || currentUser?.id || '';
+  }, [activeProperties, effectiveChatTenant?.propertyId, currentUser?.id]);
+
+  const fetchChatThread = React.useCallback(async (silent = false) => {
+    if (!effectiveChatOwnerId || !effectiveChatTenant?.id) {
+      setChatMessages([]);
+      return;
+    }
+    if (!silent) setChatLoading(true);
+    setChatError(null);
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+          : null;
+      const res = await fetch(
+        `/api/chats?ownerId=${encodeURIComponent(effectiveChatOwnerId)}&tenantId=${encodeURIComponent(effectiveChatTenant.id)}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          }
+        }
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        if (!silent) setChatError(data?.error || 'Unable to load chat history.');
+        return;
+      }
+      setChatMessages(Array.isArray(data.data) ? data.data : []);
+    } catch {
+      if (!silent) setChatError('Network error while loading chats.');
+    } finally {
+      if (!silent) setChatLoading(false);
+    }
+  }, [effectiveChatOwnerId, effectiveChatTenant?.id]);
+
+  useEffect(() => {
+    fetchChatThread(false);
+    if (activeTab !== 'overview' || !effectiveChatOwnerId || !effectiveChatTenant?.id) return;
+    const interval = setInterval(() => {
+      fetchChatThread(true);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [fetchChatThread, activeTab, effectiveChatOwnerId, effectiveChatTenant?.id]);
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatMessage.trim() || !effectiveChatOwnerId || !effectiveChatTenant?.id || chatSending) return;
+    setChatSending(true);
+    setChatError(null);
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+          : null;
+      const res = await fetch('/api/chats', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          ownerId: effectiveChatOwnerId,
+          tenantId: effectiveChatTenant.id,
+          message: chatMessage.trim()
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setChatError(data?.error || 'Failed to send message.');
+        return;
+      }
+      setChatMessages(prev => [...prev, data.data]);
+      setChatMessage('');
+    } catch {
+      setChatError('Network error while sending chat message.');
+    } finally {
+      setChatSending(false);
+    }
+  };
   const pendingConnectionRequests = (activeRole === 'admin' || isDemoAccount)
     ? tenantConnectionRequests.filter(r => r.status === 'PENDING_APPROVAL')
     : tenantConnectionRequests.filter(r => 
@@ -750,7 +785,18 @@ export default function OwnerDashboard() {
               </div>
             </div>
             <button
-              onClick={() => setActiveView('settings')}
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  try {
+                    localStorage.setItem('staywise_settings_tab', 'SUBSCRIPTION');
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('tab', 'SUBSCRIPTION');
+                    window.history.replaceState({}, '', url.toString());
+                    window.dispatchEvent(new CustomEvent('staywise:settings-tab', { detail: 'SUBSCRIPTION' }));
+                  } catch {}
+                }
+                setActiveView('settings');
+              }}
               className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto flex items-center gap-1.5"
             >
               <span>Choose Subscription Plan</span>
@@ -925,7 +971,13 @@ export default function OwnerDashboard() {
                     type="button"
                     onClick={() => {
                       if (typeof window !== 'undefined') {
-                        localStorage.setItem('staywise_settings_tab', 'SECURITY');
+                        try {
+                          localStorage.setItem('staywise_settings_tab', 'SECURITY');
+                          const url = new URL(window.location.href);
+                          url.searchParams.set('tab', 'SECURITY');
+                          window.history.replaceState({}, '', url.toString());
+                          window.dispatchEvent(new CustomEvent('staywise:settings-tab', { detail: 'SECURITY' }));
+                        } catch {}
                       }
                       setActiveView('settings');
                     }}
@@ -1050,41 +1102,6 @@ export default function OwnerDashboard() {
                 </span>
               </div>
 
-            </div>
-
-            {/* Staywise Deposit Protect Institutional Guarantee Banner for Owners */}
-            <div 
-              onClick={() => setActiveView('deposit_protect')}
-              className="rounded-3xl bg-[#06110c] text-white p-5 sm:p-6 border border-[#171717] hover:border-emerald-600/50 transition cursor-pointer group shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-            >
-              <div className="space-y-2 max-w-xl">
-                <div className="flex items-center gap-2">
-                  <div className="h-9 w-9 rounded-xl bg-emerald-950 text-emerald-400 border border-emerald-800/60 flex items-center justify-center font-bold">
-                    <ShieldCheck className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-black text-white">Deposit Protect Guarantee</div>
-                    <div className="text-[11px] text-[#A0AEC0]">Institutional Arrears &amp; Damage Shield for Landlords</div>
-                  </div>
-                  <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-900/60 text-emerald-300 border border-emerald-700/60 ml-2">
-                    {protectionContracts.length > 0 ? `${protectionContracts.length} Active Policies` : 'Active Coverage'}
-                  </span>
-                </div>
-                <p className="text-xs text-[#CBD5E0] leading-relaxed">
-                  Eliminate deposit disputes and cash escrow lockups. Receive up to <b className="text-white">₹1,00,000 / lease</b> in guaranteed coverage for unpaid rent and tenant damage with 14-day direct settlement.
-                </p>
-              </div>
-
-              <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/10">
-                <div className="text-left sm:text-right">
-                  <div className="text-xl font-black text-white font-tabular">₹1,00,000</div>
-                  <div className="text-[10px] text-[#A0AEC0]">Max Guarantee / Unit</div>
-                </div>
-                <div className="flex items-center gap-1 text-xs font-bold text-emerald-400 group-hover:text-emerald-300 transition">
-                  <span>Open Claims &amp; Policies</span>
-                  <span>→</span>
-                </div>
-              </div>
             </div>
 
             {/* Performance Chart Card (Human-Readable, Responsive with Clear Y-Axis & Tooltips) */}
@@ -1568,118 +1585,118 @@ export default function OwnerDashboard() {
               </div>
             </div>
 
-            {/* Activity & Chat Feed */}
-            <div className="space-y-4">
-              <h3 className="text-sm font-extrabold text-[#171717] px-1">Live Tenant &amp; Team Activity</h3>
+            {/* Live & Historical Chats Feed (Strictly cross-checked by Owner ID & Tenant ID) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h3 className="text-sm font-extrabold text-[#171717]">Live Tenant &amp; Team Activity</h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>Live &amp; Old Chats</span>
+                </span>
+              </div>
 
-              {activityFeed.length === 0 ? (
+              {chatTenants.length === 0 ? (
                 <div className="p-5 rounded-2xl bg-white border border-dashed border-[#D2DDD7] text-center space-y-1">
-                  <p className="text-xs font-bold text-[#171717]">No recent team activity</p>
-                  <p className="text-[11px] text-[#666666]">Team notes, tenant comments, and system updates will appear here.</p>
+                  <p className="text-xs font-bold text-[#171717]">No connected tenants for chat yet</p>
+                  <p className="text-[11px] text-[#666666]">Live and historical chats with your tenants will appear here once a tenant is linked to your owner ID.</p>
                 </div>
               ) : (
-                <div className="space-y-3.5">
-                  {activityFeed.map((item) => (
-                    <div key={item.id} className="space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <img 
-                            src={item.avatar} 
-                            alt={item.name} 
-                            className="h-7 w-7 rounded-full object-cover shrink-0 border border-[#D2DDD7]" 
-                          />
-                          <div className="truncate">
-                            <span className="font-extrabold text-[#171717] mr-1">{item.name}</span>
-                            <span className="text-[11px] text-[#666666]">{item.action}</span>
-                          </div>
-                        </div>
-                        <span className="text-[10px] text-[#666666] font-tabular shrink-0">{item.time}</span>
-                      </div>
-
-                      {item.type === 'message' && item.text && (
-                        <div className="relative ml-9 p-3 rounded-2xl bg-[#E8F0EC] text-[#171717] text-xs font-medium leading-relaxed border border-[#D2DDD7]">
-                          <p>{item.text}</p>
-                          {item.reaction && (
-                            <div className="absolute -bottom-2 right-2 h-5 w-5 rounded-full bg-[#06110c] border border-[#171717]/20 flex items-center justify-center text-[10px] shadow-2xs">
-                              {item.reaction}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {item.type === 'file' && (
-                        <div className="ml-9 p-2.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between gap-2 shadow-2xs">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="h-8 w-8 rounded-xl bg-[#06110c] text-white flex items-center justify-center font-bold text-[10px] shrink-0">
-                              PDF
-                            </div>
-                            <div className="truncate">
-                              <div className="font-bold text-[#171717] truncate">{item.fileName}</div>
-                              <div className="text-[10px] text-[#666666]">{item.fileSize}</div>
-                            </div>
-                          </div>
-
-                          <button 
-                            onClick={() => {
-                              const blob = new Blob([
-`STAYWISE RESIDENTIAL ASSET SYSTEM
-DOCUMENT: ${item.fileName}
-DATE: ${new Date().toLocaleDateString('en-IN')}
-USER / ASSET: ${currentUser?.name || 'Property Owner'} (${activeProperties[0]?.name || 'Staywise Portfolio'})
-STATUS: VERIFIED & DIGITALLY HASHED
-SHA-256: 4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
-------------------------------------------------------------------------
-This document is securely archived in the Staywise Immutable Ledger.`
-                              ], { type: 'application/pdf' });
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = item.fileName || 'Document.pdf';
-                              document.body.appendChild(a);
-                              a.click();
-                              document.body.removeChild(a);
-                              URL.revokeObjectURL(url);
-                              addNotification('Download Started', `Downloading verified file ${item.fileName}`, 'SYSTEM');
-                            }}
-                            className="h-7 w-7 rounded-full bg-white border border-[#D2DDD7] flex items-center justify-center text-[#171717] hover:bg-[#06110c] hover:text-white transition shrink-0 cursor-pointer"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-
+                <>
+                  {/* Tenant Selector + Refresh */}
+                  <div className="space-y-1.5">
+                    <select
+                      value={effectiveChatTenant?.id || ''}
+                      onChange={e => setSelectedChatTenantId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717] focus:outline-none focus:ring-2 focus:ring-[#06110c]"
+                    >
+                      {chatTenants.map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} • {t.propertyName} (Unit {t.unitNumber}){t.status === 'Moved Out' ? ' [Past Tenant]' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center justify-end text-[10px] text-[#546E7A] px-1">
+                      <button
+                        type="button"
+                        onClick={() => fetchChatThread(false)}
+                        className="font-sans font-bold text-[#06110c] hover:underline shrink-0 cursor-pointer"
+                      >
+                        Refresh
+                      </button>
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
 
-              {/* Chat Message Input Bar */}
-              <form onSubmit={handleSendMessage} className="pt-2">
-                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs shadow-2xs">
-                  <button type="button" className="text-[#06110c] hover:text-[#171717] transition">
-                    <Paperclip className="h-4 w-4" />
-                  </button>
-                  <input
-                    type="text"
-                    value={chatMessage}
-                    onChange={e => setChatMessage(e.target.value)}
-                    placeholder="Message tenant or team..."
-                    className="flex-1 bg-transparent border-none outline-none text-[#171717] placeholder-[#666666] text-xs font-medium"
-                  />
-                  <button type="button" className="text-[#06110c] hover:text-[#171717] transition">
-                    <Smile className="h-4 w-4" />
-                  </button>
-                  <button type="button" className="text-[#06110c] hover:text-[#171717] transition">
-                    <Mic className="h-4 w-4" />
-                  </button>
-                  {chatMessage && (
-                    <button type="submit" className="text-[#171717] hover:text-[#171717]">
-                      <Send className="h-4 w-4" />
-                    </button>
+                  {chatError && (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>{chatError}</span>
+                    </div>
                   )}
-                </div>
-              </form>
 
+                  {/* Chat Message History (Old + Live) */}
+                  <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+                    {chatLoading ? (
+                      <div className="p-4 text-center text-xs text-[#666666]">Loading chat history...</div>
+                    ) : chatMessages.length === 0 ? (
+                      <div className="p-4 rounded-2xl bg-white border border-dashed border-[#D2DDD7] text-center space-y-1">
+                        <p className="text-xs font-bold text-[#171717]">No messages yet with {effectiveChatTenant?.name}</p>
+                        <p className="text-[11px] text-[#666666]">Send a message below to start a persisted live thread.</p>
+                      </div>
+                    ) : (
+                      chatMessages.map((msg) => {
+                        const isOwnerMsg = msg.senderRole === 'owner' || msg.senderRole === 'admin' || msg.senderRole === 'estate_manager' || msg.senderId === currentUser?.id;
+                        const timeStr = new Date(msg.createdAt).toLocaleString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        });
+                        return (
+                          <div key={msg.id} className={`flex flex-col ${isOwnerMsg ? 'items-end' : 'items-start'} space-y-1 text-xs`}>
+                            <div className="flex items-center gap-1.5 text-[10px] text-[#666666] px-1">
+                              <span className="font-bold text-[#171717]">{msg.senderName}</span>
+                              <span className="px-1.5 py-0.2 rounded bg-white border border-[#D2DDD7] text-[9px] uppercase font-bold">
+                                {isOwnerMsg ? 'Owner' : 'Tenant'}
+                              </span>
+                              <span>• {timeStr}</span>
+                            </div>
+                            <div
+                              className={`max-w-[90%] px-3 py-2 rounded-2xl text-xs font-medium leading-relaxed border ${
+                                isOwnerMsg
+                                  ? 'bg-[#06110c] text-white border-[#06110c]'
+                                  : 'bg-[#E8F0EC] text-[#171717] border-[#D2DDD7]'
+                              }`}
+                            >
+                              {msg.message}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Chat Message Input Bar */}
+                  <form onSubmit={handleSendMessage} className="pt-1">
+                    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs shadow-2xs">
+                      <input
+                        type="text"
+                        value={chatMessage}
+                        onChange={e => setChatMessage(e.target.value)}
+                        placeholder={`Chat with ${effectiveChatTenant?.name || 'tenant'}...`}
+                        className="flex-1 bg-transparent border-none outline-none text-[#171717] placeholder-[#666666] text-xs font-medium"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!chatMessage.trim() || chatSending}
+                        className="text-[#06110c] hover:text-[#171717] disabled:opacity-40 transition cursor-pointer"
+                        title="Send Message"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
             </div>
 
           </div>

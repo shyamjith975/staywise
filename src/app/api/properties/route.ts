@@ -10,6 +10,8 @@ export async function GET(req: NextRequest) {
     const portfolio = searchParams.get('portfolio') || undefined;
     const verificationStatus = searchParams.get('verificationStatus') || undefined;
     const requestedOwnerId = searchParams.get('ownerId') || undefined;
+    const requestedOwnerEmail = searchParams.get('ownerEmail') || undefined;
+    const searchQuery = (searchParams.get('q') || searchParams.get('search') || '').trim();
 
     // Multi-tenant boundary check (P0.3)
     const auth = await getAuthenticatedUser(req);
@@ -28,32 +30,77 @@ export async function GET(req: NextRequest) {
         );
       }
       effectiveOwnerId = auth.user.id;
+    } else if (!effectiveOwnerId && requestedOwnerEmail) {
+      const matchedOwner = await db.users.findByEmail(requestedOwnerEmail.trim());
+      if (!matchedOwner) {
+        return NextResponse.json({
+          success: true,
+          count: 0,
+          pagination: { page: 1, limit: 50, count: 0 },
+          data: []
+        });
+      }
+      effectiveOwnerId = matchedOwner.id;
     }
 
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '50', 10)));
     const offset = (page - 1) * limit;
 
-    const properties = await db.properties.findMany({ 
+    let properties = await db.properties.findMany({ 
       portfolio, 
       verificationStatus, 
       ownerId: effectiveOwnerId,
-      limit,
-      offset
+      limit: searchQuery ? 500 : limit,
+      offset: searchQuery ? 0 : offset
     });
+
+    const allUsers = await db.users.findMany();
+    const userById = new Map(allUsers.map(u => [u.id, u]));
+
+    let enriched = properties.map(p => {
+      const owner = p.ownerId ? userById.get(p.ownerId) : undefined;
+      return {
+        ...p,
+        ownerEmail: owner?.email,
+        ownerName: owner?.name
+      };
+    });
+
+    // When searching across public/tenant discovery, return active/approved properties matching name, city, address, owner ID, or owner email
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      const isPrivileged = auth && (auth.user.role === 'admin' || auth.user.role === 'owner');
+      enriched = enriched
+        .filter(p => isPrivileged || p.verificationStatus === 'APPROVED' || p.status === 'ACTIVE')
+        .filter(p =>
+          p.id.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          (p.city && p.city.toLowerCase().includes(q)) ||
+          (p.address && p.address.toLowerCase().includes(q)) ||
+          (p.type && p.type.toLowerCase().includes(q)) ||
+          (p.portfolio && p.portfolio.toLowerCase().includes(q)) ||
+          (p.ownerId && p.ownerId.toLowerCase().includes(q)) ||
+          (p.ownerEmail && p.ownerEmail.toLowerCase().includes(q)) ||
+          (p.ownerName && p.ownerName.toLowerCase().includes(q))
+        )
+        .slice(offset, offset + limit);
+    }
 
     return NextResponse.json({ 
       success: true, 
-      count: properties.length, 
+      count: enriched.length, 
       pagination: {
         page,
         limit,
-        count: properties.length
+        count: enriched.length
       },
-      data: properties 
+      data: enriched 
     }, {
       headers: {
-        'Cache-Control': 'private, max-age=15, stale-while-revalidate=60'
+        'Cache-Control': searchQuery || requestedOwnerEmail || requestedOwnerId
+          ? 'no-store'
+          : 'private, max-age=15, stale-while-revalidate=60'
       }
     });
   } catch (error) {
@@ -81,7 +128,24 @@ export async function POST(req: NextRequest) {
 
     const payload = validation.sanitizedData!;
     const auth = await getAuthenticatedUser(req);
-    const effectiveOwnerId = rawBody.ownerId || payload.ownerId || (auth && auth.user.role === 'owner' ? auth.user.id : undefined) || 'user-owner-vikram';
+    const effectiveOwnerId = (auth && auth.user.role === 'owner' ? auth.user.id : undefined) || rawBody.ownerId || payload.ownerId || 'user-owner-vikram';
+
+    // 1b. Prevent duplicate property creation with the same name in the same owner portfolio
+    const ownerProperties = await db.properties.findMany({ ownerId: effectiveOwnerId });
+    const normalizedNewName = payload.name.trim().toLowerCase();
+    const duplicateProp = ownerProperties.find(
+      p => (p.name || '').trim().toLowerCase() === normalizedNewName
+    );
+    if (duplicateProp) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'DUPLICATE_PROPERTY_NAME',
+          error: `A property named "${payload.name}" already exists in your portfolio. Please choose a unique property name.`
+        },
+        { status: 409 }
+      );
+    }
 
     // 2. Owner created property defaults to PENDING verification for admin audit
     const newProperty = await db.properties.create({

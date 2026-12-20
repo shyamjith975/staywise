@@ -11,7 +11,7 @@ import {
   BOOTSTRAP_CACHE_TTL 
 } from '../../../lib/cache/apiCache';
 
-export function clearBootstrapCache() {
+function clearBootstrapCache() {
   invalidateBootstrapCache();
 }
 
@@ -19,19 +19,14 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await getAuthenticatedUser(req);
     const queryUserId = req.nextUrl.searchParams.get('userId');
-    let targetUserId = queryUserId || auth?.user.id || null;
 
+    // Enforce strict authentication & tenant isolation: never honor unauthenticated ?userId=
+    let targetUserId: string | null = auth?.user.id || null;
     let userRole = auth?.user.role;
     let userEmail = auth?.user.email;
-    if (queryUserId) {
+
+    if (auth && auth.user.role === 'admin' && queryUserId) {
       const u = (await db.users.findById(queryUserId)) || (await db.users.findByEmail(queryUserId));
-      if (u) {
-        targetUserId = u.id;
-        userRole = u.role;
-        userEmail = u.email;
-      }
-    } else if (!userRole && targetUserId) {
-      const u = (await db.users.findById(targetUserId)) || (await db.users.findByEmail(targetUserId));
       if (u) {
         targetUserId = u.id;
         userRole = u.role;
@@ -250,21 +245,40 @@ export async function GET(req: NextRequest) {
       .filter(r => (r.ownerId === targetUserId || (userEmail && r.ownerEmail?.toLowerCase() === userEmail.toLowerCase()) || (r.propertyId && allProperties.some(p => p.id === r.propertyId && p.ownerId === targetUserId))) && r.status === 'APPROVED')
       .map(r => r.tenantEmail?.toLowerCase() || '');
 
-    const userTenants = (userRole === 'tenant')
+    const ownTenants = (userRole === 'tenant')
       ? allTenants.filter(t => t.userId === targetUserId || (userEmail && t.email.toLowerCase() === userEmail.toLowerCase()))
+      : [];
+
+    const unitRoommates = (userRole === 'tenant' && ownTenants.length > 0)
+      ? allTenants
+          .filter(t =>
+            t.status !== 'Moved Out' &&
+            !ownTenants.some(ot => ot.id === t.id) &&
+            ownTenants.some(ot => ot.propertyId === t.propertyId && String(ot.unitNumber).trim().toLowerCase() === String(t.unitNumber).trim().toLowerCase())
+          )
+          .map(({ aadhaarNumber, panNumber, ...safeRoommate }) => safeRoommate)
+      : [];
+
+    const userTenants = (userRole === 'tenant')
+      ? [...ownTenants, ...unitRoommates]
       : allTenants.filter(t => 
           (allProperties.filter(p => p.ownerId === targetUserId).map(p => p.id)).includes(t.propertyId) || 
           (t.propertyName && (allProperties.filter(p => p.ownerId === targetUserId).map(p => p.name.toLowerCase())).includes(t.propertyName.toLowerCase())) ||
           (t.email && approvedTenantEmails.includes(t.email.toLowerCase()))
         );
-    const userTenantIds = userTenants.map(t => t.id);
+    const userTenantIds = (userRole === 'tenant' ? ownTenants : userTenants).map(t => t.id);
 
     // For Tenants: supply verified platform properties catalog so tenants can discover homes, select properties to connect, and apply for Zero-Deposit Protect
     // For Owners: supply only properties owned by this owner
     const isDemoOwner = targetUserId === 'user-owner-vikram' || userEmail?.toLowerCase() === 'owner@staywise.com';
-    const userProperties = (userRole === 'tenant')
+    const userByIdMap = new Map(allUsers.map(u => [u.id, u]));
+    const rawUserProperties = (userRole === 'tenant')
       ? allProperties.filter(p => p.verificationStatus === 'APPROVED' || p.status === 'ACTIVE')
       : allProperties.filter(p => p.ownerId === targetUserId || (isDemoOwner && p.ownerId === 'user-owner-vikram'));
+    const userProperties = rawUserProperties.map(p => {
+      const owner = p.ownerId ? userByIdMap.get(p.ownerId) : undefined;
+      return owner ? { ...p, ownerEmail: owner.email, ownerName: owner.name } : p;
+    });
     const userPropIds = (userRole === 'tenant')
       ? userTenants.map(t => t.propertyId).filter(Boolean)
       : userProperties.map(p => p.id);
@@ -299,9 +313,8 @@ export async function GET(req: NextRequest) {
 
     const userPgRooms = allPgRooms.filter(r => userPropIds.includes(r.propertyId));
     const userPgRoomIds = userPgRooms.map(r => r.id);
-    const userPgRoomNumbers = userPgRooms.map(r => r.roomNumber);
-    const userPgBeds = allPgBeds.filter(b => 
-      userPgRoomIds.includes(b.roomId) || userPgRoomNumbers.includes(b.roomNumber)
+    const userPgBeds = allPgBeds.filter(b =>
+      userPgRoomIds.includes(b.roomId) || (b.propertyId && userPropIds.includes(b.propertyId))
     );
 
     const userCommercialUnits = allCommercialUnits.filter(u => userPropIds.includes(u.propertyId || ''));

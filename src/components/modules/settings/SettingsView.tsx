@@ -77,16 +77,31 @@ export default function SettingsView() {
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [upgradeSuccess, setUpgradeSuccess] = useState<boolean>(false);
 
-  // Tab persistence across page refresh
+  // Tab persistence across page refresh and programmatic navigation from Dashboard
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      const urlTab = new URLSearchParams(window.location.search).get('tab') as any;
-      const savedTab = urlTab || localStorage.getItem('staywise_settings_tab');
-      if (savedTab && ['PORTFOLIO', 'SUBSCRIPTION', 'RENT_RULES', 'UTILITIES', 'BANKING', 'DELEGATES', 'SECURITY'].includes(savedTab)) {
-        setActiveTab(savedTab);
+    const VALID_TABS = ['PORTFOLIO', 'SUBSCRIPTION', 'RENT_RULES', 'UTILITIES', 'BANKING', 'DELEGATES', 'SECURITY'];
+    const syncTabFromStorageOrUrl = () => {
+      try {
+        const urlTab = new URLSearchParams(window.location.search).get('tab') as any;
+        const savedTab = urlTab || localStorage.getItem('staywise_settings_tab');
+        if (savedTab && VALID_TABS.includes(savedTab)) {
+          setActiveTab(savedTab);
+        }
+      } catch (e) {}
+    };
+    syncTabFromStorageOrUrl();
+
+    const handleProgrammaticTab = (ev: Event) => {
+      const nextTab = (ev as CustomEvent)?.detail;
+      if (nextTab && VALID_TABS.includes(nextTab)) {
+        setActiveTab(nextTab);
+      } else {
+        syncTabFromStorageOrUrl();
       }
-    } catch (e) {}
+    };
+    window.addEventListener('staywise:settings-tab', handleProgrammaticTab);
+    return () => window.removeEventListener('staywise:settings-tab', handleProgrammaticTab);
   }, []);
 
   const handleTabChange = (tab: 'PORTFOLIO' | 'SUBSCRIPTION' | 'RENT_RULES' | 'UTILITIES' | 'BANKING' | 'DELEGATES' | 'SECURITY') => {

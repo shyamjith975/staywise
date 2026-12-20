@@ -34,11 +34,13 @@ export default function EditPropertyModal() {
     setPropertyToEdit,
     updateProperty,
     deleteProperty,
-    tenants
+    tenants,
+    properties
   } = useAppState();
 
   const [formData, setFormData] = useState<Partial<Property>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const realOccupiedUnits = propertyToEdit 
@@ -63,6 +65,7 @@ export default function EditPropertyModal() {
         imageUrl: propertyToEdit.imageUrl || '/images/properties/beach-road.jpg'
       });
       setConfirmDelete(false);
+      setSaveError(null);
     }
   }, [propertyToEdit, realOccupiedUnits]);
 
@@ -85,21 +88,43 @@ export default function EditPropertyModal() {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name?.trim()) return;
+    setSaveError(null);
+    const cleanName = formData.name?.trim() || '';
+    if (cleanName.length < 3) {
+      setSaveError('Property name is required (min 3 characters).');
+      return;
+    }
+
+    const dupProp = properties.find(
+      p =>
+        p.id !== propertyToEdit.id &&
+        (!propertyToEdit.ownerId || !p.ownerId || p.ownerId === propertyToEdit.ownerId) &&
+        (p.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (dupProp) {
+      setSaveError(`Another property named "${cleanName}" already exists in your portfolio.`);
+      return;
+    }
 
     const safeTotalUnits = Number(formData.totalUnits) || 1;
     const autoOccupiedUnits = Math.min(safeTotalUnits, realOccupiedUnits);
 
-    updateProperty(propertyToEdit.id, {
+    const result = await updateProperty(propertyToEdit.id, {
       ...formData,
+      name: cleanName,
       totalUnits: safeTotalUnits,
       occupiedUnits: autoOccupiedUnits,
       expectedMonthlyRent: Number(formData.expectedMonthlyRent) || 0,
       healthScore: Number(formData.healthScore) || 90,
       imageUrl: formData.imageUrl || propertyToEdit.imageUrl
     });
+
+    if (!result?.success) {
+      setSaveError(result?.error || 'Failed to update property.');
+      return;
+    }
 
     handleClose();
   };
@@ -175,6 +200,12 @@ export default function EditPropertyModal() {
 
         {/* Form Body */}
         <form onSubmit={handleSave} className="p-5 sm:p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+          {saveError && (
+            <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{saveError}</span>
+            </div>
+          )}
 
           {/* Property Picture & Cover Section */}
           <div className="p-3.5 rounded-2xl bg-[#ffffff] border border-[#D2DDD7] space-y-3">

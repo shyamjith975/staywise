@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
-import { 
-  X, 
-  UserPlus, 
-  Send, 
-  CheckCircle, 
-  Copy, 
+import {
+  X,
+  UserPlus,
+  Send,
+  CheckCircle,
+  Copy,
   ShieldCheck,
   AlertCircle,
   Users,
@@ -20,126 +20,402 @@ import {
   Truck,
   Briefcase,
   Plus,
-  ExternalLink
+  ExternalLink,
+  FileText
 } from 'lucide-react';
 import { TenancyType } from '../../../types';
 
-interface TenancyCategoryOption {
-  type: TenancyType;
+type BaseCategoryKey = 'PG' | 'Flat' | 'Warehouse' | 'Commercial' | 'Villa';
+
+interface CategoryConfig {
+  key: BaseCategoryKey;
   label: string;
   tagline: string;
+  subtitle: string;
+  step2Title: string;
   icon: React.ComponentType<{ className?: string }>;
   defaultFood: boolean;
+  showFoodOption: boolean;
+  showBusinessFields: boolean;
+  showBedSelector: boolean;
+  structureHeading: string;
+  structureHelper: string;
+  options: Array<{ count: number; label: string; code: string }>;
+  primaryRoleLabel: string;
+  coPartySingular: string;
+  coPartyPlural: string;
+  unitFieldLabel: string;
+  unitPlaceholder: string;
+  rentFieldLabel: string;
+  depositFieldLabel: string;
+  agreementTitle: string;
+  agreementNote: string;
+  namePlaceholder: string;
+  coNamePlaceholder: string;
 }
 
-const TENANCY_CATEGORY_OPTIONS: TenancyCategoryOption[] = [
+const CATEGORY_CONFIGS: CategoryConfig[] = [
   {
-    type: 'PG',
+    key: 'PG',
     label: 'PG / Co-Living',
     tagline: 'Students & Shared Living',
+    subtitle: 'PG Room-Wise Sharing, Bed Allocation & License Agreements',
+    step2Title: '2. Send Sharing Invite Links',
     icon: BedDouble,
-    defaultFood: true
+    defaultFood: true,
+    showFoodOption: true,
+    showBusinessFields: false,
+    showBedSelector: true,
+    structureHeading: 'Room Sharing & Bed Allocation',
+    structureHelper: 'Select sharing tier for this PG room — assign each resident to an exact bed',
+    options: [
+      { count: 1, label: 'Single Bed', code: 'Single' },
+      { count: 2, label: '2-Sharing', code: '2_Sharing' },
+      { count: 3, label: '3-Sharing', code: '3_Sharing' },
+      { count: 4, label: '4-Sharing', code: '4_Sharing' }
+    ],
+    primaryRoleLabel: 'Resident 1 (Primary Bedmate)',
+    coPartySingular: 'Bedmate',
+    coPartyPlural: 'Shared Bedmates',
+    unitFieldLabel: 'Room Number',
+    unitPlaceholder: 'e.g. 101 or 204',
+    rentFieldLabel: 'Total Room Rent (₹)',
+    depositFieldLabel: 'Total Security Deposit (₹)',
+    agreementTitle: 'PG / Co-Living License & Sharing Agreement',
+    agreementNote: 'Includes bed code assignment, house rules, electricity split & mess plan terms.',
+    namePlaceholder: 'e.g. Rohith Varma',
+    coNamePlaceholder: 'e.g. Aditya Nair'
   },
   {
-    type: 'Flat',
+    key: 'Flat',
     label: 'Flat / Apartment',
-    tagline: 'Whole-Unit / Gated Society',
+    tagline: 'Whole-Unit / Roommates',
+    subtitle: 'Flat Lease & Roommate Co-Tenant Digital Onboarding',
+    step2Title: '2. Send Roommate Invite Links',
     icon: Home,
-    defaultFood: false
+    defaultFood: false,
+    showFoodOption: false,
+    showBusinessFields: false,
+    showBedSelector: false,
+    structureHeading: 'Flat Occupancy & Roommates',
+    structureHelper: 'Rent as a single/family unit or split lease & rent between roommates',
+    options: [
+      { count: 1, label: 'Single / Family', code: 'Single' },
+      { count: 2, label: '2 Roommates', code: '2_Sharing' },
+      { count: 3, label: '3 Roommates', code: '3_Sharing' },
+      { count: 4, label: '4 Roommates', code: '4_Sharing' }
+    ],
+    primaryRoleLabel: 'Primary Tenant (Lead Signatory)',
+    coPartySingular: 'Roommate',
+    coPartyPlural: 'Roommates / Co-Occupants',
+    unitFieldLabel: 'Flat / Unit Number',
+    unitPlaceholder: 'e.g. Flat 3B or 402',
+    rentFieldLabel: 'Total Monthly Flat Rent (₹)',
+    depositFieldLabel: 'Total Security Deposit (₹)',
+    agreementTitle: 'Residential Flat & Roommate Rental Agreement',
+    agreementNote: 'Under Model Tenancy Act, 2021 with individual roommate rent share schedule.',
+    namePlaceholder: 'e.g. Arjun Menon',
+    coNamePlaceholder: 'e.g. Ananya Nair'
   },
   {
-    type: 'Warehouse',
+    key: 'Warehouse',
     label: 'Warehouse / Industrial',
-    tagline: 'Storage, Logistics & Clear Height',
+    tagline: 'Storage & Logistics',
+    subtitle: 'Industrial Bay Lease & Joint Operator Onboarding',
+    step2Title: '2. Send Operator Invite Links',
     icon: Truck,
-    defaultFood: false
+    defaultFood: false,
+    showFoodOption: false,
+    showBusinessFields: true,
+    showBedSelector: false,
+    structureHeading: 'Operator Structure & Joint Partners',
+    structureHelper: 'Lease to a single operator or multiple joint logistics partners',
+    options: [
+      { count: 1, label: 'Single Operator', code: 'Single' },
+      { count: 2, label: '2 Partners', code: '2_Partners' },
+      { count: 3, label: '3 Partners', code: '3_Partners' }
+    ],
+    primaryRoleLabel: 'Primary Lessee / Operator',
+    coPartySingular: 'Joint Operator',
+    coPartyPlural: 'Joint Operators / Partners',
+    unitFieldLabel: 'Loading Bay / Zone ID',
+    unitPlaceholder: 'e.g. Bay 1-2 or Zone A',
+    rentFieldLabel: 'Total Monthly Lease Rent (₹)',
+    depositFieldLabel: 'Total Security Deposit (₹)',
+    agreementTitle: 'Industrial / Warehouse Lease Agreement',
+    agreementNote: 'Includes GSTIN, CAM charges, lock-in period, fire NOC & hazmat compliance clauses.',
+    namePlaceholder: 'e.g. Vikram Freight Pvt Ltd',
+    coNamePlaceholder: 'e.g. Karthik Logistics'
   },
   {
-    type: 'Commercial',
+    key: 'Commercial',
     label: 'Commercial / Office',
-    tagline: 'Workstations & Retail Leases',
+    tagline: 'Offices & Retail Leases',
+    subtitle: 'Commercial Lease, GSTIN & Business Partner Onboarding',
+    step2Title: '2. Send Partner Invite Links',
     icon: Briefcase,
-    defaultFood: false
+    defaultFood: false,
+    showFoodOption: false,
+    showBusinessFields: true,
+    showBedSelector: false,
+    structureHeading: 'Lessee Structure & Business Partners',
+    structureHelper: 'Onboard a sole company/lessee or joint business partners / co-lessees',
+    options: [
+      { count: 1, label: 'Sole Entity', code: 'Single' },
+      { count: 2, label: '2 Partners', code: '2_Partners' },
+      { count: 3, label: '3 Partners', code: '3_Partners' },
+      { count: 4, label: '4 Partners', code: '4_Partners' }
+    ],
+    primaryRoleLabel: 'Authorized Signatory (Partner 1)',
+    coPartySingular: 'Partner',
+    coPartyPlural: 'Business Partners / Co-Lessees',
+    unitFieldLabel: 'Suite / Floor / Shop #',
+    unitPlaceholder: 'e.g. Suite 201 or Floor 3',
+    rentFieldLabel: 'Total Base Monthly Rent (₹)',
+    depositFieldLabel: 'Total Security Deposit (₹)',
+    agreementTitle: 'Commercial Lease & Joint Partner Agreement',
+    agreementNote: 'Includes firm/GSTIN details, CAM pool charges, lock-in clause & joint liability for partners.',
+    namePlaceholder: 'e.g. Rahul Sharma (Director)',
+    coNamePlaceholder: 'e.g. Priya Kapoor (Partner)'
   },
   {
-    type: 'Villa',
+    key: 'Villa',
     label: 'Villa / Vacation Home',
     tagline: 'Private Luxury Residences',
+    subtitle: 'Villa Lease & Co-Lessee Digital Onboarding',
+    step2Title: '2. Send Co-Lessee Invite Links',
     icon: Home,
-    defaultFood: false
+    defaultFood: false,
+    showFoodOption: false,
+    showBusinessFields: false,
+    showBedSelector: false,
+    structureHeading: 'Occupancy & Co-Lessees',
+    structureHelper: 'Single family lease or joint co-lessees sharing the residence',
+    options: [
+      { count: 1, label: 'Single / Family', code: 'Single' },
+      { count: 2, label: '2 Co-Lessees', code: '2_Sharing' },
+      { count: 3, label: '3 Co-Lessees', code: '3_Sharing' },
+      { count: 4, label: '4 Co-Lessees', code: '4_Sharing' }
+    ],
+    primaryRoleLabel: 'Primary Lessee',
+    coPartySingular: 'Co-Lessee',
+    coPartyPlural: 'Co-Lessees / Joint Occupants',
+    unitFieldLabel: 'Villa / Wing Name',
+    unitPlaceholder: 'e.g. Villa 01 or West Wing',
+    rentFieldLabel: 'Total Monthly Rent (₹)',
+    depositFieldLabel: 'Total Security Deposit (₹)',
+    agreementTitle: 'Villa / Private Residence Lease Agreement',
+    agreementNote: 'Covers private grounds, caretaking norms & joint lessee deposit escrow.',
+    namePlaceholder: 'e.g. Sanjay Rao',
+    coNamePlaceholder: 'e.g. Meera Rao'
   }
 ];
 
+interface CoPartyForm {
+  name: string;
+  phone: string;
+  email: string;
+  rentSharePercentage: number;
+  bedCode: string;
+}
+
+function resolveCategoryKey(rawType?: string): BaseCategoryKey {
+  const t = (rawType || 'PG').toLowerCase();
+  if (t.includes('pg') || t.includes('hostel') || t.includes('co-living') || t.includes('coliving') || t.includes('dorm')) return 'PG';
+  if (t.includes('warehouse') || t.includes('godown') || t.includes('industrial') || t.includes('factory')) return 'Warehouse';
+  if (t.includes('commercial') || t.includes('office') || t.includes('retail') || t.includes('shop') || t.includes('coworking')) return 'Commercial';
+  if (t.includes('villa') || t.includes('estate') || t.includes('farmhouse') || t.includes('independent house') || t.includes('holiday')) return 'Villa';
+  return 'Flat';
+}
+
+function equalPercentages(totalParties: number): number[] {
+  const base = Math.floor(100 / totalParties);
+  const rem = 100 - base * totalParties;
+  return Array.from({ length: totalParties }, (_, idx) => (idx === 0 ? base + rem : base));
+}
+
 export default function ExistingTenantWizardModal() {
-  const { 
-    isExistingTenantWizardOpen, 
-    setIsExistingTenantWizardOpen, 
+  const {
+    isExistingTenantWizardOpen,
+    setIsExistingTenantWizardOpen,
     setIsAddPropertyOpen,
-    properties, 
+    properties,
+    tenants,
+    pgRooms,
+    pgBeds,
     addExistingTenant,
     createTenantConnectionRequest,
     currentUser
   } = useAppState();
 
+  const isDemo = currentUser?.email === 'owner@staywise.com' || currentUser?.id === 'user-owner-vikram' || currentUser?.role === 'admin';
+  const ownerProperties = useMemo(
+    () => (isDemo ? properties : (currentUser?.id ? properties.filter(p => p.ownerId === currentUser.id) : [])),
+    [isDemo, properties, currentUser?.id]
+  );
+
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [partyCount, setPartyCount] = useState<number>(1);
+  const [primarySharePct, setPrimarySharePct] = useState<number>(100);
+  const [primaryBedCode, setPrimaryBedCode] = useState<string>('');
+  const [coParties, setCoParties] = useState<CoPartyForm[]>([]);
+
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
     email: '',
-    propertyId: properties[0]?.id || '',
+    propertyId: '',
     unitNumber: '',
-    monthlyRent: '' as any,
-    deposit: '' as any,
+    monthlyRent: '' as string | number,
+    deposit: '' as string | number,
     leaseStart: '2026-10-01',
     leaseEnd: '2027-09-30',
     rentDueDate: 5,
     tenancyType: 'PG' as TenancyType,
-    roomSharing: 'Single' as 'Single' | '2_Sharing',
     includeFood: true,
-    // Co-Tenant 2 (for 2_Sharing)
-    coTenantName: '',
-    coTenantPhone: '',
-    coTenantEmail: '',
-    rentSharePercentage: 50
+    companyName: '',
+    gstin: '',
+    camCharges: '' as string | number,
+    lockInMonths: '11'
   });
 
-  const [copiedPrimary, setCopiedPrimary] = useState(false);
-  const [copiedCoTenant, setCopiedCoTenant] = useState(false);
-
-  const handlePropertyChange = (propertyId: string) => {
-    const chosen = properties.find(p => p.id === propertyId);
-    let inferredType: TenancyType = formData.tenancyType;
-    let inferredFood = formData.includeFood;
-
-    if (chosen) {
-      const pt = chosen.type;
-      if (pt === 'PG' || pt === 'Hostel' || pt === 'Co-living') {
-        inferredType = 'PG';
-        inferredFood = true;
-      } else if (pt === 'Warehouse' || pt === 'Godown' || pt === 'Industrial Property' || pt === 'Industrial Unit' || pt === 'Factory') {
-        inferredType = 'Warehouse';
-        inferredFood = false;
-      } else if (pt === 'Office' || pt === 'Commercial' || pt === 'Commercial Building' || pt === 'Coworking Space' || pt === 'Shop' || pt === 'Retail Space') {
-        inferredType = 'Commercial';
-        inferredFood = false;
-      } else if (pt === 'Independent House' || pt === 'Villa' || pt === 'Estate' || pt === 'Farmhouse' || pt === 'Holiday Home') {
-        inferredType = 'Villa';
-        inferredFood = false;
-      } else if (pt === 'Flat' || pt === 'Apartment' || pt === 'Duplex' || pt === 'Studio') {
-        inferredType = 'Flat';
-        inferredFood = false;
+  // Sync default propertyId when modal opens or properties load
+  useEffect(() => {
+    if (isExistingTenantWizardOpen && ownerProperties.length > 0) {
+      const stillValid = ownerProperties.some(p => p.id === formData.propertyId);
+      if (!stillValid) {
+        const first = ownerProperties[0];
+        const catKey = resolveCategoryKey(first.type);
+        const cfg = CATEGORY_CONFIGS.find(c => c.key === catKey)!;
+        setFormData(prev => ({
+          ...prev,
+          propertyId: first.id,
+          tenancyType: cfg.key as TenancyType,
+          includeFood: cfg.defaultFood
+        }));
       }
     }
+  }, [isExistingTenantWizardOpen, ownerProperties, formData.propertyId]);
 
+  const activeCategoryKey = resolveCategoryKey(formData.tenancyType);
+  const activeConfig = CATEGORY_CONFIGS.find(c => c.key === activeCategoryKey) || CATEGORY_CONFIGS[0];
+  const selectedStructureOption =
+    activeConfig.options.find(o => o.count === partyCount) || activeConfig.options[0];
+  const roomSharingCode = selectedStructureOption.code;
+
+  // PG rooms belonging to selected property
+  const selectedPropPgRooms = useMemo(() => {
+    if (!formData.propertyId) return [];
+    return pgRooms
+      .filter(r => r.propertyId === formData.propertyId)
+      .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
+  }, [pgRooms, formData.propertyId]);
+
+  const selectedRoomObj = useMemo(() => {
+    const clean = String(formData.unitNumber || '').replace(/^room\s*/i, '').trim().toLowerCase();
+    return selectedPropPgRooms.find(r => r.roomNumber.toLowerCase() === clean);
+  }, [selectedPropPgRooms, formData.unitNumber]);
+
+  const selectedRoomBeds = useMemo(() => {
+    if (!selectedRoomObj) return [];
+    return pgBeds.filter(b => b.roomId === selectedRoomObj.id);
+  }, [selectedRoomObj, pgBeds]);
+
+  const vacantRoomBeds = useMemo(
+    () => selectedRoomBeds.filter(b => b.status === 'Available'),
+    [selectedRoomBeds]
+  );
+
+  const applyPartyCount = (newCount: number, prefillBeds?: string[]) => {
+    setPartyCount(newCount);
+    const shares = equalPercentages(newCount);
+    setPrimarySharePct(shares[0]);
+    if (prefillBeds && prefillBeds[0]) {
+      setPrimaryBedCode(prefillBeds[0]);
+    } else if (newCount === 1 && vacantRoomBeds[0]) {
+      setPrimaryBedCode(vacantRoomBeds[0].bedCode);
+    }
+    setCoParties(prev => {
+      const needed = Math.max(0, newCount - 1);
+      return Array.from({ length: needed }, (_, idx) => ({
+        name: prev[idx]?.name || '',
+        phone: prev[idx]?.phone || '',
+        email: prev[idx]?.email || '',
+        rentSharePercentage: shares[idx + 1],
+        bedCode: prefillBeds?.[idx + 1] || prev[idx]?.bedCode || vacantRoomBeds[idx + 1]?.bedCode || ''
+      }));
+    });
+    setFieldErrors({});
+  };
+
+  const handleEqualSplit = () => {
+    const shares = equalPercentages(partyCount);
+    setPrimarySharePct(shares[0]);
+    setCoParties(prev => prev.map((c, idx) => ({ ...c, rentSharePercentage: shares[idx + 1] })));
+  };
+
+  const handleCategorySelect = (cat: CategoryConfig) => {
+    const matchingProp = ownerProperties.find(p => resolveCategoryKey(p.type) === cat.key);
+    setFormData(prev => ({
+      ...prev,
+      tenancyType: cat.key as TenancyType,
+      includeFood: cat.defaultFood,
+      propertyId: matchingProp ? matchingProp.id : prev.propertyId,
+      unitNumber: '',
+      companyName: cat.showBusinessFields ? prev.companyName : '',
+      gstin: cat.showBusinessFields ? prev.gstin : '',
+      camCharges: cat.showBusinessFields ? prev.camCharges : ''
+    }));
+    setPrimaryBedCode('');
+    applyPartyCount(1);
+    setFieldErrors({});
+    setValidationError(null);
+  };
+
+  const handlePropertyChange = (propertyId: string) => {
+    const chosen = ownerProperties.find(p => p.id === propertyId);
+    const inferredKey = chosen ? resolveCategoryKey(chosen.type) : activeCategoryKey;
+    const cfg = CATEGORY_CONFIGS.find(c => c.key === inferredKey) || activeConfig;
     setFormData(prev => ({
       ...prev,
       propertyId,
-      tenancyType: inferredType,
-      includeFood: inferredFood
+      tenancyType: cfg.key as TenancyType,
+      includeFood: cfg.defaultFood,
+      unitNumber: ''
     }));
+    setPrimaryBedCode('');
+    applyPartyCount(1);
+  };
+
+  const handleSelectPgRoom = (roomNumber: string) => {
+    const room = selectedPropPgRooms.find(r => r.roomNumber === roomNumber);
+    if (!room) {
+      setFormData(prev => ({ ...prev, unitNumber: roomNumber }));
+      return;
+    }
+    const beds = pgBeds.filter(b => b.roomId === room.id);
+    const avail = beds.filter(b => b.status === 'Available');
+    const maxSelect = Math.min(4, Math.max(1, avail.length || 1));
+    const totalRoomRent = avail.length > 0
+      ? avail.slice(0, maxSelect).reduce((sum, b) => sum + (b.monthlyRent || 0), 0)
+      : room.roomRentTotal || 0;
+    const totalDeposit = avail.length > 0
+      ? avail.slice(0, maxSelect).reduce((sum, b) => sum + (b.deposit || (b.monthlyRent || 0) * 2), 0)
+      : totalRoomRent * 2;
+
+    setFormData(prev => ({
+      ...prev,
+      unitNumber: room.roomNumber,
+      monthlyRent: totalRoomRent || prev.monthlyRent,
+      deposit: totalDeposit || prev.deposit
+    }));
+    setPrimaryBedCode(avail[0]?.bedCode || '');
+    applyPartyCount(1, avail.map(b => b.bedCode));
+    clearFieldError('unitNumber');
   };
 
   const handleClose = () => {
@@ -147,37 +423,39 @@ export default function ExistingTenantWizardModal() {
     setValidationError(null);
     setFieldErrors({});
     setStep(1);
+    setPartyCount(1);
+    setPrimarySharePct(100);
+    setPrimaryBedCode('');
+    setCoParties([]);
+    setCopiedKey(null);
+    const first = ownerProperties[0];
+    const catKey = resolveCategoryKey(first?.type);
+    const cfg = CATEGORY_CONFIGS.find(c => c.key === catKey) || CATEGORY_CONFIGS[0];
     setFormData({
       name: '',
       phone: '',
       email: '',
-      propertyId: properties[0]?.id || '',
+      propertyId: first?.id || '',
       unitNumber: '',
-      monthlyRent: '' as any,
-      deposit: '' as any,
+      monthlyRent: '',
+      deposit: '',
       leaseStart: '2026-10-01',
       leaseEnd: '2027-09-30',
       rentDueDate: 5,
-      tenancyType: 'PG',
-      roomSharing: 'Single',
-      includeFood: true,
-      coTenantName: '',
-      coTenantPhone: '',
-      coTenantEmail: '',
-      rentSharePercentage: 50
+      tenancyType: cfg.key as TenancyType,
+      includeFood: cfg.defaultFood,
+      companyName: '',
+      gstin: '',
+      camCharges: '',
+      lockInMonths: '11'
     });
   };
 
   if (!isExistingTenantWizardOpen) return null;
 
-  const isDemo = currentUser?.email === 'owner@staywise.com' || currentUser?.id === 'user-owner-vikram' || currentUser?.role === 'admin';
-  const ownerProperties = isDemo
-    ? properties
-    : (currentUser?.id ? properties.filter(p => p.ownerId === currentUser.id) : []);
-
   if (ownerProperties.length === 0) {
     return (
-      <div 
+      <div
         onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
         className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-md flex items-center justify-center p-4 font-sans"
       >
@@ -225,6 +503,33 @@ export default function ExistingTenantWizardModal() {
     if (validationError) setValidationError(null);
   };
 
+  const totalRentNum = Number(formData.monthlyRent) || 0;
+  const totalDepositNum = Number(formData.deposit) || 0;
+  const totalSharePct = partyCount === 1
+    ? 100
+    : primarySharePct + coParties.reduce((s, c) => s + (Number(c.rentSharePercentage) || 0), 0);
+
+  const primaryRentNum = partyCount > 1
+    ? Math.round((totalRentNum * primarySharePct) / 100)
+    : totalRentNum;
+  const primaryDepositNum = partyCount > 1
+    ? Math.round((totalDepositNum * primarySharePct) / 100)
+    : totalDepositNum;
+
+  const computedCoShares = coParties.reduce<{ items: Array<{ rent: number; deposit: number }>; rentUsed: number; depUsed: number }>(
+    (acc, c, idx) => {
+      const isLast = idx === coParties.length - 1;
+      const pct = Number(c.rentSharePercentage) || 0;
+      const rent = isLast ? Math.max(0, totalRentNum - acc.rentUsed) : Math.round((totalRentNum * pct) / 100);
+      const deposit = isLast ? Math.max(0, totalDepositNum - acc.depUsed) : Math.round((totalDepositNum * pct) / 100);
+      acc.items.push({ rent, deposit });
+      acc.rentUsed += rent;
+      acc.depUsed += deposit;
+      return acc;
+    },
+    { items: [], rentUsed: primaryRentNum, depUsed: primaryDepositNum }
+  ).items;
+
   const handleSendInvite = (e: React.FormEvent) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
@@ -241,40 +546,47 @@ export default function ExistingTenantWizardModal() {
       errors.email = 'Valid email is required';
     }
     if (!formData.unitNumber.trim()) {
-      errors.unitNumber = 'Unit / Room number is required';
+      errors.unitNumber = `${activeConfig.unitFieldLabel} is required`;
     }
     if (!formData.monthlyRent || Number(formData.monthlyRent) <= 0) {
       errors.monthlyRent = 'Enter valid rent (₹)';
     }
-
-    // Co-Tenant validation if 2-person sharing
-    if (formData.roomSharing === '2_Sharing') {
-      if (!formData.coTenantName.trim() || formData.coTenantName.trim().length < 2) {
-        errors.coTenantName = 'Co-tenant name is required';
-      }
-      const cleanCoPhone = formData.coTenantPhone.replace(/\D/g, '');
-      if (cleanCoPhone.length < 10) {
-        errors.coTenantPhone = 'Valid 10-digit phone required';
-      }
-      if (!formData.coTenantEmail.trim() || !formData.coTenantEmail.includes('@')) {
-        errors.coTenantEmail = 'Valid email is required';
-      }
+    if (partyCount > 1 && totalSharePct !== 100) {
+      errors.sharePct = `Total split must equal 100% (currently ${totalSharePct}%)`;
     }
+
+    // Duplicate active tenant validation
+    const activeTenants = tenants.filter(t => t.status !== 'Moved Out');
+    const normEmail = formData.email.trim().toLowerCase();
+    const normPhone10 = cleanPhone.slice(-10);
+    if (normEmail && activeTenants.some(t => (t.email || '').trim().toLowerCase() === normEmail)) {
+      errors.email = `Email "${formData.email.trim()}" already registered`;
+    }
+    if (normPhone10.length === 10 && activeTenants.some(t => (t.phone || '').replace(/\D/g, '').slice(-10) === normPhone10)) {
+      errors.phone = `Phone "${formData.phone.trim()}" already registered`;
+    }
+
+    // Validate all co-parties
+    coParties.forEach((cp, idx) => {
+      if (!cp.name.trim() || cp.name.trim().length < 2) {
+        errors[`co_name_${idx}`] = `${activeConfig.coPartySingular} ${idx + 2} name required`;
+      }
+      if (cp.phone.replace(/\D/g, '').length < 10) {
+        errors[`co_phone_${idx}`] = 'Valid 10-digit phone required';
+      }
+      if (!cp.email.trim() || !cp.email.includes('@')) {
+        errors[`co_email_${idx}`] = 'Valid email required';
+      }
+    });
 
     setFieldErrors(errors);
     const errorCount = Object.keys(errors).length;
     if (errorCount > 0) {
-      setValidationError(`Please fill out the ${errorCount} required field${errorCount > 1 ? 's' : ''} highlighted.`);
+      setValidationError(`Please fix the ${errorCount} highlighted field${errorCount > 1 ? 's' : ''} before generating invites.`);
       return;
     }
 
-    // Pre-register pending tenant connection in SQLite so the invitation is tracked in real-time
-    const targetProp = properties.find(p => p.id === formData.propertyId) || properties[0];
-    const totalRent = Number(formData.monthlyRent) || 0;
-    const pRent = formData.roomSharing === '2_Sharing'
-      ? Math.round((totalRent * (100 - formData.rentSharePercentage)) / 100)
-      : totalRent;
-
+    const targetProp = ownerProperties.find(p => p.id === formData.propertyId) || ownerProperties[0];
     try {
       createTenantConnectionRequest({
         tenantUserId: `usr-pending-${Date.now().toString().slice(-6)}`,
@@ -286,15 +598,15 @@ export default function ExistingTenantWizardModal() {
         propertyId: formData.propertyId,
         propertyName: targetProp?.name || 'Staywise Residence',
         unitNumber: formData.unitNumber || '101',
-        monthlyRent: pRent,
-        depositAmount: Number(formData.deposit) || 0,
+        monthlyRent: primaryRentNum,
+        depositAmount: primaryDepositNum,
         leaseStartDate: formData.leaseStart,
         tenancyType: formData.tenancyType,
-        hasFood: formData.includeFood,
-        roomSharing: formData.roomSharing,
-        coTenantName: formData.roomSharing === '2_Sharing' ? formData.coTenantName : undefined,
-        coTenantPhone: formData.roomSharing === '2_Sharing' ? formData.coTenantPhone : undefined,
-        coTenantEmail: formData.roomSharing === '2_Sharing' ? formData.coTenantEmail : undefined,
+        hasFood: activeConfig.showFoodOption ? formData.includeFood : false,
+        roomSharing: roomSharingCode,
+        coTenantName: coParties[0]?.name || undefined,
+        coTenantPhone: coParties[0]?.phone || undefined,
+        coTenantEmail: coParties[0]?.email || undefined,
         documents: []
       });
     } catch (err) {
@@ -304,59 +616,112 @@ export default function ExistingTenantWizardModal() {
     setStep(2);
   };
 
-  const handleSimulateTenantAcceptance = () => {
-    const isSharing = formData.roomSharing === '2_Sharing';
-    addExistingTenant({
-      name: formData.name,
-      phone: formData.phone,
-      email: formData.email,
+  const handleSimulateTenantAcceptance = async () => {
+    setValidationError(null);
+    const normalizedCoTenants = coParties.map((cp, idx) => ({
+      name: cp.name.trim(),
+      phone: cp.phone.trim(),
+      email: cp.email.trim(),
+      rentSharePercentage: Number(cp.rentSharePercentage) || Math.floor(100 / partyCount),
+      bedCode: cp.bedCode || undefined,
+      roleLabel: `${activeConfig.coPartySingular} ${idx + 2}`
+    }));
+
+    const result = await addExistingTenant({
+      name: formData.name.trim(),
+      phone: formData.phone.trim(),
+      email: formData.email.trim(),
       propertyId: formData.propertyId,
-      unitNumber: formData.unitNumber || '101',
+      unitNumber: formData.unitNumber.trim() || '101',
       monthlyRent: Number(formData.monthlyRent) || 25000,
       deposit: Number(formData.deposit) || 50000,
       leaseStart: formData.leaseStart,
       leaseEnd: formData.leaseEnd,
       rentDueDate: Number(formData.rentDueDate) || 5,
       tenancyType: formData.tenancyType,
-      hasFood: formData.includeFood,
-      roomSharing: formData.roomSharing,
-      coTenant: isSharing ? {
-        name: formData.coTenantName,
-        phone: formData.coTenantPhone,
-        email: formData.coTenantEmail,
-        rentSharePercentage: formData.rentSharePercentage
-      } : undefined
+      hasFood: activeConfig.showFoodOption ? formData.includeFood : false,
+      roomSharing: roomSharingCode,
+      companyName: activeConfig.showBusinessFields ? (formData.companyName.trim() || undefined) : undefined,
+      gstin: activeConfig.showBusinessFields ? (formData.gstin.trim().toUpperCase() || undefined) : undefined,
+      camCharges: activeConfig.showBusinessFields ? (Number(formData.camCharges) || 0) : 0,
+      lockInMonths: activeConfig.showBusinessFields ? (Number(formData.lockInMonths) || 0) : 0,
+      bedCode: activeConfig.showBedSelector ? (primaryBedCode || undefined) : undefined,
+      coTenant: normalizedCoTenants[0],
+      coTenants: normalizedCoTenants
     });
+
+    if (!result?.success) {
+      setValidationError(result?.error || 'Could not onboard tenant. Duplicate or invalid details.');
+      return;
+    }
     setStep(3);
   };
 
-  const targetProp = properties.find(p => p.id === formData.propertyId) || properties[0];
+  const targetProp = ownerProperties.find(p => p.id === formData.propertyId) || ownerProperties[0];
   const appOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://staywise.in';
-  const propNameEnc = encodeURIComponent(targetProp?.name || 'Staywise Residence');
-  const unitEnc = encodeURIComponent(formData.unitNumber || '304');
-  const primaryNameEnc = encodeURIComponent(formData.name || 'Resident');
-  const primaryEmailEnc = encodeURIComponent(formData.email || '');
-  const coNameEnc = encodeURIComponent(formData.coTenantName || 'Co-Resident');
-  const coEmailEnc = encodeURIComponent(formData.coTenantEmail || '');
-  const ownerEmailEnc = encodeURIComponent(currentUser?.email || 'owner@staywise.com');
-  const ownerIdEnc = encodeURIComponent(currentUser?.id || 'owner-vikram');
+  const buildInviteLink = (p: {
+    name: string;
+    email: string;
+    phone: string;
+    rent: number;
+    deposit: number;
+    bedCode?: string;
+    isCo?: boolean;
+  }) =>
+    `${appOrigin}/invite?propertyId=${encodeURIComponent(formData.propertyId || '')}` +
+    `&propertyName=${encodeURIComponent(targetProp?.name || 'Staywise Residence')}` +
+    `&unitNumber=${encodeURIComponent(formData.unitNumber || '101')}` +
+    `&rent=${p.rent}&deposit=${p.deposit}` +
+    `&name=${encodeURIComponent(p.name || 'Resident')}` +
+    `&email=${encodeURIComponent(p.email || '')}` +
+    `&phone=${encodeURIComponent(p.phone || '')}` +
+    `&ownerId=${encodeURIComponent(currentUser?.id || 'owner-vikram')}` +
+    `&ownerEmail=${encodeURIComponent(currentUser?.email || 'owner@staywise.com')}` +
+    `&type=${encodeURIComponent(formData.tenancyType)}` +
+    `&sharing=${encodeURIComponent(roomSharingCode)}` +
+    (p.bedCode ? `&bedCode=${encodeURIComponent(p.bedCode)}` : '') +
+    (formData.companyName ? `&companyName=${encodeURIComponent(formData.companyName)}` : '') +
+    (p.isCo ? '&isCoTenant=true' : '');
 
-  const totalRentNum = Number(formData.monthlyRent) || 0;
-  const primaryRentNum = formData.roomSharing === '2_Sharing'
-    ? Math.round((totalRentNum * (100 - formData.rentSharePercentage)) / 100)
-    : totalRentNum;
-  const coRentNum = totalRentNum - primaryRentNum;
+  const allPartySummaries = [
+    {
+      key: 'primary',
+      roleLabel: activeConfig.primaryRoleLabel,
+      name: formData.name,
+      email: formData.email,
+      phone: formData.phone,
+      sharePct: partyCount === 1 ? 100 : primarySharePct,
+      rent: primaryRentNum,
+      deposit: primaryDepositNum,
+      bedCode: activeConfig.showBedSelector ? primaryBedCode : '',
+      isCo: false
+    },
+    ...coParties.map((cp, idx) => ({
+      key: `co-${idx}`,
+      roleLabel: `${activeConfig.coPartySingular} ${idx + 2}`,
+      name: cp.name,
+      email: cp.email,
+      phone: cp.phone,
+      sharePct: Number(cp.rentSharePercentage) || 0,
+      rent: computedCoShares[idx]?.rent || 0,
+      deposit: computedCoShares[idx]?.deposit || 0,
+      bedCode: activeConfig.showBedSelector ? cp.bedCode : '',
+      isCo: true
+    }))
+  ];
 
-  const inviteLinkPrimary = `${appOrigin}/invite?propertyId=${formData.propertyId || ''}&propertyName=${propNameEnc}&unitNumber=${unitEnc}&rent=${primaryRentNum}&deposit=${formData.deposit || 0}&name=${primaryNameEnc}&email=${primaryEmailEnc}&phone=${encodeURIComponent(formData.phone || '')}&ownerId=${ownerIdEnc}&ownerEmail=${ownerEmailEnc}&type=${formData.tenancyType}`;
-  
-  const inviteLinkCoTenant = `${appOrigin}/invite?propertyId=${formData.propertyId || ''}&propertyName=${propNameEnc}&unitNumber=${unitEnc}&rent=${coRentNum}&deposit=0&name=${coNameEnc}&email=${coEmailEnc}&phone=${encodeURIComponent(formData.coTenantPhone || '')}&ownerId=${ownerIdEnc}&ownerEmail=${ownerEmailEnc}&type=${formData.tenancyType}&isCoTenant=true`;
+  const handleCopy = (key: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
 
   return (
-    <div 
+    <div
       onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
       className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 font-sans overflow-y-auto"
     >
-      <div className="w-full max-w-2xl bg-white border border-[#D2DDD7] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] my-auto animate-in fade-in zoom-in-95 duration-200">
+      <div className="w-full max-w-3xl bg-white border border-[#D2DDD7] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] my-auto animate-in fade-in zoom-in-95 duration-200">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E0E0] bg-[#ffffff]">
           <div className="flex items-center gap-2.5">
@@ -364,31 +729,33 @@ export default function ExistingTenantWizardModal() {
               <UserPlus className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-[#171717]">Onboard Tenant &amp; Roommates</h2>
-              <p className="text-[11px] text-[#666666]">PG, Residential Flats &amp; Commercial Multi-Tenant Digital Onboarding</p>
+              <h2 className="text-base font-extrabold text-[#171717]">
+                Onboard {activeCategoryKey === 'Commercial' ? 'Lessee & Partners' : activeCategoryKey === 'Warehouse' ? 'Operator & Partners' : activeCategoryKey === 'PG' ? 'PG Residents (Sharing)' : activeCategoryKey === 'Flat' ? 'Tenant & Roommates' : 'Lessee & Co-Lessees'}
+              </h2>
+              <p className="text-[11px] text-[#666666]">{activeConfig.subtitle}</p>
             </div>
           </div>
-          <button 
+          <button
             type="button"
-            onClick={handleClose} 
+            onClick={handleClose}
             className="h-8 w-8 rounded-full flex items-center justify-center text-[#666666] hover:text-[#171717] hover:bg-[#E8F0EC] transition cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Step Indicator */}
+        {/* Dynamic Step Indicator */}
         <div className="px-6 py-3 bg-[#E8F0EC] border-b border-[#E0E0E0] flex items-center justify-between text-xs">
           <span className={`font-bold ${step >= 1 ? 'text-[#06110c]' : 'text-[#888888]'}`}>
-            1. Tenancy &amp; Sharing Terms
+            1. {activeCategoryKey === 'Commercial' || activeCategoryKey === 'Warehouse' ? 'Lease & Partner Terms' : activeCategoryKey === 'PG' ? 'Room Sharing & Bed Terms' : 'Tenancy & Roommate Terms'}
           </span>
           <span className="text-[#888888]">→</span>
           <span className={`font-bold ${step >= 2 ? 'text-[#06110c]' : 'text-[#888888]'}`}>
-            2. Send Dual Invite Links
+            {partyCount > 1 ? activeConfig.step2Title : '2. Send Invite Link'}
           </span>
           <span className="text-[#888888]">→</span>
           <span className={`font-bold ${step === 3 ? 'text-[#06110c]' : 'text-[#888888]'}`}>
-            3. Verification &amp; Connected
+            3. Agreement &amp; Connected
           </span>
         </div>
 
@@ -412,35 +779,26 @@ export default function ExistingTenantWizardModal() {
 
           {step === 1 && (
             <form onSubmit={handleSendInvite} className="space-y-4 text-xs">
-              
               {/* 1. Tenancy Type Selection */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-[#171717] font-bold">
                     Tenancy Category (What type of property/lease?)
                   </label>
-                  <span className="text-[10px] text-[#666666]">
-                    Matches all property types
+                  <span className="text-[10px] text-[#06110c] font-bold bg-[#E8F0EC] px-2 py-0.5 rounded-full">
+                    Agreement auto-adapts
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-                  {TENANCY_CATEGORY_OPTIONS.map((opt) => {
+                  {CATEGORY_CONFIGS.map((opt) => {
                     const IconComp = opt.icon;
-                    const isSelected = formData.tenancyType === opt.type ||
-                      (opt.type === 'Commercial' && formData.tenancyType === 'Office') ||
-                      (opt.type === 'Flat' && formData.tenancyType === 'Residential') ||
-                      (opt.type === 'Villa' && formData.tenancyType === 'Independent House');
-
+                    const isSelected = activeCategoryKey === opt.key;
                     return (
                       <button
-                        key={opt.type}
+                        key={opt.key}
                         type="button"
-                        onClick={() => setFormData({ 
-                          ...formData, 
-                          tenancyType: opt.type, 
-                          includeFood: opt.defaultFood 
-                        })}
-                        className={`p-2.5 sm:p-3 rounded-2xl border text-center transition cursor-pointer flex flex-col items-center justify-between gap-1.5 min-h-[88px] ${
+                        onClick={() => handleCategorySelect(opt)}
+                        className={`p-2.5 sm:p-3 rounded-2xl border text-center transition cursor-pointer flex flex-col items-center justify-between gap-1.5 min-h-[86px] ${
                           isSelected
                             ? 'bg-[#06110c] text-white border-[#06110c] shadow-xs'
                             : 'bg-[#E8F0EC] text-[#171717] border-[#D2DDD7] hover:bg-[#DCE8E1]'
@@ -461,346 +819,421 @@ export default function ExistingTenantWizardModal() {
                 </div>
               </div>
 
-              {/* 2. Room Sharing Occupancy Selector */}
-              <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-[#171717] font-bold text-xs">Room Occupancy &amp; Sharing</label>
-                    <p className="text-[10px] text-[#666666]">Add more tenants on the same room (e.g. 2-person sharing roommates)</p>
-                  </div>
-                  <div className="flex items-center gap-1.5 p-1 bg-white rounded-xl border border-[#D2DDD7]">
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, roomSharing: 'Single' })}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        formData.roomSharing === 'Single'
-                          ? 'bg-[#06110c] text-white shadow-2xs'
-                          : 'text-[#666666] hover:text-[#171717]'
-                      }`}
-                    >
-                      Single Occupancy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, roomSharing: '2_Sharing' })}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
-                        formData.roomSharing === '2_Sharing'
-                          ? 'bg-[#06110c] text-white shadow-2xs'
-                          : 'text-[#666666] hover:text-[#171717]'
-                      }`}
-                    >
-                      <Users className="h-3 w-3" />
-                      <span>2-Person Sharing</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. Primary Tenant 1 Details */}
-              <div className="space-y-3 p-3.5 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
-                <div className="font-extrabold text-[#06110c] flex items-center justify-between text-xs">
-                  <span>{formData.roomSharing === '2_Sharing' ? 'Tenant 1 (Primary Resident)' : 'Tenant Details'}</span>
-                  {formData.roomSharing === '2_Sharing' && (
-                    <span className="text-[10px] bg-white px-2 py-0.5 rounded-full border border-[#D2DDD7] text-[#171717]">
-                      Rent Share: {100 - formData.rentSharePercentage}%
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[#171717] font-semibold">Full Name <span className="text-rose-600">*</span></label>
-                      {fieldErrors.name && (
-                        <span className="text-[10px] font-bold text-rose-600 flex items-center gap-0.5">
-                          {fieldErrors.name}
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="e.g. Rohith Varma"
-                      value={formData.name}
-                      onChange={(e) => {
-                        setFormData({ ...formData, name: e.target.value });
-                        clearFieldError('name');
-                      }}
-                      className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                        fieldErrors.name
-                          ? 'border-rose-500 bg-rose-50/20'
-                          : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[#171717] font-semibold">Mobile Number <span className="text-rose-600">*</span></label>
-                      {fieldErrors.phone && (
-                        <span className="text-[10px] font-bold text-rose-600 flex items-center gap-0.5">
-                          {fieldErrors.phone}
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      type="tel"
-                      placeholder="+91 98470 XXXXX"
-                      value={formData.phone}
-                      onChange={(e) => {
-                        setFormData({ ...formData, phone: e.target.value });
-                        clearFieldError('phone');
-                      }}
-                      className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                        fieldErrors.phone
-                          ? 'border-rose-500 bg-rose-50/20'
-                          : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
-                      }`}
-                    />
-                  </div>
+              {/* 2. Property & Unit/Room Selection */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[#171717] font-semibold block mb-1">Target Property</label>
+                  <select
+                    value={formData.propertyId}
+                    onChange={(e) => handlePropertyChange(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c] font-semibold"
+                  >
+                    {ownerProperties.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.type}){p.verificationStatus === 'PENDING' ? ' • Pending' : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[#171717] font-semibold">Email Address <span className="text-rose-600">*</span></label>
-                    {fieldErrors.email && (
-                      <span className="text-[10px] font-bold text-rose-600 flex items-center gap-0.5">
-                        {fieldErrors.email}
-                      </span>
+                    <label className="text-[#171717] font-semibold">
+                      {activeConfig.unitFieldLabel} <span className="text-rose-600">*</span>
+                    </label>
+                    {fieldErrors.unitNumber && (
+                      <span className="text-[10px] font-bold text-rose-600">{fieldErrors.unitNumber}</span>
                     )}
                   </div>
-                  <input
-                    type="email"
-                    placeholder="tenant1@example.com"
-                    value={formData.email}
-                    onChange={(e) => {
-                      setFormData({ ...formData, email: e.target.value });
-                      clearFieldError('email');
-                    }}
-                    className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                      fieldErrors.email
-                        ? 'border-rose-500 bg-rose-50/20'
-                        : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
-                    }`}
-                  />
+                  {activeCategoryKey === 'PG' && selectedPropPgRooms.length > 0 ? (
+                    <div className="flex gap-2">
+                      <select
+                        value={selectedRoomObj?.roomNumber || ''}
+                        onChange={(e) => handleSelectPgRoom(e.target.value)}
+                        className="flex-1 px-3 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] font-semibold focus:outline-none focus:border-[#06110c]"
+                      >
+                        <option value="">Select PG room...</option>
+                        {selectedPropPgRooms.map(r => {
+                          const rBeds = pgBeds.filter(b => b.roomId === r.id);
+                          const vac = rBeds.filter(b => b.status === 'Available').length;
+                          return (
+                            <option key={r.id} value={r.roomNumber}>
+                              Room {r.roomNumber} • {r.sharingType} ({vac}/{rBeds.length} vacant)
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Or type #"
+                        value={formData.unitNumber}
+                        onChange={(e) => {
+                          setFormData({ ...formData, unitNumber: e.target.value });
+                          clearFieldError('unitNumber');
+                        }}
+                        className="w-24 px-2.5 py-2 rounded-xl border bg-white border-[#D2DDD7] text-[#171717] font-bold"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder={activeConfig.unitPlaceholder}
+                      value={formData.unitNumber}
+                      onChange={(e) => {
+                        setFormData({ ...formData, unitNumber: e.target.value });
+                        clearFieldError('unitNumber');
+                      }}
+                      className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
+                        fieldErrors.unitNumber
+                          ? 'border-rose-500 bg-rose-50/20'
+                          : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
+                      }`}
+                    />
+                  )}
                 </div>
               </div>
 
-              {/* 4. Co-Tenant 2 (When 2-Person Sharing) */}
-              {formData.roomSharing === '2_Sharing' && (
-                <div className="space-y-3 p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200 animate-in fade-in">
-                  <div className="font-extrabold text-amber-900 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-amber-800" />
-                      <span>Tenant 2 (Shared Roommate)</span>
-                    </div>
-                    <span className="text-[10px] bg-white px-2 py-0.5 rounded-full border border-amber-300 text-amber-900">
-                      Rent Share: {formData.rentSharePercentage}%
-                    </span>
+              {/* 3. Dynamic Category-Aware Sharing / Partners / Roommates Selector */}
+              <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="text-[#171717] font-bold text-xs flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5 text-[#06110c]" />
+                      <span>{activeConfig.structureHeading}</span>
+                    </label>
+                    <p className="text-[10px] text-[#666666]">{activeConfig.structureHelper}</p>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1 p-1 bg-white rounded-xl border border-[#D2DDD7]">
+                    {activeConfig.options.map(opt => (
+                      <button
+                        key={opt.count}
+                        type="button"
+                        onClick={() => applyPartyCount(opt.count)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                          partyCount === opt.count
+                            ? 'bg-[#06110c] text-white shadow-2xs'
+                            : 'text-[#666666] hover:text-[#171717] hover:bg-[#E8F0EC]/60'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[#171717] font-semibold">Co-Tenant Name <span className="text-rose-600">*</span></label>
-                        {fieldErrors.coTenantName && (
-                          <span className="text-[10px] font-bold text-rose-600">
-                            {fieldErrors.coTenantName}
-                          </span>
-                        )}
-                      </div>
+                {/* Live Vacant Beds hint when PG room selected */}
+                {activeCategoryKey === 'PG' && selectedRoomObj && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#D2DDD7] text-[10px]">
+                    <span className="font-bold text-[#171717]">
+                      Room {selectedRoomObj.roomNumber} ({selectedRoomObj.sharingType}):
+                    </span>
+                    {selectedRoomBeds.map(b => (
+                      <span
+                        key={b.id}
+                        className={`px-2 py-0.5 rounded-md font-mono font-bold border ${
+                          b.status === 'Available'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        }`}
+                      >
+                        {b.bedCode}: {b.status === 'Available' ? `Vacant (₹${b.monthlyRent.toLocaleString('en-IN')})` : `Occupied (${b.tenantName || 'Assigned'})`}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Commercial / Warehouse Entity Details */}
+              {activeConfig.showBusinessFields && (
+                <div className="p-3.5 rounded-2xl bg-teal-50/50 border border-teal-200 space-y-3 animate-in fade-in">
+                  <div className="font-extrabold text-teal-900 text-xs flex items-center gap-1.5">
+                    <Briefcase className="h-3.5 w-3.5" />
+                    <span>Business / Entity Lease Details</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="text-[#171717] font-semibold block mb-1">Company / Firm Name</label>
                       <input
                         type="text"
-                        placeholder="e.g. Ananya Nair"
-                        value={formData.coTenantName}
-                        onChange={(e) => {
-                          setFormData({ ...formData, coTenantName: e.target.value });
-                          clearFieldError('coTenantName');
-                        }}
-                        className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                          fieldErrors.coTenantName
-                            ? 'border-rose-500 bg-rose-50/20'
-                            : 'bg-white border-amber-300 focus:border-amber-700'
-                        }`}
+                        placeholder="e.g. BlueFin Capital LLP"
+                        value={formData.companyName}
+                        onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-[#171717] placeholder-[#888888]"
                       />
                     </div>
-
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[#171717] font-semibold">Mobile Number <span className="text-rose-600">*</span></label>
-                        {fieldErrors.coTenantPhone && (
-                          <span className="text-[10px] font-bold text-rose-600">
-                            {fieldErrors.coTenantPhone}
-                          </span>
-                        )}
-                      </div>
+                      <label className="text-[#171717] font-semibold block mb-1">GSTIN (Optional)</label>
                       <input
-                        type="tel"
-                        placeholder="+91 98450 XXXXX"
-                        value={formData.coTenantPhone}
-                        onChange={(e) => {
-                          setFormData({ ...formData, coTenantPhone: e.target.value });
-                          clearFieldError('coTenantPhone');
-                        }}
-                        className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                          fieldErrors.coTenantPhone
-                            ? 'border-rose-500 bg-rose-50/20'
-                            : 'bg-white border-amber-300 focus:border-amber-700'
-                        }`}
+                        type="text"
+                        placeholder="29ABCDE1234F1Z5"
+                        value={formData.gstin}
+                        onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-[#171717] font-mono placeholder-[#888888]"
                       />
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[#171717] font-semibold">Email Address <span className="text-rose-600">*</span></label>
-                        {fieldErrors.coTenantEmail && (
-                          <span className="text-[10px] font-bold text-rose-600">
-                            {fieldErrors.coTenantEmail}
-                          </span>
-                        )}
-                      </div>
+                      <label className="text-[#171717] font-semibold block mb-1">Lock-in (Months)</label>
                       <input
-                        type="email"
-                        placeholder="tenant2@example.com"
-                        value={formData.coTenantEmail}
-                        onChange={(e) => {
-                          setFormData({ ...formData, coTenantEmail: e.target.value });
-                          clearFieldError('coTenantEmail');
-                        }}
-                        className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                          fieldErrors.coTenantEmail
-                            ? 'border-rose-500 bg-rose-50/20'
-                            : 'bg-white border-amber-300 focus:border-amber-700'
-                        }`}
+                        type="number"
+                        min={0}
+                        value={formData.lockInMonths}
+                        onChange={(e) => setFormData({ ...formData, lockInMonths: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-[#171717]"
                       />
-                    </div>
-
-                    <div>
-                      <label className="text-[#171717] font-semibold block mb-1">Rent Split Ratio</label>
-                      <select
-                        value={formData.rentSharePercentage}
-                        onChange={(e) => setFormData({ ...formData, rentSharePercentage: Number(e.target.value) })}
-                        className="w-full px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-[#171717]"
-                      >
-                        <option value={50}>50% / 50% Equal Split</option>
-                        <option value={60}>60% (Tenant 2) / 40% (Tenant 1)</option>
-                        <option value={40}>40% (Tenant 2) / 60% (Tenant 1)</option>
-                      </select>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* 5. Property & Unit Details */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[#171717] font-semibold">Target Property</label>
-                    {properties.length === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsExistingTenantWizardOpen(false);
-                          setIsAddPropertyOpen(true);
-                        }}
-                        className="text-[11px] font-bold text-[#a31c1b] hover:underline flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>Add Property</span>
-                      </button>
+              {/* 5. Primary Party Details */}
+              <div className="space-y-3 p-3.5 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
+                <div className="font-extrabold text-[#06110c] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>{activeConfig.primaryRoleLabel}</span>
+                  <div className="flex items-center gap-2">
+                    {activeConfig.showBedSelector && (
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-[#666666]">Bed:</span>
+                        {vacantRoomBeds.length > 0 ? (
+                          <select
+                            value={primaryBedCode}
+                            onChange={(e) => setPrimaryBedCode(e.target.value)}
+                            className="px-2 py-0.5 rounded-lg bg-white border border-[#D2DDD7] text-[10px] font-mono font-bold text-[#06110c]"
+                          >
+                            {vacantRoomBeds.map(b => (
+                              <option key={b.id} value={b.bedCode}>{b.bedCode}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            placeholder="101-A"
+                            value={primaryBedCode}
+                            onChange={(e) => setPrimaryBedCode(e.target.value)}
+                            className="w-16 px-2 py-0.5 rounded-lg bg-white border border-[#D2DDD7] text-[10px] font-mono font-bold"
+                          />
+                        )}
+                      </div>
+                    )}
+                    {partyCount > 1 && (
+                      <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-full border border-[#D2DDD7]">
+                        <span className="text-[10px] text-[#666666]">Share:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={primarySharePct}
+                          onChange={(e) => {
+                            setPrimarySharePct(Math.max(0, Math.min(100, Number(e.target.value) || 0)));
+                            clearFieldError('sharePct');
+                          }}
+                          className="w-10 text-[10px] font-black text-[#06110c] text-right focus:outline-none"
+                        />
+                        <span className="text-[10px] font-bold">%</span>
+                      </div>
                     )}
                   </div>
-                  {properties.length === 0 ? (
-                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
-                      <span className="text-[11px]">No property listed yet.</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsExistingTenantWizardOpen(false);
-                          setIsAddPropertyOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#06110c] hover:bg-[#171717] text-white font-bold text-[11px] shrink-0 cursor-pointer shadow-2xs"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>+ Add Property</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <select
-                      value={formData.propertyId}
-                      onChange={(e) => handlePropertyChange(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c]"
-                    >
-                      {properties.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.type})
-                        </option>
-                      ))}
-                    </select>
-                  )}
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[#171717] font-semibold">Unit / Room Number <span className="text-rose-600">*</span></label>
-                    {fieldErrors.unitNumber && (
-                      <span className="text-[10px] font-bold text-rose-600">
-                        {fieldErrors.unitNumber}
-                      </span>
-                    )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[#171717] font-semibold">Full Name <span className="text-rose-600">*</span></label>
+                      {fieldErrors.name && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.name}</span>}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder={activeConfig.namePlaceholder}
+                      value={formData.name}
+                      onChange={(e) => { setFormData({ ...formData, name: e.target.value }); clearFieldError('name'); }}
+                      className={`w-full px-3 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none ${
+                        fieldErrors.name ? 'border-rose-500 bg-rose-50/20' : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
+                      }`}
+                    />
                   </div>
-                  <input
-                    type="text"
-                    placeholder="e.g. Room 204 or Flat 3B"
-                    value={formData.unitNumber}
-                    onChange={(e) => {
-                      setFormData({ ...formData, unitNumber: e.target.value });
-                      clearFieldError('unitNumber');
-                    }}
-                    className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition ${
-                      fieldErrors.unitNumber
-                        ? 'border-rose-500 bg-rose-50/20'
-                        : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
-                    }`}
-                  />
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[#171717] font-semibold">Mobile <span className="text-rose-600">*</span></label>
+                      {fieldErrors.phone && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.phone}</span>}
+                    </div>
+                    <input
+                      type="tel"
+                      placeholder="+91 98470 XXXXX"
+                      value={formData.phone}
+                      onChange={(e) => { setFormData({ ...formData, phone: e.target.value }); clearFieldError('phone'); }}
+                      className={`w-full px-3 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none ${
+                        fieldErrors.phone ? 'border-rose-500 bg-rose-50/20' : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[#171717] font-semibold">Email <span className="text-rose-600">*</span></label>
+                      {fieldErrors.email && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.email}</span>}
+                    </div>
+                    <input
+                      type="email"
+                      placeholder="party1@example.com"
+                      value={formData.email}
+                      onChange={(e) => { setFormData({ ...formData, email: e.target.value }); clearFieldError('email'); }}
+                      className={`w-full px-3 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none ${
+                        fieldErrors.email ? 'border-rose-500 bg-rose-50/20' : 'bg-white border-[#D2DDD7] focus:border-[#06110c]'
+                      }`}
+                    />
+                  </div>
                 </div>
               </div>
 
-              {/* 6. Rent & Deposit */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* 6. Dynamic Co-Parties Table (Bedmates / Roommates / Business Partners / Co-Lessees) */}
+              {coParties.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-3 animate-in fade-in">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-extrabold text-amber-900 flex items-center gap-1.5 text-xs">
+                      <Users className="h-3.5 w-3.5 text-amber-800" />
+                      <span>{activeConfig.coPartyPlural} ({coParties.length} Additional)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {fieldErrors.sharePct && (
+                        <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                          {fieldErrors.sharePct}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleEqualSplit}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[10px] font-bold hover:bg-amber-100 cursor-pointer"
+                      >
+                        Equal Split ({Math.floor(100 / partyCount)}% each)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-xl border border-amber-200 bg-white">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="bg-amber-50/80 text-amber-900 uppercase text-[9px] border-b border-amber-200">
+                        <tr>
+                          <th className="py-2 px-2">Role</th>
+                          {activeConfig.showBedSelector && <th className="py-2 px-2">Bed</th>}
+                          <th className="py-2 px-2">Full Name *</th>
+                          <th className="py-2 px-2">Mobile *</th>
+                          <th className="py-2 px-2">Email *</th>
+                          <th className="py-2 px-2 text-right">Share %</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-amber-100">
+                        {coParties.map((cp, idx) => (
+                          <tr key={idx}>
+                            <td className="py-2 px-2 font-bold text-amber-950 whitespace-nowrap">
+                              {activeConfig.coPartySingular} {idx + 2}
+                            </td>
+                            {activeConfig.showBedSelector && (
+                              <td className="py-2 px-2">
+                                {vacantRoomBeds.length > 0 ? (
+                                  <select
+                                    value={cp.bedCode}
+                                    onChange={(e) => setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, bedCode: e.target.value } : x))}
+                                    className="px-1.5 py-1 rounded-lg border border-amber-200 font-mono text-[10px] font-bold bg-white"
+                                  >
+                                    <option value="">Auto</option>
+                                    {vacantRoomBeds.map(b => (
+                                      <option key={b.id} value={b.bedCode}>{b.bedCode}</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    placeholder={`101-${String.fromCharCode(66 + idx)}`}
+                                    value={cp.bedCode}
+                                    onChange={(e) => setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, bedCode: e.target.value } : x))}
+                                    className="w-16 px-1.5 py-1 rounded-lg border border-amber-200 font-mono text-[10px]"
+                                  />
+                                )}
+                              </td>
+                            )}
+                            <td className="py-2 px-2">
+                              <input
+                                type="text"
+                                placeholder={activeConfig.coNamePlaceholder}
+                                value={cp.name}
+                                onChange={(e) => {
+                                  setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, name: e.target.value } : x));
+                                  clearFieldError(`co_name_${idx}`);
+                                }}
+                                className={`w-full min-w-[120px] px-2 py-1 rounded-lg border ${
+                                  fieldErrors[`co_name_${idx}`] ? 'border-rose-500 bg-rose-50/30' : 'border-amber-200'
+                                }`}
+                              />
+                            </td>
+                            <td className="py-2 px-2">
+                              <input
+                                type="tel"
+                                placeholder="+91 98450 XXXXX"
+                                value={cp.phone}
+                                onChange={(e) => {
+                                  setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, phone: e.target.value } : x));
+                                  clearFieldError(`co_phone_${idx}`);
+                                }}
+                                className={`w-full min-w-[110px] px-2 py-1 rounded-lg border ${
+                                  fieldErrors[`co_phone_${idx}`] ? 'border-rose-500 bg-rose-50/30' : 'border-amber-200'
+                                }`}
+                              />
+                            </td>
+                            <td className="py-2 px-2">
+                              <input
+                                type="email"
+                                placeholder={`party${idx + 2}@example.com`}
+                                value={cp.email}
+                                onChange={(e) => {
+                                  setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, email: e.target.value } : x));
+                                  clearFieldError(`co_email_${idx}`);
+                                }}
+                                className={`w-full min-w-[130px] px-2 py-1 rounded-lg border ${
+                                  fieldErrors[`co_email_${idx}`] ? 'border-rose-500 bg-rose-50/30' : 'border-amber-200'
+                                }`}
+                              />
+                            </td>
+                            <td className="py-2 px-2 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={cp.rentSharePercentage}
+                                onChange={(e) => {
+                                  setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, rentSharePercentage: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : x));
+                                  clearFieldError('sharePct');
+                                }}
+                                className="w-14 px-1.5 py-1 rounded-lg border border-amber-200 text-right font-bold"
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* 7. Rent, Deposit & Optional CAM */}
+              <div className={`grid gap-3 ${activeConfig.showBusinessFields ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[#171717] font-semibold">Total Room Rent (₹) <span className="text-rose-600">*</span></label>
-                    {fieldErrors.monthlyRent && (
-                      <span className="text-[10px] font-bold text-rose-600">
-                        {fieldErrors.monthlyRent}
-                      </span>
-                    )}
+                    <label className="text-[#171717] font-semibold">
+                      {activeConfig.rentFieldLabel} <span className="text-rose-600">*</span>
+                    </label>
+                    {fieldErrors.monthlyRent && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.monthlyRent}</span>}
                   </div>
                   <input
                     type="number"
                     placeholder="e.g. 24000"
                     value={formData.monthlyRent}
-                    onChange={(e) => {
-                      setFormData({ ...formData, monthlyRent: e.target.value });
-                      clearFieldError('monthlyRent');
-                    }}
-                    className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none transition font-tabular ${
-                      fieldErrors.monthlyRent
-                        ? 'border-rose-500 bg-rose-50/20'
-                        : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
+                    onChange={(e) => { setFormData({ ...formData, monthlyRent: e.target.value }); clearFieldError('monthlyRent'); }}
+                    className={`w-full px-3.5 py-2 rounded-xl border text-[#171717] placeholder-[#888888] focus:outline-none font-tabular ${
+                      fieldErrors.monthlyRent ? 'border-rose-500 bg-rose-50/20' : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
                     }`}
                   />
-                  {formData.roomSharing === '2_Sharing' && totalRentNum > 0 && (
-                    <span className="text-[10px] text-[#06110c] font-bold mt-0.5 block">
-                      T1: ₹{primaryRentNum.toLocaleString('en-IN')} | T2: ₹{coRentNum.toLocaleString('en-IN')}
-                    </span>
-                  )}
                 </div>
 
                 <div>
-                  <label className="block text-[#171717] font-semibold mb-1">Total Security Deposit (₹)</label>
+                  <label className="block text-[#171717] font-semibold mb-1">{activeConfig.depositFieldLabel}</label>
                   <input
                     type="number"
                     placeholder="e.g. 48000"
@@ -809,32 +1242,94 @@ export default function ExistingTenantWizardModal() {
                     className="w-full px-3.5 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] placeholder-[#888888] focus:outline-none focus:border-[#06110c] font-tabular"
                   />
                 </div>
+
+                {activeConfig.showBusinessFields && (
+                  <div>
+                    <label className="block text-[#171717] font-semibold mb-1">Monthly CAM Charges (₹)</label>
+                    <input
+                      type="number"
+                      placeholder="e.g. 15000"
+                      value={formData.camCharges}
+                      onChange={(e) => setFormData({ ...formData, camCharges: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-teal-50/60 border border-teal-200 text-[#171717] placeholder-[#888888] font-tabular"
+                    />
+                  </div>
+                )}
               </div>
 
-              {/* 7. Room Food & Mess Plan Checkbox */}
-              <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-8 w-8 rounded-xl bg-white text-[#06110c] flex items-center justify-center">
-                    <Utensils className="h-4 w-4" />
+              {/* 8. Live Agreement & Rent Split Summary Table */}
+              <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-extrabold text-[#06110c] text-xs">
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Agreement Preview: {activeConfig.agreementTitle}</span>
                   </div>
-                  <div>
-                    <div className="font-bold text-[#171717] text-xs">Include Room Food &amp; Mess Subscription</div>
-                    <div className="text-[10px] text-[#666666]">
-                      {formData.includeFood
-                        ? 'Dining card active on tenant portal (breakfast, lunch, dinner passes included)'
-                        : 'No food added for this room (tenant will see accommodation-only notice)'}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#D2DDD7] text-[#171717]">
+                    {selectedStructureOption.label}
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#666666]">{activeConfig.agreementNote}</p>
+
+                {totalRentNum > 0 && (
+                  <div className="overflow-x-auto rounded-xl border border-[#D2DDD7] bg-white">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="bg-[#E8F0EC] text-[#06110c] uppercase text-[9px]">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Party Role</th>
+                          {activeConfig.showBedSelector && <th className="py-1.5 px-2.5">Bed</th>}
+                          <th className="py-1.5 px-2.5">Name</th>
+                          <th className="py-1.5 px-2.5 text-right">Share</th>
+                          <th className="py-1.5 px-2.5 text-right">Monthly Rent</th>
+                          <th className="py-1.5 px-2.5 text-right">Deposit</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E0E0E0]">
+                        {allPartySummaries.map(row => (
+                          <tr key={row.key}>
+                            <td className="py-1.5 px-2.5 font-semibold text-[#171717]">{row.roleLabel}</td>
+                            {activeConfig.showBedSelector && (
+                              <td className="py-1.5 px-2.5 font-mono text-[10px] text-indigo-700 font-bold">
+                                {row.bedCode || 'Auto'}
+                              </td>
+                            )}
+                            <td className="py-1.5 px-2.5 text-[#171717]">{row.name || '—'}</td>
+                            <td className="py-1.5 px-2.5 text-right font-bold">{row.sharePct}%</td>
+                            <td className="py-1.5 px-2.5 text-right font-bold text-emerald-800">₹{row.rent.toLocaleString('en-IN')}</td>
+                            <td className="py-1.5 px-2.5 text-right text-[#546E7A]">₹{row.deposit.toLocaleString('en-IN')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* 9. PG Food & Mess Checkbox (ONLY for PG/Co-Living) */}
+              {activeConfig.showFoodOption && (
+                <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-8 w-8 rounded-xl bg-white text-[#06110c] flex items-center justify-center">
+                      <Utensils className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="font-bold text-[#171717] text-xs">Include PG Food &amp; Mess Subscription</div>
+                      <div className="text-[10px] text-[#666666]">
+                        {formData.includeFood
+                          ? 'Dining card active on resident portal (breakfast, lunch, dinner passes included)'
+                          : 'Accommodation-only plan (no food charges included in agreement)'}
+                      </div>
                     </div>
                   </div>
+                  <input
+                    type="checkbox"
+                    checked={formData.includeFood}
+                    onChange={(e) => setFormData({ ...formData, includeFood: e.target.checked })}
+                    className="h-4 w-4 rounded accent-[#06110c] cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="checkbox"
-                  checked={formData.includeFood}
-                  onChange={(e) => setFormData({ ...formData, includeFood: e.target.checked })}
-                  className="h-4 w-4 rounded accent-[#06110c] cursor-pointer"
-                />
-              </div>
+              )}
 
-              {/* 8. Dates */}
+              {/* 10. Dates */}
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[#171717] font-semibold mb-1">Lease Start</label>
@@ -842,26 +1337,24 @@ export default function ExistingTenantWizardModal() {
                     type="date"
                     value={formData.leaseStart}
                     onChange={(e) => setFormData({ ...formData, leaseStart: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c]"
+                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717]"
                   />
                 </div>
-
                 <div>
                   <label className="block text-[#171717] font-semibold mb-1">Lease End</label>
                   <input
                     type="date"
                     value={formData.leaseEnd}
                     onChange={(e) => setFormData({ ...formData, leaseEnd: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c]"
+                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717]"
                   />
                 </div>
-
                 <div>
                   <label className="block text-[#171717] font-semibold mb-1">Rent Due Date</label>
                   <select
                     value={formData.rentDueDate}
                     onChange={(e) => setFormData({ ...formData, rentDueDate: Number(e.target.value) })}
-                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c]"
+                    className="w-full px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717]"
                   >
                     <option value={1}>1st of month</option>
                     <option value={5}>5th of month</option>
@@ -873,13 +1366,13 @@ export default function ExistingTenantWizardModal() {
               <div className="pt-2">
                 <button
                   type="submit"
-                  className="w-full py-3.5 rounded-2xl bg-[#06110c] hover:bg-[#06110c] text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3.5 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Send className="h-4 w-4" />
                   <span>
-                    {formData.roomSharing === '2_Sharing'
-                      ? 'Generate Dual Onboarding Invite Links (2 Roommates)'
-                      : 'Generate Onboarding Invite Link'}
+                    {partyCount > 1
+                      ? `Generate ${partyCount} Invite Links & ${activeConfig.agreementTitle}`
+                      : `Generate Invite Link & ${activeConfig.agreementTitle}`}
                   </span>
                 </button>
               </div>
@@ -890,171 +1383,104 @@ export default function ExistingTenantWizardModal() {
             <div className="space-y-4 text-xs">
               <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#06110c]/30 text-[#171717]">
                 <div className="font-extrabold text-sm mb-1 text-[#06110c]">
-                  {formData.roomSharing === '2_Sharing'
-                    ? 'Dual Roommate Onboarding Links Ready!'
+                  {partyCount > 1
+                    ? `${partyCount} ${activeConfig.coPartyPlural} Onboarding Links Ready!`
                     : 'Invitation Link Ready!'}
                 </div>
                 <p className="text-[11px] leading-relaxed">
-                  {formData.roomSharing === '2_Sharing' ? (
-                    <>Send the personal invite links to both <b>{formData.name}</b> and <b>{formData.coTenantName}</b>. Both tenants will complete mandatory Aadhaar/PAN eKYC, upload rental documents, and sign their joint lease agreement.</>
-                  ) : (
-                    <>Tenant <b>{formData.name}</b> will complete digital Aadhaar eKYC, register their bank autopay, and sign the digital lease.</>
-                  )}
+                  Each party will complete mandatory Aadhaar/PAN eKYC and sign the <b>{activeConfig.agreementTitle}</b> for <b>{targetProp?.name}</b> ({formData.unitNumber}).
                 </p>
               </div>
 
-              {/* Link for Tenant 1 */}
-              <div className="p-3.5 rounded-2xl bg-white border border-[#D2DDD7] space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-[#171717] text-xs">
-                      {formData.roomSharing === '2_Sharing' ? `1. Invite Link for ${formData.name}` : 'Tenant Onboarding Link'}
-                    </span>
-                    <span className="text-[10px] font-bold text-[#06110c] bg-[#E8F0EC] border border-[#D2DDD7] px-2 py-0.5 rounded-full">
-                      {formData.tenancyType}
-                    </span>
-                  </div>
-                  {formData.roomSharing === '2_Sharing' && (
-                    <span className="text-[10px] font-bold text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded-full">
-                      Rent: ₹{primaryRentNum.toLocaleString('en-IN')}/mo
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={inviteLinkPrimary}
-                    className="flex-1 px-3 py-2 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] text-xs select-all font-mono"
-                  />
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(inviteLinkPrimary);
-                      setCopiedPrimary(true);
-                      setTimeout(() => setCopiedPrimary(false), 2000);
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-[#06110c] text-white font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
+              {allPartySummaries.map((party, idx) => {
+                const link = buildInviteLink({
+                  name: party.name,
+                  email: party.email,
+                  phone: party.phone,
+                  rent: party.rent,
+                  deposit: party.deposit,
+                  bedCode: party.bedCode,
+                  isCo: party.isCo
+                });
+                const isCopied = copiedKey === party.key;
+                return (
+                  <div
+                    key={party.key}
+                    className={`p-3.5 rounded-2xl border space-y-2 ${
+                      idx === 0 ? 'bg-white border-[#D2DDD7]' : 'bg-amber-50/70 border-amber-300'
+                    }`}
                   >
-                    {copiedPrimary ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    <span>{copiedPrimary ? 'Copied' : 'Copy'}</span>
-                  </button>
-                  <a
-                    href={inviteLinkPrimary}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3.5 py-2 rounded-xl bg-[#171717] hover:bg-[#06110c] text-white font-bold flex items-center gap-1 shadow-2xs cursor-pointer text-center"
-                    title="Open invite link in new tab"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    <span>Open</span>
-                  </a>
-                  <a
-                    href={`https://wa.me/?text=${encodeURIComponent(`Hi ${formData.name}, here is your digital tenancy onboarding & lease agreement link for Unit ${formData.unitNumber}: ${inviteLinkPrimary}`)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
-                  >
-                    <Share2 className="h-3.5 w-3.5" />
-                    <span>WhatsApp</span>
-                  </a>
-                </div>
-              </div>
-
-              {/* Link for Tenant 2 (When Sharing) */}
-              {formData.roomSharing === '2_Sharing' && (
-                <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-300 space-y-2 animate-in fade-in">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-amber-900 text-xs">
-                      2. Invite Link for {formData.coTenantName} (Roommate)
-                    </span>
-                    <span className="text-[10px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full">
-                      Rent: ₹{coRentNum.toLocaleString('en-IN')}/mo
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[#171717] text-xs">
+                          {idx + 1}. {party.name} ({party.roleLabel})
+                        </span>
+                        {party.bedCode && (
+                          <span className="text-[10px] font-mono font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                            Bed {party.bedCode}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-bold text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded-full">
+                        {party.sharePct}% • ₹{party.rent.toLocaleString('en-IN')}/mo
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={link}
+                        className="flex-1 px-3 py-2 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] text-xs select-all font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(party.key, link)}
+                        className="px-3 py-2 rounded-xl bg-[#06110c] text-white font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <a
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2 rounded-xl bg-[#171717] text-white font-bold flex items-center gap-1"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Open</span>
+                      </a>
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(`Hi ${party.name}, here is your ${activeConfig.agreementTitle} onboarding link for ${targetProp?.name} (${formData.unitNumber}): ${link}`)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={inviteLinkCoTenant}
-                      className="flex-1 px-3 py-2 rounded-xl bg-white border border-amber-300 text-[#171717] text-xs select-all font-mono"
-                    />
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(inviteLinkCoTenant);
-                        setCopiedCoTenant(true);
-                        setTimeout(() => setCopiedCoTenant(false), 2000);
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-[#06110c] text-white font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
-                    >
-                      {copiedCoTenant ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>{copiedCoTenant ? 'Copied' : 'Copy'}</span>
-                    </button>
-                    <a
-                      href={inviteLinkCoTenant}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-xl bg-[#171717] hover:bg-[#06110c] text-white font-bold flex items-center gap-1 shadow-2xs cursor-pointer text-center"
-                      title="Open co-tenant invite link in new tab"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>Open</span>
-                    </a>
-                    <a
-                      href={`https://wa.me/?text=${encodeURIComponent(`Hi ${formData.coTenantName}, here is your shared room onboarding & joint lease agreement link for Unit ${formData.unitNumber}: ${inviteLinkCoTenant}`)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
-                    >
-                      <Share2 className="h-3.5 w-3.5" />
-                      <span>WhatsApp</span>
-                    </a>
-                  </div>
-                </div>
-              )}
-
-              <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-2">
-                <div className="font-bold text-[#171717]">Included in Digital Onboarding:</div>
-                <ul className="space-y-1.5 text-[#666666] text-[11px]">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>UIDAI Aadhaar &amp; PAN mandatory eKYC + Document Upload</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      {formData.roomSharing === '2_Sharing'
-                        ? 'Joint Rental Agreement signed by both roommates, shared with landlord'
-                        : 'Digital Tenancy Agreement signed & shared with landlord'}
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      {formData.includeFood
-                        ? 'Mess & Dining food pass enabled on tenant dashboard'
-                        : 'Room-only accommodation activated (no food plan)'}
-                    </span>
-                  </li>
-                </ul>
-              </div>
+                );
+              })}
 
               <div className="pt-2 flex items-center justify-between gap-3">
                 <button
+                  type="button"
                   onClick={() => setStep(1)}
                   className="px-4 py-2.5 rounded-2xl bg-[#E8F0EC] text-[#171717] hover:bg-[#D2DDD7] font-bold cursor-pointer"
                 >
                   Edit Terms
                 </button>
-
                 <button
+                  type="button"
                   onClick={handleSimulateTenantAcceptance}
-                  className="flex-1 py-3 rounded-2xl bg-[#06110c] hover:bg-[#06110c] text-white font-bold shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-3 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ShieldCheck className="h-4 w-4" />
                   <span>
-                    {formData.roomSharing === '2_Sharing'
-                      ? 'Simulate Dual Acceptance (Connect Both Roommates)'
-                      : 'Simulate Instant Tenant Acceptance'}
+                    {partyCount > 1
+                      ? `Simulate Acceptance & Connect All ${partyCount} Parties`
+                      : 'Simulate Instant Acceptance & Generate Agreement'}
                   </span>
                 </button>
               </div>
@@ -1062,30 +1488,52 @@ export default function ExistingTenantWizardModal() {
           )}
 
           {step === 3 && (
-            <div className="text-center py-6 space-y-4">
-              <div className="h-16 w-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-                <CheckCircle className="h-9 w-9" />
+            <div className="text-center py-4 space-y-4">
+              <div className="h-14 w-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                <CheckCircle className="h-8 w-8" />
               </div>
 
               <div>
                 <h3 className="text-lg font-extrabold text-[#171717]">
-                  {formData.roomSharing === '2_Sharing'
-                    ? 'Both Roommates Successfully Connected!'
-                    : 'Tenancy Successfully Connected!'}
+                  {partyCount > 1
+                    ? `All ${partyCount} ${activeConfig.coPartyPlural} Connected!`
+                    : `${activeConfig.label} Lease Successfully Connected!`}
                 </h3>
                 <p className="text-xs text-[#666666] max-w-md mx-auto mt-1 leading-relaxed">
-                  {formData.roomSharing === '2_Sharing' ? (
-                    <><b>{formData.name}</b> and <b>{formData.coTenantName}</b> are connected to Unit {formData.unitNumber}. Both tenants have joint roommate status, split rent invoices (₹{primaryRentNum.toLocaleString('en-IN')} &amp; ₹{coRentNum.toLocaleString('en-IN')}), shared maintenance ticket coordination, and digital agreements verified.</>
-                  ) : (
-                    <><b>{formData.name}</b> has been onboarded into Unit {formData.unitNumber}. Unit marked OCCUPIED, security deposit recorded in escrow ledger, and automated rent schedule activated.</>
-                  )}
+                  Generated <b>{activeConfig.agreementTitle}</b> for <b>{targetProp?.name}</b> ({formData.unitNumber}). Split invoices, escrow deposit ledger entry, and bed/unit occupancy are now updated live.
                 </p>
+              </div>
+
+              <div className="max-w-lg mx-auto overflow-x-auto rounded-2xl border border-[#D2DDD7] text-left">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#E8F0EC] text-[#06110c] text-[10px] uppercase">
+                    <tr>
+                      <th className="py-2 px-3">Party</th>
+                      <th className="py-2 px-3">Role / Bed</th>
+                      <th className="py-2 px-3 text-right">Rent Invoice</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E0E0E0]">
+                    {allPartySummaries.map(p => (
+                      <tr key={p.key}>
+                        <td className="py-2 px-3 font-bold text-[#171717]">{p.name}</td>
+                        <td className="py-2 px-3 text-[#546E7A]">
+                          {p.roleLabel}{p.bedCode ? ` • Bed ${p.bedCode}` : ''}
+                        </td>
+                        <td className="py-2 px-3 text-right font-bold text-emerald-800">
+                          ₹{p.rent.toLocaleString('en-IN')}/mo ({p.sharePct}%)
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
 
               <div className="pt-2">
                 <button
+                  type="button"
                   onClick={handleClose}
-                  className="px-6 py-2.5 rounded-2xl bg-[#06110c] hover:bg-[#06110c] text-white font-bold text-xs shadow-md transition cursor-pointer"
+                  className="px-6 py-2.5 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs shadow-md transition cursor-pointer"
                 >
                   Return to Dashboard
                 </button>

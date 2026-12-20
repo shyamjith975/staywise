@@ -193,7 +193,7 @@ export function validateSignupPayload(body: any): ValidationResult<SignupPayload
     errors.push({ field: 'password', message: passRes.message! });
   }
 
-  const ALLOWED_SIGNUP_ROLES: UserRole[] = ['owner', 'tenant', 'manager', 'vendor', 'estate_manager', 'admin'];
+  const ALLOWED_SIGNUP_ROLES: UserRole[] = ['owner', 'tenant', 'manager', 'vendor', 'estate_manager'];
   if (!body.role || !ALLOWED_SIGNUP_ROLES.includes(body.role)) {
     errors.push({
       field: 'role',
@@ -355,6 +355,31 @@ export function validatePropertyPayload(body: any): ValidationResult<any> {
     errors.push({ field: 'totalUnits', message: unitsVal.message! });
   }
 
+  const SUPPORTED_PROPERTY_TYPES = new Set([
+    'Apartment', 'Residential Apartment', 'Residential Flat', 'Flat',
+    'Villa', 'Independent House', 'House', 'Duplex', 'Studio',
+    'Room', 'Shared Room', 'Serviced Apartment', 'Holiday Home', 'Vacation Rental',
+    'Senior Living', 'Student Accommodation',
+    'PG', 'PG_HOSTEL', 'PG / Hostel', 'Hostel', 'Co-living', 'Co-Living', 'Dormitory',
+    'Student Housing', 'Working-Professional Housing', "Women's PG", "Men's PG", 'Family PG',
+    'Commercial', 'Commercial Building', 'Commercial Office', 'Commercial Complex',
+    'Office', 'Office Building', 'Shop', 'Retail Shop', 'Retail Space', 'Showroom',
+    'Restaurant Space', 'Mall Unit', 'Business Centre', 'Coworking Space',
+    'Clinic', 'School/Training Centre', 'Tech Park',
+    'Warehouse', 'Godown', 'Industrial Unit', 'Industrial Property', 'Factory', 'Workshop',
+    'Estate', 'Villa Estate', 'Farmhouse', 'Plantation', 'Agricultural Estate',
+    'Holiday Estate', 'Gated Community', 'Private Estate', 'Resort Property',
+    'Corporate Campus', 'Industrial Estate', 'Business Park', 'Logistics Park',
+    'Boutique Hotel', 'Resort'
+  ]);
+  const propType = sanitizeString(body.type || 'Apartment');
+  if (!SUPPORTED_PROPERTY_TYPES.has(propType)) {
+    errors.push({
+      field: 'type',
+      message: `Unsupported property type '${propType}'. Supported types: ${Array.from(SUPPORTED_PROPERTY_TYPES).join(', ')}.`
+    });
+  }
+
   return {
     isValid: errors.length === 0,
     sanitizedData: {
@@ -367,7 +392,7 @@ export function validatePropertyPayload(body: any): ValidationResult<any> {
       expectedMonthlyRent: rentVal.value || 0,
       totalUnits: unitsVal.value || 1,
       portfolio: sanitizeString(body.portfolio || 'Default Portfolio'),
-      type: sanitizeString(body.type || 'Apartment') as PropertyType
+      type: propType as PropertyType
     },
     errors
   };

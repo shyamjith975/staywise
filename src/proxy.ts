@@ -43,7 +43,12 @@ function resolveRateRule(pathname: string, method: string, isAuthenticated: bool
     return { limit: 5, windowMs: 15 * 60 * 1000, label: 'Login (5 attempts / 15 min)' };
   }
   if (pathname.startsWith('/api/auth/otp')) {
-    return { limit: 3, windowMs: 10 * 60 * 1000, label: 'OTP Generation (3 requests / 10 min)' };
+    if (method === 'GET') {
+      return { limit: 60, windowMs: 60 * 1000, label: 'OTP Economics Telemetry (60 requests / min)' };
+    }
+    // Fine-grained OTP send cooldowns & verify attempt caps are enforced in /api/auth/otp;
+    // keep the proxy gate high enough that OTP verification is never blocked after OTP send/resend.
+    return { limit: 30, windowMs: 10 * 60 * 1000, label: 'OTP Endpoint (30 requests / 10 min)' };
   }
   if (pathname.startsWith('/api/auth/reset-password')) {
     return { limit: 3, windowMs: 60 * 60 * 1000, label: 'Password Reset (3 requests / hour)' };
@@ -129,9 +134,11 @@ export function proxy(req: NextRequest) {
   // Rate Limiting on /api routes
   if (pathname.startsWith('/api')) {
     const rule = resolveRateRule(pathname, req.method, isAuthenticated);
-    const routeCategory = pathname.startsWith('/api/auth') 
-      ? pathname 
-      : (pathname.startsWith('/api/documents/upload') ? 'upload' : (pathname.includes('/search') ? 'search' : 'general'));
+    const routeCategory = pathname.startsWith('/api/auth/otp')
+      ? `${pathname}:${req.method}`
+      : (pathname.startsWith('/api/auth')
+        ? pathname
+        : (pathname.startsWith('/api/documents/upload') ? 'upload' : (pathname.includes('/search') ? 'search' : 'general')));
 
     const { allowed, remaining, limit, resetSec, label } = evaluateRateLimit(clientIdentifier, rule, routeCategory);
 

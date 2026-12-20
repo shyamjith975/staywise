@@ -102,7 +102,7 @@ function AdminShell() {
         setAdminLoading(false);
         return;
       }
-      login('admin', data.user);
+      login('admin', data.user, data.token);
     } catch (err: any) {
       setAdminError(err.message || 'Connection failed.');
     } finally {

@@ -38,7 +38,7 @@ export default function FloatingNavRail() {
 
   const ownerNavItems: NavItem[] = [
     { id: 'dashboard', label: 'Universal Dashboard', icon: <LayoutGrid className="h-4 w-4" /> },
-    { id: 'deposit_protect', label: 'Zero-Deposit Protect', icon: <ShieldCheck className="h-4 w-4 text-[#a31c1b]" /> },
+    { id: 'rent_protect', label: 'Rent Protect (Partner)', icon: <ShieldCheck className="h-4 w-4 text-emerald-700" /> },
     { id: 'properties', label: 'Properties & Units', icon: <Building2 className="h-4 w-4" />, hasPlus: true },
     { id: 'pg', label: 'PG & Co-Living Beds', icon: <BedDouble className="h-4 w-4 text-[#a31c1b]" />, hasPlus: true },
     { id: 'commercial', label: 'Commercial & CAM Hub', icon: <Briefcase className="h-4 w-4" /> },
@@ -66,7 +66,7 @@ export default function FloatingNavRail() {
   const tenantNavItems: NavItem[] = [
     { id: 'dashboard', label: 'My Space', icon: <LayoutGrid className="h-4 w-4" /> },
     { id: 'rewards', label: 'WisePoints Rewards', icon: <Gift className="h-4 w-4 text-[#a31c1b]" /> },
-    { id: 'deposit_protect', label: 'Zero-Deposit Protect', icon: <ShieldCheck className="h-4 w-4 text-[#a31c1b]" /> },
+    { id: 'rent_protect', label: 'Rent Protect (Partner)', icon: <ShieldCheck className="h-4 w-4 text-emerald-700" /> },
     { id: 'rentflow', label: 'Rent & Receipts', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'maintenance', label: 'Maintenance Requests', icon: <Wrench className="h-4 w-4" /> },
     { id: 'moveflow', label: 'MoveFlow & Referrals', icon: <Gift className="h-4 w-4 text-[#546E7A]" /> },
@@ -77,7 +77,7 @@ export default function FloatingNavRail() {
 
   const adminNavItems: NavItem[] = [
     { id: 'dashboard', label: 'Governance Centre', icon: <ShieldCheck className="h-4 w-4 text-[#a31c1b]" /> },
-    { id: 'deposit_protect', label: 'Zero-Deposit Risk', icon: <ShieldCheck className="h-4 w-4" /> },
+    { id: 'rent_protect', label: 'Rent Protect Admin', icon: <ShieldCheck className="h-4 w-4 text-emerald-700" /> },
     { id: 'properties', label: 'Properties Surveillance', icon: <Building2 className="h-4 w-4" /> },
     { id: 'tenants', label: 'Tenants Directory', icon: <Users2 className="h-4 w-4" /> },
     { id: 'rentflow', label: 'Ledger Surveillance', icon: <CreditCard className="h-4 w-4" /> },
@@ -174,7 +174,18 @@ export default function FloatingNavRail() {
               Unlock automated WhatsApp rent collection &amp; sub-meters
             </p>
             <button
-              onClick={() => setActiveView('settings')}
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  try {
+                    localStorage.setItem('staywise_settings_tab', 'SUBSCRIPTION');
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('tab', 'SUBSCRIPTION');
+                    window.history.replaceState({}, '', url.toString());
+                    window.dispatchEvent(new CustomEvent('staywise:settings-tab', { detail: 'SUBSCRIPTION' }));
+                  } catch {}
+                }
+                setActiveView('settings');
+              }}
               className="w-full py-1.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-black transition shadow-2xs cursor-pointer"
             >
               Upgrade Plan

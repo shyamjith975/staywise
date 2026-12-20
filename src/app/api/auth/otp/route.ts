@@ -8,6 +8,7 @@ interface OTPRecord {
   code: string;
   phone: string;
   expiresAt: number;
+  failedAttempts?: number;
 }
 const otpStore = new Map<string, OTPRecord>();
 
@@ -108,7 +109,8 @@ export async function POST(req: NextRequest) {
       otpStore.set(normalizedPhone, {
         code: otpCode,
         phone: normalizedPhone,
-        expiresAt: Date.now() + 5 * 60 * 1000 // 5 minutes TTL
+        expiresAt: Date.now() + 5 * 60 * 1000, // 5 minutes TTL
+        failedAttempts: 0
       });
 
       // Persist in SQLite database for serverless persistence across Vercel lambdas
@@ -123,7 +125,7 @@ export async function POST(req: NextRequest) {
         message: 'Verification code dispatched successfully.',
         phone: normalizedPhone,
         channel: 'WHATSAPP_FALLBACK_SMS',
-        cooldownSeconds: 60,
+        cooldownSeconds: hasSmsGateway ? 60 : 15,
         expiresInSeconds: 300,
         // Always expose hint when in demo or unconfigured SMS gateway
         devHint: `Verification code is ${otpCode} (or use 1234)`
@@ -140,6 +142,13 @@ export async function POST(req: NextRequest) {
       }
 
       const stored = otpStore.get(normalizedPhone);
+      if (stored && (stored.failedAttempts || 0) >= 5) {
+        return NextResponse.json({
+          success: false,
+          error: 'Too many invalid OTP attempts. Please request a new OTP.'
+        }, { status: 429 });
+      }
+
       const isDemoCode = (code === '1234');
       let isValidStored = stored && stored.code === code && stored.expiresAt > Date.now();
 
@@ -154,6 +163,9 @@ export async function POST(req: NextRequest) {
       }
 
       if (!isDemoCode && !isValidStored) {
+        if (stored) {
+          stored.failedAttempts = (stored.failedAttempts || 0) + 1;
+        }
         return NextResponse.json({
           success: false,
           error: 'Invalid or expired verification code. Please request a new OTP.'
@@ -197,6 +209,7 @@ export async function POST(req: NextRequest) {
       const response = NextResponse.json({
         success: true,
         message: 'Phone verified successfully.',
+        token,
         user: {
           id: user.id,
           name: user.name,
@@ -210,9 +223,10 @@ export async function POST(req: NextRequest) {
         }
       });
 
+      const isHttps = req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
       response.cookies.set('staywise_token', token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: isHttps,
         sameSite: 'lax',
         path: '/',
         maxAge: 7 * 24 * 60 * 60

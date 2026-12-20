@@ -251,19 +251,18 @@ export default function TenantsDirectory() {
                   )}
                 </div>
 
-                {/* Uploaded Documents / Agreement */}
+                {/* Uploaded eKYC Verification Documents */}
                 <div className="p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-1.5">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-bold text-[#171717] flex items-center gap-1">
                       <Paperclip className="h-3.5 w-3.5 text-[#06110c]" />
-                      <span>Uploaded KYC &amp; Agreement Documents ({req.documents?.length || 2})</span>
+                      <span>Verified eKYC &amp; Identity Documents ({req.documents?.length || 1})</span>
                     </span>
-                    <span className="text-[10px] text-emerald-700 font-bold">✓ Uploaded by Tenant</span>
+                    <span className="text-[10px] text-emerald-700 font-bold">✓ eKYC Verified • Agreement Auto-Created on Approve</span>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {(req.documents && req.documents.length > 0 ? req.documents : [
-                      { id: '1', name: 'Aadhaar_Card_eKYC_Verified.pdf' },
-                      { id: '2', name: 'Signed_Rental_Agreement_Copy.pdf' }
+                      { id: '1', name: 'Aadhaar_PAN_eKYC_Verified.pdf' }
                     ]).map((d: any, idx: number) => (
                       <span key={d.id || idx} className="text-[10px] bg-white border border-[#D2DDD7] text-[#171717] px-2 py-0.5 rounded-md font-medium flex items-center gap-1">
                         <FileText className="h-3 w-3 text-[#546E7A]" />
@@ -472,7 +471,7 @@ export default function TenantsDirectory() {
                     <td className="py-3.5 px-4 font-tabular font-medium text-[#171717]">
                       ₹{(t.depositPaid || 0).toLocaleString('en-IN')}
                       <div className="text-[10px] text-[#666666]">
-                        {t.depositScheme === 'ZERO_DEPOSIT_PROTECT' ? 'Zero Deposit Protect' : 'Escrow locked'}
+                        Escrow locked
                       </div>
                     </td>
 
@@ -736,7 +735,7 @@ This agreement is legally binding and digitally registered in the Staywise Escro
                   ₹{(selectedTenantForDetails.depositPaid || 0).toLocaleString('en-IN')}
                 </span>
                 <span className="text-[9px] text-[#546E7A] block mt-0.5">
-                  {selectedTenantForDetails.depositScheme === 'ZERO_DEPOSIT_PROTECT' ? 'Zero Deposit Protect' : 'Escrow Locked'}
+                  Escrow Locked
                 </span>
               </div>
               <div className="p-3 rounded-2xl bg-white border border-[#D2DDD7]">
@@ -809,7 +808,7 @@ This agreement is legally binding and digitally registered in the Staywise Escro
                       <button
                         type="button"
                         onClick={() => {
-                          const text = `STAYWISE DIGITALLY VERIFIED DOCUMENT\nTitle: ${doc.name}\nTenant: ${selectedTenantForDetails.name}\nProperty: ${selectedTenantForDetails.propertyName}\nUnit: ${selectedTenantForDetails.unitNumber}\nTimestamp: ${new Date().toISOString()}\nStatus: Verified under Indian Information Technology Act 2000.`;
+                          const text = (doc as any).content || `STAYWISE DIGITALLY VERIFIED DOCUMENT\nTitle: ${doc.name}\nTenant: ${selectedTenantForDetails.name}\nProperty: ${selectedTenantForDetails.propertyName}\nUnit: ${selectedTenantForDetails.unitNumber}\nTimestamp: ${new Date().toISOString()}\nStatus: Verified under Indian Information Technology Act 2000.`;
                           const blob = new Blob([text], { type: 'text/plain' });
                           const url = URL.createObjectURL(blob);
                           const a = document.createElement('a');

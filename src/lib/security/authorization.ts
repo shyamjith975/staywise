@@ -59,7 +59,7 @@ export async function getAuthenticatedUser(req: NextRequest): Promise<AuthContex
       // If no session row in DB yet (e.g. legacy stateless token or mock unit test), fallback to user lookup
       if (sessionValidation.reason === 'SESSION_NOT_FOUND') {
         const legacyUser = await db.users.findById(tokenPayload.userId);
-        if (legacyUser) {
+        if (legacyUser && legacyUser.status !== 'SUSPENDED') {
           return { user: legacyUser, session: tokenPayload };
         }
       }
@@ -68,6 +68,7 @@ export async function getAuthenticatedUser(req: NextRequest): Promise<AuthContex
     }
 
     if (!sessionValidation.user) return null;
+    if (sessionValidation.user.status === 'SUSPENDED') return null;
 
     return {
       user: sessionValidation.user,
@@ -82,7 +83,7 @@ export async function getAuthenticatedUser(req: NextRequest): Promise<AuthContex
     console.error('[Staywise Auth] Session validation error:', err);
     // Graceful fallback to user lookup if sessions table check fails
     const user = await db.users.findById(tokenPayload.userId);
-    if (!user) return null;
+    if (!user || user.status === 'SUSPENDED') return null;
     return { user, session: tokenPayload };
   }
 }

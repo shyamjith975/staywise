@@ -15,6 +15,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import crypto from 'node:crypto';
+import { verifyPassword as authVerifyPassword } from '../src/lib/security/auth.ts';
 
 const COLORS = {
   reset: '\x1b[0m',
@@ -106,7 +107,7 @@ async function runTests() {
       continue;
     }
 
-    const matches = verifyPassword(acc.pass, userRow.password);
+    const matches = authVerifyPassword(acc.pass, userRow.password);
     if (!matches) {
       allDemoAuth = false;
       logFail(`Authentication failed for ${acc.email} using password "${acc.pass}".`);

@@ -130,11 +130,12 @@ export async function POST(req: NextRequest) {
     }, { status: 201 });
 
     // Set secure HTTP-only session cookie
+    const isHttps = req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
     response.cookies.set({
       name: 'staywise_token',
       value: session.token,
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       sameSite: 'lax',
       path: '/',
       maxAge: 48 * 60 * 60 // 48 hours

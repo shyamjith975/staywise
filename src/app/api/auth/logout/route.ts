@@ -40,11 +40,12 @@ export async function POST(req: NextRequest) {
     });
 
     // 1. Expire staywise_token cookie immediately
+    const isHttps = req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
     response.cookies.set({
       name: 'staywise_token',
       value: '',
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       sameSite: 'lax',
       path: '/',
       maxAge: 0,

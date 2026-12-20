@@ -102,6 +102,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (user.status === 'SUSPENDED') {
+      return NextResponse.json(
+        { success: false, error: 'ACCOUNT_SUSPENDED: This account has been suspended by an administrator.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
+      );
+    }
+
     // 4. Generate HMAC-SHA256 authenticated session token
     const session = createSessionToken(user.id, user.role, user.email);
 
@@ -140,11 +147,12 @@ export async function POST(req: NextRequest) {
       expiresAt: session.expiresAt
     });
 
+    const isHttps = req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
     response.cookies.set({
       name: 'staywise_token',
       value: session.token,
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       sameSite: 'lax',
       path: '/',
       maxAge: 48 * 60 * 60 // 48 hours

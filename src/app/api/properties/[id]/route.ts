@@ -51,6 +51,30 @@ export async function PUT(
     }
 
     const body = await req.json();
+    if (body.name !== undefined) {
+      const cleanName = String(body.name).trim();
+      if (cleanName.length < 3) {
+        return NextResponse.json(
+          { success: false, error: 'Property name is required (min 3 characters).' },
+          { status: 400 }
+        );
+      }
+      const ownerProps = await db.properties.findMany({ ownerId: existing.ownerId });
+      const dupProp = ownerProps.find(
+        p => p.id !== id && (p.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (dupProp) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'DUPLICATE_PROPERTY_NAME',
+            error: `Another property named "${cleanName}" already exists in your portfolio.`
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const updated = await db.properties.update(id, body);
     if (!updated) {
       return NextResponse.json({ success: false, error: 'Property not found' }, { status: 404 });

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../lib/db';
+import { invalidateBootstrapCache } from '../../../lib/cache/apiCache';
 
 export async function GET() {
   try {
@@ -19,6 +20,7 @@ export async function POST(req: NextRequest) {
       id: body.id || `ebill-${Date.now()}`,
       uploadedAt: new Date().toISOString()
     });
+    invalidateBootstrapCache();
 
     return NextResponse.json({ success: true, data: newBill }, { status: 201 });
   } catch (error) {

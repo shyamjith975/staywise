@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
+import { validateEmail, validatePhone } from '../../../../lib/validation';
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,6 +20,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const emailCheck = validateEmail(body.email);
+    if (!emailCheck.isValid) {
+      return NextResponse.json({ success: false, error: emailCheck.message }, { status: 400 });
+    }
+    if (body.phone !== undefined && body.phone !== null && String(body.phone).trim() !== '') {
+      const phoneCheck = validatePhone(body.phone);
+      if (!phoneCheck.isValid) {
+        return NextResponse.json({ success: false, error: phoneCheck.message }, { status: 400 });
+      }
+    }
+
     // Verify property exists before allowing onboarding
     const targetProperty = await db.properties.findById(body.propertyId);
     if (!targetProperty) {
@@ -26,6 +38,28 @@ export async function POST(req: NextRequest) {
         { success: false, error: 'You must add at least one property before onboarding a tenant.' },
         { status: 400 }
       );
+    }
+
+    // Duplicate tenant guard
+    const existingTenants = await db.tenants.findMany();
+    const activeTenants = existingTenants.filter(t => t.status !== 'Moved Out');
+    const normEmail = String(body.email).trim().toLowerCase();
+    const normPhone = body.phone ? String(body.phone).replace(/\D/g, '').slice(-10) : '';
+    const dupEmail = activeTenants.find(t => (t.email || '').trim().toLowerCase() === normEmail);
+    if (dupEmail) {
+      return NextResponse.json(
+        { success: false, code: 'DUPLICATE_TENANT_EMAIL', error: `Tenant with email "${body.email}" is already onboarded.` },
+        { status: 409 }
+      );
+    }
+    if (normPhone.length === 10 && normPhone !== '9800000000' && normPhone !== '0000000000') {
+      const dupPhone = activeTenants.find(t => (t.phone || '').replace(/\D/g, '').slice(-10) === normPhone);
+      if (dupPhone) {
+        return NextResponse.json(
+          { success: false, code: 'DUPLICATE_TENANT_PHONE', error: `Tenant with phone "${body.phone}" is already onboarded.` },
+          { status: 409 }
+        );
+      }
     }
 
     const onboardResult = await db.tenants.onboard({

@@ -120,16 +120,16 @@ export default function StaywiseRewardsHub() {
             WisePoints is Staywise&apos;s resident loyalty program designed to reward tenants for on-time rent payments, verified move-in condition reports, and lease renewals.
           </p>
           <p className="text-xs text-[#546E7A] max-w-md mx-auto leading-relaxed">
-            As a property owner or manager, your rental income and asset condition are safeguarded through <b className="text-[#171717]">Zero-Deposit Protect</b>.
+            As a property owner or manager, manage your rental guarantees and tenant claims cleanly through <b className="text-[#171717]">Rent Protect</b>.
           </p>
         </div>
         <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
           <button
-            onClick={() => setActiveView('deposit_protect')}
+            onClick={() => setActiveView('rent_protect')}
             className="px-5 py-2.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-2"
           >
             <ShieldCheck className="h-4 w-4 text-[#a31c1b]" />
-            <span>Open Zero-Deposit Protect</span>
+            <span>Open Rent Protect</span>
           </button>
           <button
             onClick={() => setActiveView('dashboard')}
@@ -203,11 +203,11 @@ export default function StaywiseRewardsHub() {
               </button>
 
               <button
-                onClick={() => setActiveView('deposit_protect')}
+                onClick={() => setActiveView('rent_protect')}
                 className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/20 text-white border border-white/20 text-xs font-bold transition flex items-center gap-1.5 active:scale-95"
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-[#E8F0EC]" />
-                <span>Zero-Deposit Protect</span>
+                <span>Rent Protect</span>
               </button>
             </div>
           </div>
@@ -404,20 +404,20 @@ export default function StaywiseRewardsHub() {
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-[#06110c]" />
-                <span className="text-xs font-bold text-[#06110c] uppercase tracking-wider">Staywise Deposit Protect</span>
+                <span className="text-xs font-bold text-[#06110c] uppercase tracking-wider">Staywise Rent Rewards</span>
               </div>
               <h4 className="text-sm sm:text-base font-extrabold text-[#171717]">
-                Use WisePoints to waive your monthly Deposit Protect fee
+                Use WisePoints for instant monthly rent credit
               </h4>
               <p className="text-xs text-[#546E7A]">
-                Redeem 300 WisePoints to waive your monthly protection premium completely, keeping your security guarantee active at zero cost.
+                Redeem 300 WisePoints towards your next monthly rent invoice or home cleaning perks.
               </p>
             </div>
             <button
-              onClick={() => setActiveView('deposit_protect')}
+              onClick={() => setActiveView('rentflow')}
               className="px-4 py-2.5 rounded-xl bg-[#06110c] text-white hover:bg-[#171717] text-xs font-bold transition shrink-0 shadow-xs"
             >
-              Explore Zero-Deposit
+              Go to Rent &amp; Invoices
             </button>
           </div>
         </div>
@@ -491,10 +491,10 @@ export default function StaywiseRewardsHub() {
                 </p>
               </div>
               <button 
-                onClick={() => setActiveView('deposit_protect')}
+                onClick={() => setActiveView('moveflow')}
                 className="w-full py-2.5 rounded-xl bg-[#06110c] text-white hover:bg-[#171717] text-xs font-bold transition flex items-center justify-center gap-1.5"
               >
-                <span>Submit Inspection</span>
+                <span>Open MoveFlow Checklist</span>
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>

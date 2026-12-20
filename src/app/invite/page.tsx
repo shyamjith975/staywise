@@ -6,6 +6,7 @@ import {
   Building2, 
   CheckCircle2, 
   ShieldCheck, 
+  Fingerprint,
   ArrowRight, 
   Lock, 
   Mail, 
@@ -32,12 +33,17 @@ function InviteContent() {
   const initialPhone = searchParams.get('phone') || '';
   const ownerEmail = searchParams.get('ownerEmail') || 'owner@staywise.com';
   const tenancyType = searchParams.get('type') || 'PG';
+  const roomSharing = searchParams.get('sharing') || '';
+  const bedCode = searchParams.get('bedCode') || '';
+  const companyName = searchParams.get('companyName') || '';
   const isCoTenant = searchParams.get('isCoTenant') === 'true';
 
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState(initialPhone);
-  const [password, setPassword] = useState('Tenant@123');
+  const [password, setPassword] = useState('');
+  const [aadhaarNumber, setAadhaarNumber] = useState('');
+  const [panNumber, setPanNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -45,14 +51,32 @@ function InviteContent() {
   const handleAcceptInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const rawAadhaar = aadhaarNumber.replace(/[\s-]/g, '').trim();
+    if (!/^\d{12}$/.test(rawAadhaar)) {
+      setError('Mandatory eKYC: Please enter a valid 12-digit Indian Aadhaar number.');
+      return;
+    }
+    const rawPan = panNumber.trim().toUpperCase();
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(rawPan)) {
+      setError('Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).');
+      return;
+    }
+    if (!password || password.length < 6) {
+      setError('Please create an account password (minimum 6 characters).');
+      return;
+    }
+
     setLoading(true);
 
     try {
-      // 1. Authoritatively onboard / connect tenant into database
+      // 1. Authoritatively onboard / activate tenant & eKYC in SQLite database
       const res = await fetch('/api/tenants', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          inviteAcceptance: true,
+          isCoTenant,
           name: name.trim() || 'Resident',
           email: email.trim(),
           phone: phone.trim() || '+91 98450 11928',
@@ -62,12 +86,16 @@ function InviteContent() {
           monthlyRent,
           deposit,
           password,
+          aadhaarNumber,
+          panNumber: rawPan,
           tenancyType,
           leaseStart: new Date().toISOString().split('T')[0],
           leaseEnd: '2027-09-30',
           rentDueDate: 5,
           hasFood: tenancyType === 'PG',
-          roomSharing: isCoTenant ? '2_Sharing' : 'Single'
+          roomSharing: roomSharing || (isCoTenant ? '2_Sharing' : 'Single'),
+          bedCode: bedCode || undefined,
+          companyName: companyName || undefined
         })
       });
 
@@ -85,23 +113,36 @@ function InviteContent() {
       const loginData = await loginRes.json();
 
       if (typeof window !== 'undefined') {
-        const tenantUser = loginData.user || {
-          id: data.data?.tenant?.userId || `user-tenant-${Date.now().toString().slice(-4)}`,
-          email: email.trim(),
-          name: name.trim(),
-          role: 'tenant',
-          roleLabel: 'Tenant / Resident',
-          avatar: '👨‍🎓',
-          title: `Resident • Apt ${unitNumber}`,
-          description: `${propertyName} • Lease Active`
+        const tenantUser = {
+          ...(loginData.user || {
+            id: data.data?.tenant?.userId || `user-tenant-${Date.now().toString().slice(-4)}`,
+            email: email.trim(),
+            name: name.trim(),
+            role: 'tenant',
+            roleLabel: 'Tenant / Resident',
+            avatar: '👨‍🎓',
+            title: `Resident • Apt ${unitNumber}`,
+            description: `${propertyName} • Lease Active`
+          }),
+          ekycVerified: true,
+          aadhaarNumber,
+          panNumber: rawPan
         };
 
+        if (loginData.token) {
+          sessionStorage.setItem('staywise_token', loginData.token);
+          localStorage.setItem('staywise_token', loginData.token);
+        }
         sessionStorage.setItem('staywise_is_authenticated', 'true');
         sessionStorage.setItem('staywise_active_role', 'tenant');
         sessionStorage.setItem('staywise_active_view', 'dashboard');
         sessionStorage.setItem('staywise_current_user', JSON.stringify(tenantUser));
         localStorage.setItem('staywise_active_role', 'tenant');
         localStorage.setItem('staywise_current_user', JSON.stringify(tenantUser));
+        localStorage.setItem(
+          `staywise_tenant_ekyc_${tenantUser.id || tenantUser.email}`,
+          JSON.stringify({ verified: true, aadhaar: aadhaarNumber, pan: rawPan, verifiedAt: new Date().toISOString() })
+        );
       }
 
       setSuccess(true);
@@ -176,10 +217,10 @@ function InviteContent() {
             <div className="p-3 rounded-2xl bg-[#06110c]/60 border border-[#1D3D37]">
               <span className="text-[10px] text-slate-400 block font-semibold">Security Deposit</span>
               <span className="text-base font-black text-emerald-400">
-                {deposit > 0 ? `₹${deposit.toLocaleString('en-IN')}` : 'Zero-Deposit'}
+                {deposit > 0 ? `₹${deposit.toLocaleString('en-IN')}` : (isCoTenant ? 'Shared w/ Primary' : '₹0')}
               </span>
               <span className="text-[9px] text-slate-400 block">
-                {deposit > 0 ? 'Held in Escrow' : 'Protected by Staywise'}
+                {deposit > 0 ? 'Standard Refundable Escrow' : 'Standard Shared Lease'}
               </span>
             </div>
           </div>
@@ -244,16 +285,59 @@ function InviteContent() {
                 </div>
 
                 <div className="rounded-2xl bg-[#112421]/90 border border-[#1D3D37] p-3 relative">
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Account Password</label>
+                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Create Account Password</label>
                   <input
                     type="password"
                     required
+                    minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
+                    placeholder="Min 6 characters"
                     className="w-full bg-transparent text-sm font-bold text-white outline-none pr-8 font-mono"
                   />
                   <Lock className="absolute right-3.5 top-5 h-4 w-4 text-slate-400 pointer-events-none" />
+                </div>
+              </div>
+
+              {/* Mandatory Resident eKYC Verification */}
+              <div className="p-3.5 rounded-2xl bg-[#0b1b18] border border-[#23534B] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-400">
+                    <Fingerprint className="h-4 w-4" />
+                    <span>Mandatory eKYC Verification</span>
+                  </div>
+                  <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/50">
+                    UIDAI &amp; PAN
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Aadhaar Number (12 Digits)</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={14}
+                      value={aadhaarNumber}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
+                        setAadhaarNumber(digits.replace(/(\d{4})/g, '$1 ').trim());
+                      }}
+                      placeholder="XXXX XXXX XXXX"
+                      className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono"
+                    />
+                  </div>
+                  <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">PAN Card (10 Characters)</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={10}
+                      value={panNumber}
+                      onChange={(e) => setPanNumber(e.target.value.toUpperCase().trim())}
+                      placeholder="ABCDE1234F"
+                      className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono uppercase"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

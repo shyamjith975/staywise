@@ -76,36 +76,41 @@ export class PhoneAuthenticationManager {
       };
     }
 
-    // 2. Cooldown between resends to same phone (60 seconds)
+    // 2. Cooldown between resends to same phone (15s when no live SMS gateway is sending carrier SMS; 60s in live SMS mode)
+    const hasLiveSmsGateway = Boolean(process.env.TWILIO_AUTH_TOKEN || process.env.FAST2SMS_KEY || process.env.FIREBASE_SMS_ACTIVE);
+    const cooldownSec = hasLiveSmsGateway ? 60 : 15;
     const phoneHistory = (this.phoneAttemptTimes.get(attempt.phone) || []).filter(t => now - t < 86400000); // 24h window
     if (phoneHistory.length > 0) {
       const lastAttempt = phoneHistory[phoneHistory.length - 1];
       const elapsed = Math.floor((now - lastAttempt) / 1000);
-      if (elapsed < 60) {
+      if (elapsed < cooldownSec) {
         return {
           allowed: false,
-          reason: 'COOLDOWN_ACTIVE: Please wait before requesting another OTP.',
-          cooldownRemainingSec: 60 - elapsed
+          reason: `COOLDOWN_ACTIVE: Please wait ${cooldownSec - elapsed}s before requesting another OTP.`,
+          cooldownRemainingSec: cooldownSec - elapsed
         };
       }
     }
 
-    // 3. Daily phone quota (max 4 per 24 hours per phone number)
-    if (phoneHistory.length >= 4) {
+    // 3. Daily phone quota (max 4/day in live SMS mode; 12/day in local/dev mode)
+    const dailyPhoneLimit = hasLiveSmsGateway ? 4 : 12;
+    if (phoneHistory.length >= dailyPhoneLimit) {
       this.fraudBlockedAttempts++;
       return {
         allowed: false,
-        reason: 'DAILY_PHONE_LIMIT_EXCEEDED: Maximum 4 OTP verification requests per phone number per day.'
+        reason: `DAILY_PHONE_LIMIT_EXCEEDED: Maximum ${dailyPhoneLimit} OTP verification requests per phone number per day.`
       };
     }
 
-    // 4. IP Rate Limit (max 3 per 15 minutes)
+    // 4. IP Rate Limit (30 per 15 min on loopback/local testing, 10 per 15 min per external IP)
+    const isLoopback = attempt.ipAddress === '127.0.0.1' || attempt.ipAddress === '::1' || attempt.ipAddress === '::ffff:127.0.0.1';
+    const ipLimit = isLoopback ? 30 : 10;
     const ipHistory = (this.ipAttemptTimes.get(attempt.ipAddress) || []).filter(t => now - t < 900000);
-    if (ipHistory.length >= 3) {
+    if (ipHistory.length >= ipLimit) {
       this.fraudBlockedAttempts++;
       return {
         allowed: false,
-        reason: 'IP_VELOCITY_BREACHED: Too many verification attempts from this network.'
+        reason: 'IP_VELOCITY_BREACHED: Too many verification attempts from this network. Please wait a few minutes and try again.'
       };
     }
 

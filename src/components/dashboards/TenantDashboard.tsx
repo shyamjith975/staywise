@@ -41,7 +41,7 @@ import {
   Search,
   Lock
 } from 'lucide-react';
-import { Roommate, TenancyType } from '../../types';
+import { Roommate, TenancyType, ChatMessage } from '../../types';
 import { color } from '../../lib/colors';
 import ViewElectricityBillDocumentModal from '../modules/rentflow/ViewElectricityBillDocumentModal';
 
@@ -68,7 +68,8 @@ export default function TenantDashboard() {
     rewardsAccount,
     protectionContracts,
     conditionReports,
-    users
+    users,
+    refreshData
   } = useAppState();
 
   const isDemoTenant = currentUser?.email === 'tenant@staywise.com' || currentUser?.id === 'user-tenant-shyam';
@@ -89,7 +90,7 @@ export default function TenantDashboard() {
     leaseStartDate: '2026-11-01',
     tenancyType: 'Residential' as TenancyType,
     includeFoodPlan: false,
-    depositScheme: 'ZERO_DEPOSIT_PROTECT' as 'ZERO_DEPOSIT_PROTECT' | 'STANDARD_ADVANCE',
+    depositScheme: 'STANDARD_ADVANCE' as 'ZERO_DEPOSIT_PROTECT' | 'STANDARD_ADVANCE',
     aadhaarNumber: '',
     panNumber: '',
     documents: [] as Array<{ id: string; name: string; size: string; type: string; uploadDate: string; dataUrl?: string }>
@@ -169,9 +170,12 @@ export default function TenantDashboard() {
     ? tickets.filter(t => t.propertyId === currentTenant.propertyId && t.unitNumber === currentTenant.unitNumber) 
     : [];
 
-  const [roommates, setRoommates] = useState<Roommate[]>([]);
+  const [roommates, setRoommates] = useState<Array<Roommate & { kycVerified?: boolean; inviteLink?: string }>>([]);
   const [residentDocs, setResidentDocs] = useState<any[]>([]);
   const [isAddRoommateModalOpen, setIsAddRoommateModalOpen] = useState(false);
+  const [roommateSaving, setRoommateSaving] = useState(false);
+  const [roommateError, setRoommateError] = useState('');
+  const [roommateInviteResult, setRoommateInviteResult] = useState<{ name: string; inviteLink: string } | null>(null);
   const [newRoommate, setNewRoommate] = useState({
     name: '',
     phone: '',
@@ -182,17 +186,104 @@ export default function TenantDashboard() {
   // Connect to Landlord Property Search State
   const [propertySearchQuery, setPropertySearchQuery] = useState('');
   const [showPropertyResults, setShowPropertyResults] = useState(false);
+  const [remoteSearchedProperties, setRemoteSearchedProperties] = useState<any[]>([]);
+  const [isSearchingProperties, setIsSearchingProperties] = useState(false);
+  const [ekycOption, setEkycOption] = useState<'UIDAI_AADHAAR_PAN' | 'DIGILOCKER_EKYC' | 'UPLOAD_KYC_DOCS'>('UIDAI_AADHAAR_PAN');
 
-  const filteredSearchProperties = properties
-    .filter(p => p.verificationStatus === 'APPROVED')
+  // Live fetch registered properties from backend when typing property name, owner ID, or owner email
+  useEffect(() => {
+    if (!isConnectModalOpen) return;
+    const rawSearch = propertySearchQuery.trim();
+    const rawOwner = connectForm.ownerIdentifier.trim();
+    const isInviteUrl = rawOwner.includes('?') || rawOwner.includes('invite');
+    const queryTerm = rawSearch || (!isInviteUrl && rawOwner.length >= 2 ? rawOwner : '');
+
+    if (!queryTerm) {
+      setRemoteSearchedProperties([]);
+      setIsSearchingProperties(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearchingProperties(true);
+      try {
+        const res = await fetch(`/api/properties?q=${encodeURIComponent(queryTerm)}`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' }
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success && Array.isArray(data.data)) {
+          setRemoteSearchedProperties(data.data);
+        }
+      } catch {
+        // Ignore aborted or transient fetch errors; fallback uses local catalog
+      } finally {
+        setIsSearchingProperties(false);
+      }
+    }, 180);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isConnectModalOpen, propertySearchQuery, connectForm.ownerIdentifier]);
+
+  const mergedCatalogProperties = React.useMemo(() => {
+    const byId = new Map<string, any>();
+    for (const p of properties) {
+      if (p?.id) byId.set(p.id, p);
+    }
+    for (const rp of remoteSearchedProperties) {
+      if (rp?.id) {
+        const existing = byId.get(rp.id);
+        byId.set(rp.id, existing ? { ...existing, ...rp } : rp);
+      }
+    }
+    return Array.from(byId.values());
+  }, [properties, remoteSearchedProperties]);
+
+  const ownerLookupById = React.useMemo(() => {
+    const map = new Map<string, { id: string; email?: string; name?: string }>();
+    for (const u of users || []) {
+      if (u?.id) map.set(u.id, { id: u.id, email: u.email, name: u.name });
+    }
+    return map;
+  }, [users]);
+
+  const filteredSearchProperties = mergedCatalogProperties
+    .filter(p => p.verificationStatus === 'APPROVED' || p.status === 'ACTIVE')
     .filter(p => {
-      if (!propertySearchQuery.trim()) return true;
+      const ownerMeta = p.ownerId ? ownerLookupById.get(p.ownerId) : undefined;
+      const ownerEmail = (p.ownerEmail || ownerMeta?.email || '').toLowerCase();
+      const ownerName = (p.ownerName || ownerMeta?.name || '').toLowerCase();
       const q = propertySearchQuery.toLowerCase().trim();
+      const ownerQuery = connectForm.ownerIdentifier.trim();
+      const isInviteUrl = ownerQuery.includes('?') || ownerQuery.includes('invite');
+
+      if (!q) {
+        if (!isInviteUrl && ownerQuery.length >= 2) {
+          const oq = ownerQuery.toLowerCase();
+          return (
+            (p.ownerId && p.ownerId.toLowerCase().includes(oq)) ||
+            ownerEmail.includes(oq) ||
+            ownerName.includes(oq) ||
+            (p.portfolio && p.portfolio.toLowerCase().includes(oq))
+          );
+        }
+        return true;
+      }
+
       return (
         p.name.toLowerCase().includes(q) ||
+        (p.id && p.id.toLowerCase().includes(q)) ||
         (p.city && p.city.toLowerCase().includes(q)) ||
         (p.address && p.address.toLowerCase().includes(q)) ||
-        (p.type && p.type.toLowerCase().includes(q))
+        (p.type && p.type.toLowerCase().includes(q)) ||
+        (p.portfolio && p.portfolio.toLowerCase().includes(q)) ||
+        (p.ownerId && p.ownerId.toLowerCase().includes(q)) ||
+        ownerEmail.includes(q) ||
+        ownerName.includes(q)
       );
     });
 
@@ -211,6 +302,9 @@ export default function TenantDashboard() {
   });
 
   const [isEKYCModalOpen, setIsEKYCModalOpen] = useState(false);
+  const [ekycError, setEkycError] = useState('');
+  const [isSavingEkyc, setIsSavingEkyc] = useState(false);
+  const [isSubmittingConnect, setIsSubmittingConnect] = useState(false);
   const [aadhaarNumber, setAadhaarNumber] = useState(() => {
     if (typeof window === 'undefined') return '';
     if (isDemoTenant) return '5481 9028 1142';
@@ -264,14 +358,30 @@ export default function TenantDashboard() {
         setPanNumber(currentTenant.panNumber);
       }
       if (currentTenant.documents && Array.isArray(currentTenant.documents) && currentTenant.documents.length > 0) {
-        setResidentDocs(currentTenant.documents.map(d => ({
+        setResidentDocs(currentTenant.documents.map((d: any) => ({
           id: d.id,
           name: d.name,
           size: d.size || '1.0 MB',
-          date: d.date || (d as any).uploadDate || '2026-10-16'
+          date: d.date || d.uploadDate || '2026-10-16',
+          type: d.type,
+          content: d.content,
+          agreementId: d.agreementId
         })));
       } else {
         const docs: any[] = [];
+        if (userConnection?.documents && Array.isArray(userConnection.documents)) {
+          userConnection.documents.forEach((d: any) => {
+            docs.push({
+              id: d.id,
+              name: d.name,
+              size: d.size || '250 KB',
+              date: d.date || 'Active',
+              type: d.type,
+              content: d.content,
+              agreementId: d.agreementId
+            });
+          });
+        }
         if (protectionContracts && protectionContracts.length > 0) {
           docs.push({
             id: 'doc-prot-cert',
@@ -291,43 +401,58 @@ export default function TenantDashboard() {
         setResidentDocs(docs);
       }
 
-      // Automatically sync roommates from coTenant or roommates sharing same unit
-      const matchedRoommates: Roommate[] = [];
-      if (currentTenant.coTenantName) {
-        const splitPct = currentTenant.rentSharePercentage ? (100 - currentTenant.rentSharePercentage) : 50;
-        const rShare = Math.round(((currentTenant.monthlyRent || 20000) * splitPct) / 100);
+      // Automatically sync roommates from persisted unit tenants in database first, then coTenant metadata fallback
+      const matchedRoommates: Array<Roommate & { kycVerified?: boolean; inviteLink?: string }> = [];
+      const matchedProp = properties.find(p => p.id === currentTenant.propertyId);
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+
+      const unitRoommates = tenants.filter(t => 
+        t.id !== currentTenant.id && 
+        t.status !== 'Moved Out' &&
+        t.propertyId === currentTenant.propertyId && 
+        String(t.unitNumber || '').trim().toLowerCase() === String(currentTenant.unitNumber || '').trim().toLowerCase()
+      );
+      for (const urm of unitRoommates) {
+        const rShare = Math.round(urm.monthlyRent || 0);
+        const ownerUser = matchedProp?.ownerId ? users.find(u => u.id === matchedProp.ownerId) : undefined;
+        const inviteUrl = `${origin}/invite?propertyId=${encodeURIComponent(urm.propertyId)}&propertyName=${encodeURIComponent(urm.propertyName || matchedProp?.name || '')}&unitNumber=${encodeURIComponent(urm.unitNumber)}&rent=${rShare}&deposit=0&name=${encodeURIComponent(urm.name)}&email=${encodeURIComponent(urm.email)}&phone=${encodeURIComponent(urm.phone || '')}&ownerId=${encodeURIComponent(matchedProp?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(urm.tenancyType || 'Residential')}&isCoTenant=true`;
         matchedRoommates.push({
-          id: currentTenant.coTenantId || 'rm-cotenant',
-          name: currentTenant.coTenantName,
-          phone: currentTenant.coTenantPhone || '',
-          email: currentTenant.coTenantEmail || '',
-          splitPercentage: splitPct,
+          id: urm.id,
+          name: urm.name,
+          phone: urm.phone,
+          email: urm.email,
+          splitPercentage: urm.rentSharePercentage || 50,
           rentShare: rShare,
-          utilityShare: 1200,
-          totalPayable: rShare + 1200,
-          status: 'Paid',
+          utilityShare: 0,
+          totalPayable: rShare,
+          status: urm.kycVerified ? 'Paid' : 'Pending',
+          kycVerified: Boolean(urm.kycVerified),
+          inviteLink: inviteUrl,
           isPrimary: false
         });
       }
-      // Check other tenants sharing same property & unit
-      const unitRoommates = tenants.filter(t => 
-        t.id !== currentTenant.id && 
-        t.propertyId === currentTenant.propertyId && 
-        t.unitNumber === currentTenant.unitNumber
-      );
-      for (const urm of unitRoommates) {
-        if (!matchedRoommates.some(m => m.id === urm.id || (m.email && m.email === urm.email))) {
-          const rShare = Math.round(urm.monthlyRent || 0);
+
+      if (currentTenant.coTenantName) {
+        const alreadyIncluded = matchedRoommates.some(
+          m =>
+            (currentTenant.coTenantId && m.id === currentTenant.coTenantId) ||
+            (currentTenant.coTenantEmail && m.email?.toLowerCase() === currentTenant.coTenantEmail.toLowerCase()) ||
+            m.name.toLowerCase() === currentTenant.coTenantName!.toLowerCase()
+        );
+        if (!alreadyIncluded) {
+          const splitPct = currentTenant.rentSharePercentage ? Math.max(10, 100 - currentTenant.rentSharePercentage) : 50;
+          const rShare = Math.round(((currentTenant.monthlyRent || 20000) * splitPct) / 100);
           matchedRoommates.push({
-            id: urm.id,
-            name: urm.name,
-            phone: urm.phone,
-            email: urm.email,
-            splitPercentage: urm.rentSharePercentage || 50,
+            id: currentTenant.coTenantId || 'rm-cotenant',
+            name: currentTenant.coTenantName,
+            phone: currentTenant.coTenantPhone || '',
+            email: currentTenant.coTenantEmail || '',
+            splitPercentage: splitPct,
             rentShare: rShare,
-            utilityShare: 1200,
-            totalPayable: rShare + 1200,
-            status: 'Paid',
+            utilityShare: 0,
+            totalPayable: rShare,
+            status: 'Pending',
+            kycVerified: false,
             isPrimary: false
           });
         }
@@ -391,6 +516,86 @@ export default function TenantDashboard() {
     dinner: true
   });
 
+  // Live & Historical Chat with Property Owner (cross-checked by ownerId & tenantId)
+  const [tenantChatMessages, setTenantChatMessages] = useState<ChatMessage[]>([]);
+  const [tenantChatInput, setTenantChatInput] = useState('');
+  const [tenantChatSending, setTenantChatSending] = useState(false);
+  const [tenantChatError, setTenantChatError] = useState<string | null>(null);
+
+  const activeOwnerId = React.useMemo(() => {
+    if (!currentTenant) return '';
+    const prop = properties.find(p => p.id === currentTenant.propertyId);
+    return prop?.ownerId || userConnection?.ownerId || '';
+  }, [currentTenant, properties, userConnection?.ownerId]);
+
+  const fetchTenantChats = React.useCallback(async () => {
+    if (!currentTenant?.id || !activeOwnerId) return;
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+          : null;
+      const res = await fetch(
+        `/api/chats?ownerId=${encodeURIComponent(activeOwnerId)}&tenantId=${encodeURIComponent(currentTenant.id)}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          }
+        }
+      );
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && Array.isArray(data.data)) {
+        setTenantChatMessages(data.data);
+        setTenantChatError(null);
+      }
+    } catch {}
+  }, [currentTenant?.id, activeOwnerId]);
+
+  useEffect(() => {
+    if (!currentTenant?.id || !activeOwnerId) return;
+    fetchTenantChats();
+    const timer = setInterval(fetchTenantChats, 5000);
+    return () => clearInterval(timer);
+  }, [fetchTenantChats, currentTenant?.id, activeOwnerId]);
+
+  const handleSendTenantChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenantChatInput.trim() || !currentTenant?.id || !activeOwnerId || tenantChatSending) return;
+    setTenantChatSending(true);
+    setTenantChatError(null);
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+          : null;
+      const res = await fetch('/api/chats', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          ownerId: activeOwnerId,
+          tenantId: currentTenant.id,
+          message: tenantChatInput.trim()
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setTenantChatError(data?.error || 'Failed to send message.');
+        return;
+      }
+      setTenantChatMessages(prev => [...prev, data.data]);
+      setTenantChatInput('');
+    } catch {
+      setTenantChatError('Network error while sending chat.');
+    } finally {
+      setTenantChatSending(false);
+    }
+  };
+
   useEffect(() => {
     if (typeof window !== 'undefined' && currentTenant?.id) {
       const optOutSaved = localStorage.getItem(`staywise_food_optout_${currentTenant.id}`);
@@ -404,38 +609,35 @@ export default function TenantDashboard() {
 
   const handleSaveEkyc = async (e: React.FormEvent) => {
     e.preventDefault();
+    setEkycError('');
     const rawAadhaar = aadhaarNumber.replace(/[\s\-]/g, '');
     if (!/^\d{12}$/.test(rawAadhaar)) {
-      addNotification('Invalid Aadhaar', 'Please enter a valid 12-digit Indian Aadhaar number.', 'SYSTEM');
+      const msg = 'Please enter a valid 12-digit Indian Aadhaar number.';
+      setEkycError(msg);
+      addNotification('Invalid Aadhaar', msg, 'SYSTEM');
       return;
     }
     const rawPan = panNumber.trim().toUpperCase();
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(rawPan)) {
-      addNotification('Invalid PAN', 'Please enter a valid 10-character Permanent Account Number (e.g. ABCDE1234F).', 'SYSTEM');
+      const msg = 'Please enter a valid 10-character Permanent Account Number (e.g. ABCDE1234F).';
+      setEkycError(msg);
+      addNotification('Invalid PAN', msg, 'SYSTEM');
       return;
     }
 
-    // Immediately close modal and update UI state without awaiting network lag
-    setIsEKYCModalOpen(false);
-    setEkycStatus('Verified');
-    setConnectForm(prev => ({ ...prev, aadhaarNumber, panNumber: rawPan }));
-    addNotification('eKYC Verified', 'Your resident digital identity (Aadhaar & PAN) has been verified and permanently recorded.', 'SYSTEM');
-
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(`staywise_tenant_ekyc_${currentUser?.id || currentUser?.email}`, JSON.stringify({
-          verified: true,
-          aadhaar: aadhaarNumber,
-          pan: rawPan,
-          verifiedAt: new Date().toISOString()
-        }));
-      } catch {}
-    }
-
+    setIsSavingEkyc(true);
     try {
-      fetch('/api/auth/ekyc', {
+      const token =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+          : null;
+      const res = await fetch('/api/auth/ekyc', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({
           userId: currentUser?.id,
           email: currentUser?.email,
@@ -443,8 +645,46 @@ export default function TenantDashboard() {
           panNumber: rawPan,
           ekycVerified: true
         })
-      }).catch(() => {});
-    } catch {}
+      });
+      const text = await res.text();
+      let data: any = null;
+      try { data = JSON.parse(text); } catch {}
+
+      if (!res.ok || !data?.success) {
+        const errMsg =
+          data?.message ||
+          data?.error ||
+          (res.status === 429
+            ? 'Too many verification requests. Please wait a moment and try again.'
+            : 'Unable to verify eKYC right now. Please try again.');
+        setEkycError(errMsg);
+        addNotification('eKYC Verification Failed', errMsg, 'SYSTEM');
+        return;
+      }
+
+      setIsEKYCModalOpen(false);
+      setEkycError('');
+      setEkycStatus('Verified');
+      setConnectForm(prev => ({ ...prev, aadhaarNumber, panNumber: rawPan }));
+      addNotification('eKYC Verified', 'Your resident digital identity (Aadhaar & PAN) has been verified and permanently recorded.', 'SYSTEM');
+
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(`staywise_tenant_ekyc_${currentUser?.id || currentUser?.email}`, JSON.stringify({
+            verified: true,
+            aadhaar: aadhaarNumber,
+            pan: rawPan,
+            verifiedAt: new Date().toISOString()
+          }));
+        } catch {}
+      }
+    } catch {
+      const errMsg = 'Network error while verifying eKYC. Please try again.';
+      setEkycError(errMsg);
+      addNotification('eKYC Verification Failed', errMsg, 'SYSTEM');
+    } finally {
+      setIsSavingEkyc(false);
+    }
   };
 
   const toggleMealOption = (mealKey: 'breakfast' | 'lunch' | 'dinner') => {
@@ -489,7 +729,7 @@ export default function TenantDashboard() {
         id: `doc-${Date.now()}-${idx}`,
         name: file.name,
         size: `${(file.size / 1024).toFixed(1)} KB`,
-        type: file.name.toLowerCase().includes('agreement') ? 'RENTAL_AGREEMENT' : 'EKYC_IDENTITY',
+        type: 'EKYC_IDENTITY',
         uploadDate: new Date().toISOString().split('T')[0]
       }));
       setConnectForm(prev => ({ ...prev, documents: [...prev.documents, ...newDocs] }));
@@ -507,9 +747,9 @@ export default function TenantDashboard() {
         },
         {
           id: `doc-${Date.now()}-2`,
-          name: 'Signed_Rental_Agreement_Copy.pdf',
-          size: '1.2 MB',
-          type: 'RENTAL_AGREEMENT',
+          name: 'PAN_Card_ITD_Verified.pdf',
+          size: '285.0 KB',
+          type: 'EKYC_IDENTITY',
           uploadDate: new Date().toISOString().split('T')[0]
         }
       ];
@@ -563,11 +803,27 @@ export default function TenantDashboard() {
             if (pName) setPropertySearchQuery(pName);
             setActiveTenancyType(type);
           }
+        } else if (input.trim().length >= 2) {
+          // Allow typing owner email or owner ID directly to show their registered properties
+          const matchedOwner = (users || []).find(
+            u =>
+              u.id.toLowerCase() === input.trim().toLowerCase() ||
+              (u.email && u.email.toLowerCase() === input.trim().toLowerCase())
+          );
+          if (matchedOwner) {
+            setConnectForm(prev => ({
+              ...prev,
+              ownerEmail: matchedOwner.email || prev.ownerEmail
+            }));
+          }
+          if (!connectForm.propertyId) {
+            setShowPropertyResults(true);
+          }
         }
       } catch (e) {}
     };
 
-    const handleConnectSubmit = (e: React.FormEvent) => {
+    const handleConnectSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       setConnectValidationError('');
 
@@ -586,59 +842,85 @@ export default function TenantDashboard() {
         return;
       }
 
-      if (connectForm.documents.length === 0) {
-        setConnectValidationError('Mandatory Documents: Please upload at least one identity document or signed rental agreement.');
+      if (ekycOption === 'UPLOAD_KYC_DOCS' && connectForm.documents.length === 0) {
+        setConnectValidationError('Mandatory eKYC: Please upload at least one eKYC identity document (Aadhaar, PAN, Passport, or Voter ID).');
         return;
       }
+
+      const effectiveDocuments =
+        connectForm.documents.length > 0
+          ? connectForm.documents
+          : [
+              {
+                id: `doc-ekyc-${Date.now()}`,
+                name:
+                  ekycOption === 'DIGILOCKER_EKYC'
+                    ? 'DigiLocker_Aadhaar_PAN_eKYC.pdf'
+                    : 'UIDAI_Aadhaar_PAN_eKYC_Verified.pdf',
+                size: '310.0 KB',
+                type: 'EKYC_IDENTITY',
+                uploadDate: new Date().toISOString().split('T')[0]
+              }
+            ];
 
       const identifier = connectForm.ownerIdentifier.trim();
       const isEmail = identifier.includes('@');
       const isPhone = /^(\+91[\-\s]?)?[0-9]{10}$/.test(identifier.replace(/[\s\-]/g, '')) || (!isEmail && !identifier.startsWith('usr-') && !identifier.startsWith('owner-') && /\d{6,}/.test(identifier));
 
       // Resolve ownerId directly from matched property or identifier
-      const matchedProp = properties.find(p => p.id === connectForm.propertyId || (connectForm.propertyName && p.name.toLowerCase() === connectForm.propertyName.toLowerCase()));
+      const matchedProp = mergedCatalogProperties.find(p => p.id === connectForm.propertyId || (connectForm.propertyName && p.name.toLowerCase() === connectForm.propertyName.toLowerCase()));
       const resolvedOwnerId = matchedProp?.ownerId || (!isEmail && !isPhone && identifier ? identifier : undefined);
 
-      createTenantConnectionRequest({
-        tenantUserId: currentUser.id || 'usr-tenant',
-        tenantName: currentUser.name || 'Tenant',
-        tenantEmail: currentUser.email || '',
-        tenantPhone: (currentUser as any).phone || '+91 98450 11928',
-        ownerEmail: isEmail ? identifier : (connectForm.ownerEmail || undefined),
-        ownerPhone: isPhone ? identifier : undefined,
-        ownerId: resolvedOwnerId,
-        ownerCode: identifier || resolvedOwnerId,
-        propertyId: connectForm.propertyId || matchedProp?.id || undefined,
-        propertyName: connectForm.propertyName || matchedProp?.name || 'Property',
-        unitNumber: connectForm.unitNumber || 'Unit 101',
-        monthlyRent: Number(connectForm.monthlyRent) || 15000,
-        depositAmount: Number(connectForm.depositAmount) || 30000,
-        leaseStartDate: connectForm.leaseStartDate,
-        tenancyType: connectForm.tenancyType,
-        depositScheme: connectForm.depositScheme || 'ZERO_DEPOSIT_PROTECT',
-        hasFood: connectForm.tenancyType === 'PG' ? Boolean(connectForm.includeFoodPlan) : false,
-        includeFoodPlan: connectForm.tenancyType === 'PG' ? Boolean(connectForm.includeFoodPlan) : false,
-        aadhaarNumber: effectiveAadhaar,
-        panNumber: rawPan,
-        documents: connectForm.documents.map(d => ({
-          id: d.id,
-          name: d.name,
-          size: d.size,
-          date: d.uploadDate || new Date().toISOString().split('T')[0],
-          type: d.type
-        }))
-      });
+      setIsSubmittingConnect(true);
+      try {
+        const res = await createTenantConnectionRequest({
+          tenantUserId: currentUser.id || 'usr-tenant',
+          tenantName: currentUser.name || 'Tenant',
+          tenantEmail: currentUser.email || '',
+          tenantPhone: (currentUser as any).phone || '+91 98450 11928',
+          ownerEmail: isEmail ? identifier : (connectForm.ownerEmail || matchedProp?.ownerEmail || undefined),
+          ownerPhone: isPhone ? identifier : undefined,
+          ownerId: resolvedOwnerId,
+          ownerCode: identifier || resolvedOwnerId,
+          propertyId: connectForm.propertyId || matchedProp?.id || undefined,
+          propertyName: connectForm.propertyName || matchedProp?.name || 'Property',
+          unitNumber: connectForm.unitNumber || 'Unit 101',
+          monthlyRent: Number(connectForm.monthlyRent) || 15000,
+          depositAmount: Number(connectForm.depositAmount) || 30000,
+          leaseStartDate: connectForm.leaseStartDate,
+          tenancyType: connectForm.tenancyType,
+          depositScheme: 'STANDARD_ADVANCE',
+          hasFood: connectForm.tenancyType === 'PG' ? Boolean(connectForm.includeFoodPlan) : false,
+          includeFoodPlan: connectForm.tenancyType === 'PG' ? Boolean(connectForm.includeFoodPlan) : false,
+          aadhaarNumber: effectiveAadhaar,
+          panNumber: rawPan,
+          documents: effectiveDocuments.map(d => ({
+            id: d.id,
+            name: d.name,
+            size: d.size,
+            date: d.uploadDate || new Date().toISOString().split('T')[0],
+            type: d.type
+          }))
+        });
 
-      setEkycStatus('Verified');
-      setAadhaarNumber(effectiveAadhaar);
-      setPanNumber(rawPan);
-      setIsConnectModalOpen(false);
+        if (!res.success) {
+          setConnectValidationError(res.error || 'Failed to send connection request. Please try again.');
+          return;
+        }
 
-      addNotification(
-        'Connection & eKYC Sent',
-        `Your lease connection request with verified Aadhaar, PAN, and ${connectForm.documents.length} document(s) was sent to the landlord.`,
-        'RENT'
-      );
+        setEkycStatus('Verified');
+        setAadhaarNumber(effectiveAadhaar);
+        setPanNumber(rawPan);
+        setIsConnectModalOpen(false);
+
+        addNotification(
+          'Connection & eKYC Sent',
+          `Your connection request with verified eKYC (${effectiveDocuments.length} proof(s)) was sent to the landlord. Your Rental Agreement will auto-generate once approved.`,
+          'RENT'
+        );
+      } finally {
+        setIsSubmittingConnect(false);
+      }
     };
 
     return (
@@ -647,7 +929,7 @@ export default function TenantDashboard() {
           <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
             <div>
               <h3 className="text-base font-extrabold text-[#171717]">Connect to Landlord &amp; Complete eKYC</h3>
-              <p className="text-xs text-[#546E7A]">Mandatory Digital KYC, Agreement &amp; Unit Linking</p>
+              <p className="text-xs text-[#546E7A]">Mandatory Digital eKYC &amp; Unit Linking (Agreement Auto-Generated on Connect)</p>
             </div>
             <button onClick={() => setIsConnectModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
               <X className="h-5 w-5" />
@@ -700,10 +982,10 @@ export default function TenantDashboard() {
               </div>
             )}
 
-            {/* Property Search & Selection (Search text field only, no hardcoded demo select dropdown) */}
+            {/* Property Search & Selection (Supports property name, city, owner ID, or owner email) */}
             <div>
               <label className="block text-[#171717] font-bold mb-1">
-                Property / Campus Name <span className="text-[#546E7A] font-normal text-[11px]">(Search registered properties)</span>
+                Property / Campus Name <span className="text-[#546E7A] font-normal text-[11px]">(Search registered properties by name, owner ID, or owner email)</span>
               </label>
 
               {connectForm.propertyId ? (
@@ -716,7 +998,7 @@ export default function TenantDashboard() {
                       </div>
                       <div className="text-[10px] text-[#546E7A]">
                         Property ID: <span className="font-mono font-bold text-[#171717]">{connectForm.propertyId}</span>
-                        {connectForm.ownerIdentifier ? ` • Owner ID: ${connectForm.ownerIdentifier}` : ''}
+                        {connectForm.ownerEmail ? ` • Owner: ${connectForm.ownerEmail}` : (connectForm.ownerIdentifier ? ` • Owner ID: ${connectForm.ownerIdentifier}` : '')}
                       </div>
                     </div>
                   </div>
@@ -738,7 +1020,7 @@ export default function TenantDashboard() {
                     <Search className="absolute left-3 top-3 h-4 w-4 text-[#546E7A] pointer-events-none" />
                     <input
                       type="text"
-                      placeholder="Type to search property by name, city, or address..."
+                      placeholder="Type property name, city, owner ID, or owner email..."
                       value={propertySearchQuery}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -751,55 +1033,67 @@ export default function TenantDashboard() {
                     />
                   </div>
 
-                  {showPropertyResults && propertySearchQuery.trim().length > 0 && (
+                  {showPropertyResults && (propertySearchQuery.trim().length > 0 || (connectForm.ownerIdentifier.trim().length >= 2 && !connectForm.ownerIdentifier.includes('?'))) && (
                     <div className="absolute left-0 right-0 top-full mt-1 z-30 max-h-52 overflow-y-auto bg-white rounded-xl border border-[#D2DDD7] shadow-xl divide-y divide-[#E8F0EC]">
-                      {filteredSearchProperties.length > 0 ? (
-                        filteredSearchProperties.map(p => (
-                          <div
-                            key={p.id}
-                            onClick={() => {
-                              const autoTenancy: TenancyType = (p.type?.toLowerCase().includes('pg') || p.type?.toLowerCase().includes('co-living') || p.type?.toLowerCase().includes('hostel'))
-                                ? 'PG'
-                                : (p.type?.toLowerCase().includes('commercial') || p.type?.toLowerCase().includes('office'))
-                                  ? 'Commercial'
-                                  : 'Residential';
+                      {isSearchingProperties && filteredSearchProperties.length === 0 ? (
+                        <div className="p-3 text-center text-xs text-[#546E7A]">
+                          Fetching registered properties...
+                        </div>
+                      ) : filteredSearchProperties.length > 0 ? (
+                        filteredSearchProperties.map(p => {
+                          const ownerMeta = p.ownerId ? ownerLookupById.get(p.ownerId) : undefined;
+                          const resolvedOwnerEmail = p.ownerEmail || ownerMeta?.email || '';
+                          const resolvedOwnerName = p.ownerName || ownerMeta?.name || p.portfolio || '';
+                          return (
+                            <div
+                              key={p.id}
+                              onClick={() => {
+                                const autoTenancy: TenancyType = (p.type?.toLowerCase().includes('pg') || p.type?.toLowerCase().includes('co-living') || p.type?.toLowerCase().includes('hostel'))
+                                  ? 'PG'
+                                  : (p.type?.toLowerCase().includes('commercial') || p.type?.toLowerCase().includes('office'))
+                                    ? 'Commercial'
+                                    : 'Residential';
 
-                              const propRent = Number(p.expectedMonthlyRent) || (p.units && p.units.length > 0 && Number(p.units[0].rentAmount)) || 10000;
-                              const propDeposit = propRent * 2;
+                                const propRent = Number(p.expectedMonthlyRent) || (p.units && p.units.length > 0 && Number(p.units[0].rentAmount)) || 10000;
+                                const propDeposit = propRent * 2;
 
-                              setConnectForm(prev => ({
-                                ...prev,
-                                propertyId: p.id,
-                                propertyName: p.name,
-                                tenancyType: autoTenancy,
-                                monthlyRent: propRent,
-                                depositAmount: propDeposit,
-                                includeFoodPlan: false,
-                                ownerIdentifier: prev.ownerIdentifier || p.ownerId || p.portfolio || 'Landlord'
-                              }));
-                              setActiveTenancyType(autoTenancy);
-                              setPropertySearchQuery(p.name);
-                              setShowPropertyResults(false);
-                            }}
-                            className="p-2.5 hover:bg-[#F7F8F6] cursor-pointer transition flex items-center justify-between gap-2"
-                          >
-                            <div className="overflow-hidden">
-                              <div className="font-bold text-xs text-[#171717] truncate">{p.name}</div>
-                              <div className="text-[10px] text-[#546E7A] truncate">
-                                {p.address || p.city} • {p.city}
-                                {p.ownerId ? ` • Landlord: ${p.ownerId}` : ''}
+                                setConnectForm(prev => ({
+                                  ...prev,
+                                  propertyId: p.id,
+                                  propertyName: p.name,
+                                  tenancyType: autoTenancy,
+                                  monthlyRent: propRent,
+                                  depositAmount: propDeposit,
+                                  includeFoodPlan: false,
+                                  ownerEmail: resolvedOwnerEmail || prev.ownerEmail,
+                                  ownerIdentifier: resolvedOwnerEmail || p.ownerId || prev.ownerIdentifier || 'Landlord'
+                                }));
+                                setActiveTenancyType(autoTenancy);
+                                setPropertySearchQuery(p.name);
+                                setShowPropertyResults(false);
+                              }}
+                              className="p-2.5 hover:bg-[#F7F8F6] cursor-pointer transition flex items-center justify-between gap-2"
+                            >
+                              <div className="overflow-hidden">
+                                <div className="font-bold text-xs text-[#171717] truncate">{p.name}</div>
+                                <div className="text-[10px] text-[#546E7A] truncate">
+                                  {p.address || p.city} • {p.city}
+                                  {resolvedOwnerEmail ? ` • ${resolvedOwnerEmail}` : ''}
+                                  {p.ownerId ? ` • ID: ${p.ownerId}` : ''}
+                                  {resolvedOwnerName ? ` (${resolvedOwnerName})` : ''}
+                                </div>
                               </div>
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] font-bold shrink-0">
+                                {p.type || 'Residential'}
+                              </span>
                             </div>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] font-bold shrink-0">
-                              {p.type || 'Residential'}
-                            </span>
-                          </div>
-                        ))
+                          );
+                        })
                       ) : (
                         <div className="p-3 text-center text-xs text-[#546E7A]">
-                          No registered properties found matching &ldquo;{propertySearchQuery}&rdquo;.
+                          No registered properties found matching &ldquo;{propertySearchQuery || connectForm.ownerIdentifier}&rdquo;.
                           <div className="text-[10px] text-slate-400 mt-0.5">
-                            You may keep this as a custom property name.
+                            Check owner email / owner ID or type a custom property name.
                           </div>
                         </div>
                       )}
@@ -871,55 +1165,7 @@ export default function TenantDashboard() {
               </div>
             </div>
 
-            {/* Deposit Scheme Choice: Zero Deposit Protect vs Standard Advance */}
-            <div className="space-y-2">
-              <label className="block text-[#171717] font-bold">
-                Security Deposit Scheme <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div
-                  onClick={() => setConnectForm(prev => ({ ...prev, depositScheme: 'ZERO_DEPOSIT_PROTECT' }))}
-                  className={`p-3 rounded-2xl border cursor-pointer transition ${
-                    connectForm.depositScheme === 'ZERO_DEPOSIT_PROTECT'
-                      ? 'bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-500/30'
-                      : 'bg-white border-[#D2DDD7] hover:bg-[#F7F8F6]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-black text-xs text-[#171717]">
-                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                    <span>Zero Deposit Protect</span>
-                  </div>
-                  <p className="text-[10px] text-[#546E7A] mt-1 leading-normal">
-                    Move-in with <b>₹0 upfront security lockup</b>. Backed by Staywise Digital Surety Trust (₹299/mo).
-                  </p>
-                  <span className="text-[10px] font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full inline-block mt-1.5">
-                    100% Cash-Free Move-in
-                  </span>
-                </div>
-
-                <div
-                  onClick={() => setConnectForm(prev => ({ ...prev, depositScheme: 'STANDARD_ADVANCE' }))}
-                  className={`p-3 rounded-2xl border cursor-pointer transition ${
-                    connectForm.depositScheme === 'STANDARD_ADVANCE'
-                      ? 'bg-[#E8F0EC] border-[#06110c] ring-2 ring-[#06110c]/20'
-                      : 'bg-white border-[#D2DDD7] hover:bg-[#F7F8F6]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-black text-xs text-[#171717]">
-                    <CreditCard className="h-4 w-4 text-[#06110c]" />
-                    <span>Standard Advance Deposit</span>
-                  </div>
-                  <p className="text-[10px] text-[#546E7A] mt-1 leading-normal">
-                    Pay upfront deposit of <b>₹{Number(connectForm.depositAmount || connectForm.monthlyRent * 2).toLocaleString('en-IN')}</b> held in Axis Escrow.
-                  </p>
-                  <span className="text-[10px] font-black text-[#171717] bg-[#D2DDD7] px-2 py-0.5 rounded-full inline-block mt-1.5">
-                    Refundable at Move-out
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Rent & Deposit */}
+            {/* Rent & Security Deposit (Escrow) */}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[#171717] font-bold mb-1">Monthly Rent (₹)</label>
@@ -937,18 +1183,15 @@ export default function TenantDashboard() {
               </div>
               <div>
                 <label className="block text-[#171717] font-bold mb-1">
-                  {connectForm.depositScheme === 'ZERO_DEPOSIT_PROTECT' ? 'Security Deposit (₹0 Under Protect)' : 'Security Deposit (₹)'}
+                  Security Deposit (₹)
                 </label>
                 <input
                   type="number"
-                  value={connectForm.depositScheme === 'ZERO_DEPOSIT_PROTECT' ? 0 : (connectForm.depositAmount || '')}
-                  disabled={connectForm.depositScheme === 'ZERO_DEPOSIT_PROTECT'}
+                  value={connectForm.depositAmount || ''}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setConnectForm({ ...connectForm, depositAmount: Number(e.target.value) || 0 })}
                   required
-                  className={`w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] font-bold font-tabular ${
-                    connectForm.depositScheme === 'ZERO_DEPOSIT_PROTECT' ? 'bg-[#F7F8F6] text-emerald-800' : 'bg-white text-[#171717]'
-                  }`}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-white text-[#171717] font-bold font-tabular"
                 />
               </div>
             </div>
@@ -1004,12 +1247,12 @@ export default function TenantDashboard() {
               </div>
             </div>
 
-            {/* MANDATORY DOCUMENTS & RENTAL AGREEMENT UPLOAD */}
+            {/* eKYC VERIFICATION OPTIONS & IDENTITY PROOF (Agreement generated automatically on approval) */}
             <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-1.5 font-black text-[#171717]">
-                  <FileText className="h-4 w-4 text-[#06110c]" />
-                  <span>Rental Agreement &amp; Identity Documents <span className="text-rose-500">*</span></span>
+                  <ShieldCheck className="h-4 w-4 text-[#06110c]" />
+                  <span>eKYC Verification Options <span className="text-rose-500">*</span></span>
                 </div>
                 <button
                   type="button"
@@ -1017,15 +1260,67 @@ export default function TenantDashboard() {
                   className="text-[11px] font-bold text-[#06110c] hover:underline cursor-pointer flex items-center gap-1"
                 >
                   <Sparkles className="h-3 w-3 text-[#a31c1b]" />
-                  <span>+ Auto-attach Sample eKYC &amp; Agreement</span>
+                  <span>+ Auto-attach Sample eKYC Docs</span>
                 </button>
               </div>
 
-              {/* Upload Dropzone */}
-              <label className="border-2 border-dashed border-[#D2DDD7] hover:border-[#06110c] rounded-2xl p-4 text-center block cursor-pointer transition bg-white">
-                <UploadCloud className="h-6 w-6 text-[#06110c] mx-auto mb-1" />
-                <span className="font-bold text-[#171717] block text-xs">Click to browse or drag and drop</span>
-                <span className="text-[10px] text-[#546E7A] block">Upload Aadhaar / Passport PDF, Voter ID, and signed Rental Agreement (PDF, PNG, JPG)</span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEkycOption('UIDAI_AADHAAR_PAN');
+                    setConnectValidationError('');
+                  }}
+                  className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    ekycOption === 'UIDAI_AADHAAR_PAN'
+                      ? 'bg-[#E8F0EC] border-[#06110c] ring-1 ring-[#06110c]'
+                      : 'bg-white border-[#D2DDD7] hover:border-[#06110c]/50'
+                  }`}
+                >
+                  <div className="font-extrabold text-[11px] text-[#171717]">UIDAI Aadhaar &amp; PAN</div>
+                  <div className="text-[10px] text-[#546E7A] mt-0.5">Instant Aadhaar + PAN eKYC verification</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEkycOption('DIGILOCKER_EKYC');
+                    setConnectValidationError('');
+                  }}
+                  className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    ekycOption === 'DIGILOCKER_EKYC'
+                      ? 'bg-[#E8F0EC] border-[#06110c] ring-1 ring-[#06110c]'
+                      : 'bg-white border-[#D2DDD7] hover:border-[#06110c]/50'
+                  }`}
+                >
+                  <div className="font-extrabold text-[11px] text-[#171717]">DigiLocker eKYC</div>
+                  <div className="text-[10px] text-[#546E7A] mt-0.5">Fetch verified Aadhaar &amp; PAN pull</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEkycOption('UPLOAD_KYC_DOCS');
+                    setConnectValidationError('');
+                  }}
+                  className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    ekycOption === 'UPLOAD_KYC_DOCS'
+                      ? 'bg-[#E8F0EC] border-[#06110c] ring-1 ring-[#06110c]'
+                      : 'bg-white border-[#D2DDD7] hover:border-[#06110c]/50'
+                  }`}
+                >
+                  <div className="font-extrabold text-[11px] text-[#171717]">Upload KYC ID</div>
+                  <div className="text-[10px] text-[#546E7A] mt-0.5">Aadhaar, PAN, Passport or Voter ID</div>
+                </button>
+              </div>
+
+              {/* Optional / Supporting eKYC Document Upload Dropzone */}
+              <label className="border-2 border-dashed border-[#D2DDD7] hover:border-[#06110c] rounded-2xl p-3.5 text-center block cursor-pointer transition bg-white">
+                <UploadCloud className="h-5 w-5 text-[#06110c] mx-auto mb-1" />
+                <span className="font-bold text-[#171717] block text-xs">
+                  {ekycOption === 'UPLOAD_KYC_DOCS' ? 'Upload Mandatory KYC Identity Proof' : 'Upload Supporting eKYC Document (Optional)'}
+                </span>
+                <span className="text-[10px] text-[#546E7A] block">Upload Aadhaar Card, PAN Card, Passport, Voter ID, or Driving License (PDF, PNG, JPG)</span>
                 <input
                   type="file"
                   multiple
@@ -1035,10 +1330,15 @@ export default function TenantDashboard() {
                 />
               </label>
 
-              {/* Attached Documents List */}
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-semibold flex items-center gap-2">
+                <FileText className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                <span>No rental agreement upload required — your Digital Rental Agreement will be generated automatically once the owner connects.</span>
+              </div>
+
+              {/* Attached eKYC Documents List */}
               {connectForm.documents.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="text-[11px] font-bold text-[#546E7A]">Attached Documents ({connectForm.documents.length}):</div>
+                  <div className="text-[11px] font-bold text-[#546E7A]">Attached eKYC Proofs ({connectForm.documents.length}):</div>
                   {connectForm.documents.map((doc) => (
                     <div key={doc.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 overflow-hidden">
@@ -1062,10 +1362,11 @@ export default function TenantDashboard() {
 
             <button
               type="submit"
-              className="w-full py-3.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white font-black text-xs transition shadow-md cursor-pointer mt-2 flex items-center justify-center gap-2"
+              disabled={isSubmittingConnect}
+              className="w-full py-3.5 rounded-full bg-[#06110c] hover:bg-[#171717] disabled:opacity-50 text-white font-black text-xs transition shadow-md cursor-pointer mt-2 flex items-center justify-center gap-2"
             >
               <ShieldCheck className="h-4 w-4 text-[#a31c1b]" />
-              <span>Verify eKYC &amp; Send Connection Request</span>
+              <span>{isSubmittingConnect ? 'Verifying & Sending...' : 'Verify eKYC & Send Connection Request'}</span>
             </button>
           </form>
         </div>
@@ -1305,15 +1606,15 @@ export default function TenantDashboard() {
             <div className="h-9 w-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold text-xs">
               2
             </div>
-            <h3 className="font-extrabold text-sm text-[#171717]">Zero-Deposit Protection</h3>
+            <h3 className="font-extrabold text-sm text-[#171717]">Rent Protect Guarantee</h3>
             <p className="text-xs text-[#546E7A]">
-              Rent without a ₹50k+ upfront cash lock. Replace traditional deposits with vetted institutional protection.
+              Partner-backed rental guarantee protection for eligible leases and documented move-ins.
             </p>
             <button
-              onClick={() => setActiveView('deposit_protect')}
+              onClick={() => setActiveView('rent_protect')}
               className="text-xs font-bold text-[#06110c] hover:underline pt-1 inline-flex items-center gap-1 cursor-pointer"
             >
-              Explore Deposit Protect →
+              Open Rent Protect →
             </button>
           </div>
 
@@ -1343,12 +1644,18 @@ export default function TenantDashboard() {
                   <Fingerprint className="h-5 w-5 text-[#06110c]" />
                   <h3 className="font-extrabold text-base text-[#171717]">Resident Digital KYC</h3>
                 </div>
-                <button onClick={() => setIsEKYCModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
+                <button onClick={() => { setIsEKYCModalOpen(false); setEkycError(''); }} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
                   <X className="h-5 w-5" />
                 </button>
               </div>
 
               <form onSubmit={handleSaveEkyc} className="space-y-3.5 text-xs">
+                {ekycError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                    <span>{ekycError}</span>
+                  </div>
+                )}
                 <div>
                   <label className="block text-[#546E7A] font-semibold mb-1">Aadhaar Number (12 Digits)</label>
                   <input
@@ -1386,9 +1693,10 @@ export default function TenantDashboard() {
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] transition shadow-md cursor-pointer"
+                  disabled={isSavingEkyc}
+                  className="w-full py-3 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] disabled:opacity-50 transition shadow-md cursor-pointer"
                 >
-                  Verify &amp; Save KYC
+                  {isSavingEkyc ? 'Verifying KYC...' : 'Verify & Save KYC'}
                 </button>
               </form>
             </div>
@@ -1605,7 +1913,11 @@ export default function TenantDashboard() {
                 </p>
               </div>
               <button
-                onClick={() => setIsAddRoommateModalOpen(true)}
+                onClick={() => {
+                  setRoommateError('');
+                  setRoommateInviteResult(null);
+                  setIsAddRoommateModalOpen(true);
+                }}
                 className="px-3 sm:px-3.5 py-1.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer shrink-0"
                 title="Add Roommate"
               >
@@ -1633,27 +1945,39 @@ export default function TenantDashboard() {
                         {rm.name.slice(0, 2).toUpperCase()}
                       </div>
                       <div>
-                        <div className="font-black text-[#171717] flex items-center gap-1.5">
+                        <div className="font-black text-[#171717] flex items-center gap-1.5 flex-wrap">
                           <span>{rm.name}</span>
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#06110c] text-white font-black">
                             {rm.splitPercentage}% Split
                           </span>
                         </div>
                         <div className="text-[11px] text-[#546E7A]">
-                          Rent: ₹{rm.rentShare.toLocaleString('en-IN')} + Power: ₹{rm.utilityShare.toLocaleString('en-IN')}
+                          Rent Share: ₹{rm.rentShare.toLocaleString('en-IN')}/mo{rm.email ? ` • ${rm.email}` : ''}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#D2DDD7]">
+                    <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#D2DDD7]">
                       <span className="font-black text-sm text-[#171717] font-tabular">
                         ₹{rm.totalPayable.toLocaleString('en-IN')}
                       </span>
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        rm.status === 'Paid' ? 'bg-[#DCE8E1] text-[#06110c] border border-[#D2DDD7]' : 'bg-[#fbebeb] text-[#7a1413] border border-[#f5c2c2]'
+                        rm.kycVerified ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-[#fbebeb] text-[#7a1413] border border-[#f5c2c2]'
                       }`}>
-                        {rm.status}
+                        {rm.kycVerified ? 'eKYC Verified' : 'eKYC Invite Pending'}
                       </span>
+                      {rm.inviteLink && !rm.kycVerified && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(rm.inviteLink!);
+                            addNotification('Invite Link Copied', `Copied account & eKYC link for ${rm.name}.`, 'SYSTEM');
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-white hover:bg-[#06110c] hover:text-white border border-[#D2DDD7] text-[10px] font-bold text-[#06110c] transition cursor-pointer"
+                        >
+                          Copy Invite
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))
@@ -1673,35 +1997,39 @@ export default function TenantDashboard() {
                 </div>
               ) : (
                 residentDocs.map(doc => (
-                  <div key={doc.id} className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between text-xs">
+                  <div key={doc.id} className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <FileText className="h-4 w-4 text-[#06110c] shrink-0" />
-                      <span className="font-bold text-[#171717] truncate">{doc.name}</span>
+                      <div className="min-w-0">
+                        <span className="font-bold text-[#171717] truncate block">{doc.name}</span>
+                        {(doc.type === 'RENTAL_AGREEMENT' || doc.name?.toLowerCase().includes('agreement')) && (
+                          <span className="text-[10px] font-bold text-emerald-700">Auto-Generated Digital Agreement</span>
+                        )}
+                      </div>
                     </div>
                     <button 
                       onClick={() => {
-                        const blob = new Blob([
-`STAYWISE OFFICIAL RESIDENT DOCUMENT
+                        const docText = doc.content || `STAYWISE OFFICIAL RESIDENT DOCUMENT
 DOCUMENT: ${doc.name}
 TENANT: ${currentTenant?.name || currentUser?.name || 'Resident'}
 PROPERTY: ${currentTenant?.propertyName || properties.find(p => p.id === currentTenant?.propertyId)?.name || 'Staywise Asset'}
 UNIT: ${currentTenant?.unitNumber || 'Unit 101'}
-GENERATED: ${new Date().toLocaleDateString('en-IN')}
+GENERATED: ${doc.date || new Date().toLocaleDateString('en-IN')}
 STATUS: DIGITALLY VERIFIED
 ---------------------------------------------------------
-Official copy registered in the Staywise Tenancy Portal.`
-                        ], { type: 'application/pdf' });
+Official copy registered in the Staywise Tenancy Portal.`;
+                        const blob = new Blob([docText], { type: 'application/pdf' });
                         const url = URL.createObjectURL(blob);
                         const a = document.createElement('a');
                         a.href = url;
-                        a.download = `${doc.name.replace(/\s+/g, '_')}.pdf`;
+                        a.download = doc.name.endsWith('.pdf') ? doc.name : `${doc.name.replace(/\s+/g, '_')}.pdf`;
                         document.body.appendChild(a);
                         a.click();
                         document.body.removeChild(a);
                         URL.revokeObjectURL(url);
                         addNotification('Document Downloaded', `Downloaded ${doc.name}`, 'SYSTEM');
                       }}
-                      className="p-1.5 rounded-full hover:bg-[#DCE8E1] text-[#546E7A] hover:text-[#171717] transition cursor-pointer"
+                      className="p-1.5 rounded-full hover:bg-[#DCE8E1] text-[#546E7A] hover:text-[#171717] transition cursor-pointer shrink-0"
                     >
                       <Download className="h-3.5 w-3.5 text-[#06110c]" />
                     </button>
@@ -2034,34 +2362,85 @@ Official copy registered in the Staywise Tenancy Portal.`
             </div>
           </div>
 
-          {/* Zero-Deposit Protection Status Card */}
-          <div className="rounded-3xl bg-linear-to-br from-[#06110c] to-[#171717] text-white p-5 space-y-3.5 shadow-lg border border-[#06110c]">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-800/60 flex items-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Zero-Deposit Active</span>
-              </span>
-              <span className="text-[10px] text-[#A0AEC0] font-mono">
-                {protectionContracts?.[0]?.policyNumber || 'SW-DP-2026-KL902'}
-              </span>
+          {/* Live Chat with Property Owner (Cross-checked by Owner ID & Tenant ID) */}
+          {activeOwnerId && currentTenant?.id && (
+            <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-[#171717]">
+                  {roommates.length > 0 ? 'Live Unit Chat (Owner & Roommates)' : 'Live Chat with Owner'}
+                </h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Live &amp; Old Chats
+                </span>
+              </div>
+
+              {tenantChatError && (
+                <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold">
+                  {tenantChatError}
+                </div>
+              )}
+
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-1 text-xs">
+                {tenantChatMessages.length === 0 ? (
+                  <p className="text-[11px] text-[#546E7A] py-3 text-center">
+                    {roommates.length > 0
+                      ? 'No chats yet. Send a message to your property owner and roommates.'
+                      : 'No chats yet. Send a message to your property owner.'}
+                  </p>
+                ) : (
+                  tenantChatMessages.map((m) => {
+                    const isMine = currentUser?.id ? m.senderId === currentUser.id : m.senderRole === 'tenant';
+                    const isOwnerSender =
+                      m.senderRole === 'owner' || m.senderRole === 'admin' || m.senderRole === 'estate_manager';
+                    const tStr = new Date(m.createdAt).toLocaleString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    });
+                    return (
+                      <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'} space-y-0.5`}>
+                        <span className="text-[10px] text-[#546E7A] px-1 flex items-center gap-1">
+                          <b>{m.senderName}</b>
+                          {!isMine && (
+                            <span className="px-1.5 py-0.2 rounded bg-white border border-[#D2DDD7] text-[9px] uppercase font-bold text-[#171717]">
+                              {isOwnerSender ? 'Owner' : 'Roommate'}
+                            </span>
+                          )}
+                          <span>• {tStr}</span>
+                        </span>
+                        <div className={`max-w-[90%] px-3 py-2 rounded-2xl text-xs border ${
+                          isMine
+                            ? 'bg-[#06110c] text-white border-[#06110c]'
+                            : 'bg-[#E8F0EC] text-[#171717] border-[#D2DDD7]'
+                        }`}>
+                          {m.message}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <form onSubmit={handleSendTenantChat} className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs">
+                <input
+                  type="text"
+                  value={tenantChatInput}
+                  onChange={e => setTenantChatInput(e.target.value)}
+                  placeholder={roommates.length > 0 ? 'Message owner & roommates...' : 'Message owner...'}
+                  className="flex-1 bg-transparent outline-none text-[#171717] placeholder-[#546E7A] text-xs font-medium"
+                />
+                <button
+                  type="submit"
+                  disabled={!tenantChatInput.trim() || tenantChatSending}
+                  className="text-[#06110c] hover:text-[#171717] disabled:opacity-40 cursor-pointer"
+                  title="Send message to owner"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
             </div>
-            <div>
-              <div className="text-sm font-extrabold text-white">Institutional Lease Protection</div>
-              <p className="text-xs text-[#CBD5E0] mt-0.5 leading-relaxed">
-                You avoided an upfront cash lock of <b className="text-emerald-300">₹60,000</b>. Landlord is protected up to ₹1,00,000 against unpaid rent &amp; damage.
-              </p>
-            </div>
-            <div className="pt-1 flex items-center justify-between border-t border-white/10 text-xs">
-              <span className="text-[11px] text-[#A0AEC0]">Monthly Fee: <b className="text-white">₹750/mo</b></span>
-              <button
-                onClick={() => setActiveView('deposit_protect')}
-                className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1"
-              >
-                <span>Policy &amp; Claims</span>
-                <span>→</span>
-              </button>
-            </div>
-          </div>
+          )}
 
           {/* WisePoints Rewards Promo Card */}
           <div className="rounded-3xl bg-[#E8F0EC] border border-[#D2DDD7] p-5 space-y-3 shadow-xs">
@@ -2094,82 +2473,196 @@ Official copy registered in the Staywise Tenancy Portal.`
 
       </div>
 
-      {/* Modal Add Roommate */}
+      {/* Modal Add Roommate (Persists to SQLite + Generates Account & eKYC Invite Link) */}
       {isAddRoommateModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl border border-[#D2DDD7] p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
-              <h3 className="font-extrabold text-base text-[#171717]">Add Roommate</h3>
-              <button onClick={() => setIsAddRoommateModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
+              <div>
+                <h3 className="font-extrabold text-base text-[#171717]">Add Roommate</h3>
+                <p className="text-[11px] text-[#546E7A]">Saves to unit database &amp; generates account + eKYC invite link</p>
+              </div>
+              <button
+                onClick={() => {
+                  setIsAddRoommateModalOpen(false);
+                  setRoommateError('');
+                  setRoommateInviteResult(null);
+                }}
+                className="text-[#546E7A] hover:text-[#171717] cursor-pointer"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <form onSubmit={(e) => {
-              e.preventDefault();
-              const added: Roommate = {
-                id: `rm-${Date.now()}`,
-                name: newRoommate.name,
-                phone: newRoommate.phone,
-                email: newRoommate.email,
-                splitPercentage: newRoommate.splitPercentage,
-                rentShare: Math.round(rentAmount * (newRoommate.splitPercentage / 100)),
-                utilityShare: Math.round(1000 * (newRoommate.splitPercentage / 100)),
-                totalPayable: Math.round((rentAmount + 1000) * (newRoommate.splitPercentage / 100)),
-                status: 'Pending',
-                isPrimary: false
-              };
-              setRoommates([...roommates, added]);
-              setIsAddRoommateModalOpen(false);
-              setNewRoommate({ name: '', phone: '', email: '', splitPercentage: 50 });
-            }} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-[#546E7A] font-semibold mb-1">Roommate Name</label>
+
+            {roommateError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                <span>{roommateError}</span>
+              </div>
+            )}
+
+            {roommateInviteResult ? (
+              <div className="space-y-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+                  <div className="font-extrabold flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                    <span>{roommateInviteResult.name} saved to database!</span>
+                  </div>
+                  <p className="text-[11px]">
+                    Send this link to your roommate so they can set their password, connect to the unit, and complete Aadhaar/PAN eKYC.
+                  </p>
+                </div>
                 <input
                   type="text"
-                  value={newRoommate.name}
-                  onChange={e => setNewRoommate({ ...newRoommate, name: e.target.value })}
-                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
-                  required
+                  readOnly
+                  value={roommateInviteResult.inviteLink}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[11px] font-mono text-[#171717] select-all"
                 />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(roommateInviteResult.inviteLink);
+                      addNotification('Invite Link Copied', `Share this link with ${roommateInviteResult.name} to activate their account & eKYC.`, 'SYSTEM');
+                    }}
+                    className="flex-1 py-2.5 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] cursor-pointer"
+                  >
+                    Copy Account &amp; eKYC Link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddRoommateModalOpen(false);
+                      setRoommateInviteResult(null);
+                    }}
+                    className="px-4 py-2.5 rounded-full border border-[#D2DDD7] font-bold text-xs text-[#171717] hover:bg-[#E8F0EC] cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="block text-[#546E7A] font-semibold mb-1">Phone Number</label>
-                <input
-                  type="text"
-                  value={newRoommate.phone}
-                  onChange={e => setNewRoommate({ ...newRoommate, phone: e.target.value })}
-                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[#546E7A] font-semibold mb-1">Email</label>
-                <input
-                  type="email"
-                  value={newRoommate.email}
-                  onChange={e => setNewRoommate({ ...newRoommate, email: e.target.value })}
-                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
-                />
-              </div>
-              <div>
-                <label className="block text-[#546E7A] font-semibold mb-1">Split Percentage ({newRoommate.splitPercentage}%)</label>
-                <input
-                  type="range"
-                  min="10"
-                  max="100"
-                  step="5"
-                  value={newRoommate.splitPercentage}
-                  onChange={e => setNewRoommate({ ...newRoommate, splitPercentage: Number(e.target.value) })}
-                  className="w-full accent-[#06110c]"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] transition cursor-pointer"
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setRoommateError('');
+                  if (!currentTenant?.id) {
+                    setRoommateError('Active tenant record required to add a roommate.');
+                    return;
+                  }
+                  setRoommateSaving(true);
+                  try {
+                    const token =
+                      typeof window !== 'undefined'
+                        ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+                        : null;
+                    const res = await fetch('/api/tenants/roommates', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                        ...(token ? { Authorization: `Bearer ${token}` } : {})
+                      },
+                      body: JSON.stringify({
+                        primaryTenantId: currentTenant.id,
+                        name: newRoommate.name.trim(),
+                        phone: newRoommate.phone.trim(),
+                        email: newRoommate.email.trim(),
+                        splitPercentage: newRoommate.splitPercentage
+                      })
+                    });
+                    const data = await res.json().catch(() => null);
+                    if (!res.ok || !data?.success) {
+                      setRoommateError(data?.error || 'Could not save roommate. Please check details.');
+                      return;
+                    }
+                    const rm = data.data?.roommate;
+                    const inviteLink = data.data?.inviteLink || '';
+                    if (rm) {
+                      setRoommates(prev => [
+                        ...prev,
+                        {
+                          id: rm.id,
+                          name: rm.name,
+                          phone: rm.phone,
+                          email: rm.email,
+                          splitPercentage: rm.rentSharePercentage || newRoommate.splitPercentage,
+                          rentShare: rm.monthlyRent,
+                          utilityShare: 0,
+                          totalPayable: rm.monthlyRent,
+                          status: 'Pending',
+                          kycVerified: Boolean(rm.kycVerified),
+                          inviteLink,
+                          isPrimary: false
+                        }
+                      ]);
+                    }
+                    setRoommateInviteResult({ name: newRoommate.name.trim(), inviteLink });
+                    setNewRoommate({ name: '', phone: '', email: '', splitPercentage: 50 });
+                    addNotification('Roommate Added', `${rm?.name || 'Roommate'} saved to unit in SQLite. Send their invite link for eKYC.`, 'SYSTEM');
+                    await refreshData();
+                  } catch {
+                    setRoommateError('Network error while saving roommate.');
+                  } finally {
+                    setRoommateSaving(false);
+                  }
+                }}
+                className="space-y-3 text-xs"
               >
-                Save Roommate
-              </button>
-            </form>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Roommate Name <span className="text-rose-500">*</span></label>
+                  <input
+                    type="text"
+                    value={newRoommate.name}
+                    onChange={e => setNewRoommate({ ...newRoommate, name: e.target.value })}
+                    placeholder="e.g. Rohan Verma"
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Phone Number (10 digits) <span className="text-rose-500">*</span></label>
+                  <input
+                    type="text"
+                    value={newRoommate.phone}
+                    onChange={e => setNewRoommate({ ...newRoommate, phone: e.target.value })}
+                    placeholder="9876543210"
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Email (Required for Account &amp; eKYC Link) <span className="text-rose-500">*</span></label>
+                  <input
+                    type="email"
+                    value={newRoommate.email}
+                    onChange={e => setNewRoommate({ ...newRoommate, email: e.target.value })}
+                    placeholder="rohan@example.com"
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Split Percentage ({newRoommate.splitPercentage}%)</label>
+                  <input
+                    type="range"
+                    min="10"
+                    max="90"
+                    step="5"
+                    value={newRoommate.splitPercentage}
+                    onChange={e => setNewRoommate({ ...newRoommate, splitPercentage: Number(e.target.value) })}
+                    className="w-full accent-[#06110c]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={roommateSaving}
+                  className="w-full py-2.5 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] disabled:opacity-50 transition cursor-pointer"
+                >
+                  {roommateSaving ? 'Saving Roommate...' : 'Save Roommate & Generate Invite Link'}
+                </button>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -2183,12 +2676,18 @@ Official copy registered in the Staywise Tenancy Portal.`
                 <Fingerprint className="h-5 w-5 text-[#06110c]" />
                 <h3 className="font-extrabold text-base text-[#171717]">Resident Digital KYC</h3>
               </div>
-              <button onClick={() => setIsEKYCModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
+              <button onClick={() => { setIsEKYCModalOpen(false); setEkycError(''); }} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveEkyc} className="space-y-3.5 text-xs">
+              {ekycError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                  <span>{ekycError}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-[#546E7A] font-semibold mb-1">Aadhaar Number (12 Digits)</label>
                 <input
@@ -2220,9 +2719,10 @@ Official copy registered in the Staywise Tenancy Portal.`
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] transition shadow-md cursor-pointer"
+                disabled={isSavingEkyc}
+                className="w-full py-3 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] disabled:opacity-50 transition shadow-md cursor-pointer"
               >
-                Verify &amp; Save KYC
+                {isSavingEkyc ? 'Verifying KYC...' : 'Verify & Save KYC'}
               </button>
             </form>
           </div>
