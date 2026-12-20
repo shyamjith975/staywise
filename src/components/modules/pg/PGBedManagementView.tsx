@@ -33,7 +33,6 @@ import {
   ExternalLink,
   MapPin,
   UserPlus,
-  X,
   LayoutGrid,
   List
 } from 'lucide-react';
