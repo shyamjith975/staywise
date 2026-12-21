@@ -24,17 +24,18 @@ export default function TenantSettingsView() {
   const [isSaving, setIsSaving] = useState(false);
   const [isSavedToast, setIsSavedToast] = useState(false);
 
-  // Find linked tenant record if available
-  const tenantRecord = tenants.find(t => 
-    (t.email && t.email.toLowerCase() === currentUser.email?.toLowerCase()) ||
-    t.userId === currentUser.id
-  ) || tenants[0];
+  // Find linked tenant record strictly for this user (NO mock fallback to tenants[0]!)
+  const tenantRecord = tenants.find(t =>
+    ((currentUser.email && t.email && t.email.toLowerCase() === currentUser.email.toLowerCase()) ||
+      (currentUser.id && t.userId === currentUser.id)) &&
+    t.status !== 'Moved Out'
+  ) || null;
 
-  // Profile Form State
-  const [name, setName] = useState(currentUser.name || tenantRecord?.name || 'Resident');
+  // Profile Form State (real user data only — never mock placeholder values)
+  const [name, setName] = useState(currentUser.name || tenantRecord?.name || '');
   const [email] = useState(currentUser.email || tenantRecord?.email || '');
-  const [phone, setPhone] = useState((currentUser as any).phone || tenantRecord?.phone || '+91 98000 00000');
-  const [emergencyContact, setEmergencyContact] = useState(tenantRecord?.emergencyContact || '+91 98765 43210 (Family)');
+  const [phone, setPhone] = useState((currentUser as any).phone || tenantRecord?.phone || '');
+  const [emergencyContact, setEmergencyContact] = useState(tenantRecord?.emergencyContact || '');
 
   // Refund Banking & Mandatory Auto-Debit Form State
   const [bankAccount, setBankAccount] = useState('');
@@ -76,6 +77,7 @@ export default function TenantSettingsView() {
             if (typeof s.preferences.whatsappAlerts === 'boolean') setWhatsappAlerts(s.preferences.whatsappAlerts);
             if (typeof s.preferences.smsAlerts === 'boolean') setSmsAlerts(s.preferences.smsAlerts);
             if (typeof s.preferences.societyAnnouncements === 'boolean') setSocietyAnnouncements(s.preferences.societyAnnouncements);
+            if (s.preferences.emergencyContact && !emergencyContact) setEmergencyContact(s.preferences.emergencyContact);
             if (typeof s.preferences.autopayEnabled === 'boolean') {
               setAutopayEnabled(s.preferences.autopayEnabled);
               setAutopayConsent(s.preferences.autopayEnabled);
@@ -304,53 +306,72 @@ export default function TenantSettingsView() {
       {activeTab === 'PROFILE' && (
         <div className="space-y-6 animate-in fade-in duration-150">
           {/* Active Lease Overview Card */}
-          <div className="rounded-3xl bg-white border border-[#D2DDD7] p-6 space-y-4 shadow-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-[#D2DDD7]">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center font-bold">
-                  <Building2 className="h-5 w-5" />
+          {tenantRecord ? (
+            <div className="rounded-3xl bg-white border border-[#D2DDD7] p-6 space-y-4 shadow-xs">
+              <div className="flex items-center justify-between pb-3 border-b border-[#D2DDD7]">
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center font-bold">
+                    <Building2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-base text-[#171717]">
+                      {tenantRecord.propertyName}
+                    </h3>
+                    <p className="text-xs text-[#546E7A]">
+                      Unit #{tenantRecord.unitNumber} • {tenantRecord.tenancyType || 'Residential'} Tenancy
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-extrabold text-base text-[#171717]">
-                    {tenantRecord?.propertyName || 'Beach Road Residences'}
-                  </h3>
-                  <p className="text-xs text-[#546E7A]">
-                    Unit #{tenantRecord?.unitNumber || '302'} • Current Residential Tenancy
-                  </p>
+                <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                  Active Lease
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+                <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
+                  <span className="text-[11px] text-[#546E7A] block">Monthly Rent</span>
+                  <span className="text-sm font-black text-[#06110c] font-tabular">
+                    ₹{(tenantRecord.monthlyRent || 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
+                  <span className="text-[11px] text-[#546E7A] block">Security Deposit</span>
+                  <span className="text-sm font-black text-[#171717] font-tabular">
+                    ₹{(tenantRecord.depositPaid || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className={`text-[9px] font-black block mt-0.5 ${
+                    tenantRecord.depositStatus === 'PAID' ? 'text-emerald-700' : 'text-rose-700'
+                  }`}>
+                    {tenantRecord.depositStatus === 'PAID' ? 'Paid ✓' : 'Payment Required'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
+                  <span className="text-[11px] text-[#546E7A] block">Rent Due Day</span>
+                  <span className="text-sm font-black text-[#171717]">
+                    {tenantRecord.rentDueDate || 5}th of every month
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
+                  <span className="text-[11px] text-[#546E7A] block">Lease End Date</span>
+                  <span className="text-sm font-black text-[#171717]">
+                    {tenantRecord.leaseEnd || 'Not set'}
+                  </span>
                 </div>
               </div>
-              <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
-                Active Lease
+            </div>
+          ) : (
+            <div className="rounded-3xl bg-white border border-dashed border-[#D2DDD7] p-6 shadow-xs flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-extrabold text-base text-[#171717]">No Active Lease Connected Yet</h3>
+                <p className="text-xs text-[#546E7A] mt-0.5">
+                  Once your property owner approves your connection request, your exact property, unit, monthly rent, and security deposit will appear here.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold shrink-0">
+                Not Connected
               </span>
             </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
-              <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
-                <span className="text-[11px] text-[#546E7A] block">Monthly Rent</span>
-                <span className="text-sm font-black text-[#06110c] font-tabular">
-                  ₹{(tenantRecord?.monthlyRent || 25000).toLocaleString('en-IN')}
-                </span>
-              </div>
-              <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
-                <span className="text-[11px] text-[#546E7A] block">Security Deposit</span>
-                <span className="text-sm font-black text-[#171717] font-tabular">
-                  ₹{(tenantRecord?.depositPaid || 50000).toLocaleString('en-IN')}
-                </span>
-              </div>
-              <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
-                <span className="text-[11px] text-[#546E7A] block">Rent Due Day</span>
-                <span className="text-sm font-black text-[#171717]">
-                  {tenantRecord?.rentDueDate || 5}th of every month
-                </span>
-              </div>
-              <div className="p-3 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7]">
-                <span className="text-[11px] text-[#546E7A] block">Lease End Date</span>
-                <span className="text-sm font-black text-[#171717]">
-                  {tenantRecord?.leaseEnd || '30 Sep 2027'}
-                </span>
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* Personal Information Form */}
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-6 space-y-4 shadow-xs">

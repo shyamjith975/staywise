@@ -193,6 +193,8 @@ export interface Tenant {
   unitNumber: string;
   monthlyRent: number;
   depositPaid: number;
+  depositStatus?: 'PENDING' | 'PAID';
+  depositPaidAt?: string;
   leaseStart: string;
   leaseEnd: string;
   rentDueDate: number; // day of month, e.g. 5

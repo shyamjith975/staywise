@@ -144,10 +144,29 @@ export default function AdminDashboard() {
   const platformTakeRateEarnings = Math.round(grossPayments * 0.025); // 2.5% platform commission
   const totalOwnerPayoutsReconciled = grossPayments - platformTakeRateEarnings;
 
-  const pendingProperties = properties.filter(p => p.verificationStatus === 'PENDING');
+  // Only show PENDING properties in Admin approval queue once their owner has completed eKYC!
+  const ownerKycMap = React.useMemo(() => {
+    const map = new Map<string, boolean>();
+    (users || []).forEach((u: any) => {
+      if (u.id) map.set(u.id, Boolean(u.ekycVerified));
+    });
+    return map;
+  }, [users]);
+
+  const isOwnerKycComplete = (p: any) => {
+    if (!p.ownerId) return true;
+    // If owner user isn't in users list, don't block legacy demo properties
+    if (!ownerKycMap.has(p.ownerId)) return true;
+    return ownerKycMap.get(p.ownerId) === true;
+  };
+
+  const pendingProperties = properties.filter(p => p.verificationStatus === 'PENDING' && isOwnerKycComplete(p));
+  const blockedPendingKycCount = properties.filter(p => p.verificationStatus === 'PENDING' && !isOwnerKycComplete(p)).length;
   const approvedProperties = properties.filter(p => p.verificationStatus !== 'PENDING');
 
-  const filteredProperties = properties.filter(p => {
+  const visibleAdminProperties = properties.filter(p => p.verificationStatus !== 'PENDING' || isOwnerKycComplete(p));
+
+  const filteredProperties = visibleAdminProperties.filter(p => {
     if (propertyFilter === 'PENDING') return p.verificationStatus === 'PENDING';
     if (propertyFilter === 'APPROVED') return p.verificationStatus !== 'PENDING';
     return true;
@@ -1074,7 +1093,7 @@ export default function AdminDashboard() {
                   propertyFilter === 'ALL' ? 'bg-[#171717] text-white' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                All ({properties.length})
+                All ({visibleAdminProperties.length})
               </button>
               <button
                 onClick={() => setPropertyFilter('PENDING')}
@@ -1094,6 +1113,13 @@ export default function AdminDashboard() {
               </button>
             </div>
           </div>
+
+          {/* Info note when properties are held back because owner hasn't completed KYC */}
+          {blockedPendingKycCount > 0 && (
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium">
+              {blockedPendingKycCount} submitted propert{blockedPendingKycCount === 1 ? 'y is' : 'ies are'} hidden from approval until the owner completes mandatory Aadhaar &amp; PAN KYC.
+            </div>
+          )}
 
           {/* Properties List */}
           <div className="space-y-3">

@@ -84,6 +84,12 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+      if (body.confirmPassword !== undefined && String(body.password) !== String(body.confirmPassword)) {
+        return NextResponse.json(
+          { success: false, error: 'Password and Confirm Password do not match.' },
+          { status: 400 }
+        );
+      }
       if (!cleanAadhaar || !AADHAAR_REGEX.test(cleanAadhaar)) {
         return NextResponse.json(
           { success: false, error: 'Mandatory eKYC: Please enter a valid 12-digit Aadhaar number.' },
@@ -192,6 +198,7 @@ export async function POST(req: NextRequest) {
         userId: user.id,
         name: body.name,
         phone: body.phone || existingSameUnitByEmail.phone,
+        emergencyContact: body.emergencyContact ? String(body.emergencyContact).trim() : existingSameUnitByEmail.emergencyContact,
         kycVerified: true,
         aadhaarNumber: cleanAadhaar,
         panNumber: cleanPan,
@@ -315,6 +322,7 @@ export async function POST(req: NextRequest) {
         tenancyType: body.tenancyType || 'Residential',
         hasFood: body.hasFood ?? false,
         roomSharing: body.roomSharing || 'Single',
+        emergencyContact: body.emergencyContact ? String(body.emergencyContact).trim() : undefined,
         companyName: body.companyName,
         gstin: body.gstin,
         bedCode: body.bedCode,

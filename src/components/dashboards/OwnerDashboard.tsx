@@ -1346,7 +1346,7 @@ export default function OwnerDashboard() {
                                 ? 'bg-rose-50 text-rose-800 border-rose-200'
                                 : 'bg-amber-50 text-amber-800 border-amber-200'
                             }`}>
-                              {isApproved ? 'Approved ✓' : isRejected ? 'Rejected' : 'Pending Admin Approval'}
+                              {isApproved ? 'Approved ✓' : isRejected ? 'Rejected' : (!ownerKycVerified ? 'KYC Required for Approval' : 'Pending Admin Approval')}
                             </span>
                           </div>
                           <div className="font-extrabold text-sm text-[#171717] truncate mt-1">{prop.name}</div>

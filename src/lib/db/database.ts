@@ -368,6 +368,8 @@ class DatabaseEngine {
         unit_number TEXT NOT NULL,
         monthly_rent REAL NOT NULL,
         deposit_paid REAL NOT NULL,
+        deposit_status TEXT DEFAULT 'PENDING',
+        deposit_paid_at TEXT,
         lease_start TEXT NOT NULL,
         lease_end TEXT NOT NULL,
         rent_due_date INTEGER NOT NULL DEFAULT 5,
@@ -1158,6 +1160,8 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN co_tenant_email TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN status TEXT DEFAULT "Active";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN vacated_at TEXT;'); } catch (e) {}
+    try { this.sqlite.exec("ALTER TABLE tenants ADD COLUMN deposit_status TEXT DEFAULT 'PENDING';"); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_paid_at TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_scheme TEXT DEFAULT "ZERO_DEPOSIT_PROTECT";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN deposit_scheme TEXT DEFAULT "ZERO_DEPOSIT_PROTECT";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN two_factor_enabled INTEGER DEFAULT 0;'); } catch (e) {}
@@ -2500,6 +2504,8 @@ class DatabaseEngine {
         unitNumber: r.unit_number,
         monthlyRent: r.monthly_rent,
         depositPaid: r.deposit_paid,
+        depositStatus: (r.deposit_status as any) || 'PENDING',
+        depositPaidAt: r.deposit_paid_at || undefined,
         leaseStart: r.lease_start,
         leaseEnd: r.lease_end,
         rentDueDate: r.rent_due_date,
@@ -2542,6 +2548,8 @@ class DatabaseEngine {
         unitNumber: row.unit_number,
         monthlyRent: row.monthly_rent,
         depositPaid: row.deposit_paid,
+        depositStatus: (row.deposit_status as any) || 'PENDING',
+        depositPaidAt: row.deposit_paid_at || undefined,
         leaseStart: row.lease_start,
         leaseEnd: row.lease_end,
         rentDueDate: row.rent_due_date,
@@ -2636,6 +2644,7 @@ class DatabaseEngine {
       userId?: string;
       name: string;
       phone: string;
+      emergencyContact?: string;
       email: string;
       propertyId: string;
       unitNumber: string;
@@ -2795,7 +2804,7 @@ class DatabaseEngine {
         reliabilityScore: 100,
         kycVerified: true,
         rewardsBalance: 500, // Onboarding welcome bonus
-        emergencyContact: 'Family Primary Contact',
+        emergencyContact: data.emergencyContact ? String(data.emergencyContact).trim() : '',
         tenancyType: data.tenancyType || 'Residential',
         hasFood: data.hasFood ?? false,
         roomSharing: data.roomSharing || (isSharing ? `${partyCount}_Sharing` : 'Single'),
@@ -3117,15 +3126,36 @@ class DatabaseEngine {
               current_tenant_id = NULL,
               current_tenant_name = NULL,
               lease_end = NULL
-            WHERE current_tenant_id = ? OR (property_id = ? AND unit_number = ?)
+            WHERE current_tenant_id = ? OR (property_id = ? AND LOWER(unit_number) = LOWER(?))
           `).run(id, existing.propertyId, existing.unitNumber);
 
-          // 2. Decrement property occupied_units count
+          // 1b. Free up PG bed(s) in pg_beds (by tenant_id, bed_code, or room_number!)
+          const rawUnit = String(existing.unitNumber || '').trim();
+          const cleanRoomNum = rawUnit.replace(/^room\s*/i, '').replace(/[-/\s][a-zA-Z]$/, '').trim();
           this.sqlite.prepare(`
-            UPDATE properties SET
-              occupied_units = MAX(0, occupied_units - 1)
-            WHERE id = ?
-          `).run(existing.propertyId);
+            UPDATE pg_beds SET
+              status = 'Available',
+              tenant_id = NULL,
+              tenant_name = NULL,
+              tenant_phone = NULL
+            WHERE tenant_id = ?
+               OR (
+                 room_id IN (SELECT id FROM pg_rooms WHERE property_id = ?)
+                 AND (
+                   LOWER(bed_code) = LOWER(?)
+                   OR (tenant_name IS NOT NULL AND LOWER(tenant_name) = LOWER(?) AND LOWER(room_number) = LOWER(?))
+                 )
+               )
+          `).run(id, existing.propertyId, rawUnit, existing.name || '', cleanRoomNum);
+
+          // 2. Recompute property occupied_units accurately from active tenants
+          const activeCountRow = this.sqlite.prepare(
+            "SELECT COUNT(*) as c FROM tenants WHERE property_id = ? AND status != 'Moved Out'"
+          ).get(existing.propertyId) as any;
+          this.sqlite.prepare('UPDATE properties SET occupied_units = ? WHERE id = ?').run(
+            Number(activeCountRow?.c || 0),
+            existing.propertyId
+          );
 
           // 3. Mark unpaid invoices as settled via deposit deduction
           this.sqlite.prepare(`
@@ -4087,40 +4117,73 @@ class DatabaseEngine {
   // ==========================================
   public subscriptions = {
     getForUser: async (userId?: string): Promise<OwnerSubscription | null> => {
-      const rows = this.sqlite.prepare('SELECT * FROM subscriptions').all();
-      const all: OwnerSubscription[] = rows.map(r => ({
-        id: r.id,
-        userId: r.user_id,
-        ownerName: r.owner_name,
-        entityName: r.entity_name,
-        planId: r.plan_id,
-        planName: r.plan_name,
-        status: r.status,
-        billingCycle: r.billing_cycle,
-        startDate: r.start_date,
-        endDate: r.end_date,
-        daysRemaining: r.days_remaining,
-        amount: r.amount,
-        currency: r.currency,
-        maxUnits: r.max_units,
-        currentUnits: r.current_units,
-        paymentMethod: r.payment_method,
-        lastPaymentTxnId: r.last_payment_txn_id,
-        lastPaymentDate: r.last_payment_date,
-        autoRenew: Boolean(r.auto_renew),
-        gstin: r.gstin,
-        tamperProofHash: r.tamper_proof_hash,
-        history: JSON.parse(r.history_json || '[]'),
-        isTrial: Boolean(r.is_trial),
-        trialDaysRemaining: r.trial_days_remaining || undefined,
-        trialEndsAt: r.trial_ends_at || undefined,
-        canCancelBefore: r.can_cancel_before || undefined,
-        autopayConnected: Boolean(r.autopay_connected),
-        autopayMethod: r.autopay_method || undefined,
-        autopayMaskedDetails: r.autopay_masked_details || undefined,
-        firstChargeAmount: r.first_charge_amount || undefined,
-        firstChargeDate: r.first_charge_date || undefined
-      }));
+      const rows = this.sqlite.prepare('SELECT * FROM subscriptions').all() as any[];
+      const nowMs = Date.now();
+      const mapAndRefresh = (r: any): OwnerSubscription => {
+        const isTrial = Boolean(r.is_trial) || r.status === 'TRIAL';
+        const targetEndStr = isTrial ? (r.trial_ends_at || r.end_date) : r.end_date;
+        let computedDays = Number(r.days_remaining || 0);
+        let computedTrialDays = r.trial_days_remaining != null ? Number(r.trial_days_remaining) : undefined;
+        let computedStatus = r.status;
+
+        if (targetEndStr) {
+          const parsedEnd = new Date(targetEndStr).getTime();
+          if (Number.isFinite(parsedEnd)) {
+            const diffDays = Math.max(0, Math.ceil((parsedEnd - nowMs) / (1000 * 60 * 60 * 24)));
+            computedDays = diffDays;
+            if (isTrial) {
+              computedTrialDays = diffDays;
+              if (diffDays <= 0 && r.status === 'TRIAL') {
+                computedStatus = 'EXPIRED';
+              }
+            }
+            // Persist updated countdown into SQLite when a calendar day rolls over
+            if (computedDays !== Number(r.days_remaining) || computedStatus !== r.status) {
+              try {
+                this.sqlite.prepare(
+                  'UPDATE subscriptions SET days_remaining = ?, trial_days_remaining = ?, status = ? WHERE id = ?'
+                ).run(computedDays, isTrial ? computedDays : r.trial_days_remaining, computedStatus, r.id);
+              } catch {}
+            }
+          }
+        }
+
+        return {
+          id: r.id,
+          userId: r.user_id,
+          ownerName: r.owner_name,
+          entityName: r.entity_name,
+          planId: r.plan_id,
+          planName: r.plan_name,
+          status: computedStatus,
+          billingCycle: r.billing_cycle,
+          startDate: r.start_date,
+          endDate: r.end_date,
+          daysRemaining: computedDays,
+          amount: r.amount,
+          currency: r.currency,
+          maxUnits: r.max_units,
+          currentUnits: r.current_units,
+          paymentMethod: r.payment_method,
+          lastPaymentTxnId: r.last_payment_txn_id,
+          lastPaymentDate: r.last_payment_date,
+          autoRenew: Boolean(r.auto_renew),
+          gstin: r.gstin,
+          tamperProofHash: r.tamper_proof_hash,
+          history: JSON.parse(r.history_json || '[]'),
+          isTrial: Boolean(r.is_trial),
+          trialDaysRemaining: computedTrialDays,
+          trialEndsAt: r.trial_ends_at || undefined,
+          canCancelBefore: r.can_cancel_before || undefined,
+          autopayConnected: Boolean(r.autopay_connected),
+          autopayMethod: r.autopay_method || undefined,
+          autopayMaskedDetails: r.autopay_masked_details || undefined,
+          firstChargeAmount: r.first_charge_amount || undefined,
+          firstChargeDate: r.first_charge_date || undefined
+        };
+      };
+
+      const all: OwnerSubscription[] = rows.map(mapAndRefresh);
 
       if (userId) {
         const found = all.find(s => s.userId === userId);

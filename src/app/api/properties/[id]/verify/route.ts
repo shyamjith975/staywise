@@ -18,6 +18,26 @@ export async function POST(
     const body = await req.json().catch(() => ({}));
     const status = body.status === 'REJECTED' ? 'REJECTED' : 'APPROVED';
 
+    const existingProp = await db.properties.findById(id);
+    if (!existingProp) {
+      return NextResponse.json({ success: false, error: 'Property not found' }, { status: 404 });
+    }
+
+    // Enforce Owner eKYC before Admin can approve a property
+    if (status === 'APPROVED' && existingProp.ownerId) {
+      const ownerUser = await db.users.findById(existingProp.ownerId);
+      if (ownerUser && !ownerUser.ekycVerified) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'OWNER_KYC_REQUIRED',
+            error: `Owner eKYC Required: ${ownerUser.name} must complete Aadhaar & PAN KYC before "${existingProp.name}" can be approved.`
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const verifiedProperty = await db.properties.verify(id, status);
     if (!verifiedProperty) {
       return NextResponse.json({ success: false, error: 'Property not found' }, { status: 404 });

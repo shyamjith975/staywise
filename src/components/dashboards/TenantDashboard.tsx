@@ -518,6 +518,57 @@ export default function TenantDashboard() {
   const [tenantBankError, setTenantBankError] = useState('');
   const [tenantBankSaving, setTenantBankSaving] = useState(false);
 
+  // Mandatory Security Deposit Payment State (synced to SQLite, Owner & Admin via /api/tenants/deposit-payment)
+  const [isDepositPayModalOpen, setIsDepositPayModalOpen] = useState(false);
+  const [depositPayMethod, setDepositPayMethod] = useState<'UPI' | 'CARD' | 'BANK_TRANSFER'>('UPI');
+  const [depositPayRef, setDepositPayRef] = useState('');
+  const [depositPaySaving, setDepositPaySaving] = useState(false);
+  const [depositPayError, setDepositPayError] = useState('');
+
+  const handlePaySecurityDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentTenant) return;
+    setDepositPayError('');
+    setDepositPaySaving(true);
+    try {
+      const candidates = typeof window !== 'undefined'
+        ? [sessionStorage.getItem('staywise_token'), localStorage.getItem('staywise_token')].filter(Boolean) as string[]
+        : [];
+      const token = candidates[0] || null;
+      const res = await fetch('/api/tenants/deposit-payment', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          tenantId: currentTenant.id,
+          amount: Number(currentTenant.depositPaid) || 0,
+          paymentMethod: depositPayMethod,
+          paymentReference: depositPayRef.trim() || undefined
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        setDepositPayError(json?.error || 'Failed to record security deposit payment.');
+        return;
+      }
+      setIsDepositPayModalOpen(false);
+      setDepositPayRef('');
+      addNotification(
+        'Security Deposit Paid',
+        `Your security deposit of ₹${Number(currentTenant.depositPaid || 0).toLocaleString('en-IN')} has been recorded in escrow and synced with your owner & admin.`,
+        'RENT'
+      );
+      await refreshData();
+    } catch {
+      setDepositPayError('Network error processing deposit payment.');
+    } finally {
+      setDepositPaySaving(false);
+    }
+  };
+
   const loadTenantBankingStatus = React.useCallback(async () => {
     if (!currentUser?.id || isDemoTenant) {
       setTenantBankLoaded(true);
@@ -2038,6 +2089,37 @@ export default function TenantDashboard() {
         </div>
       </div>
 
+      {/* Mandatory Security Deposit Payment Banner */}
+      {currentTenant && (currentTenant.depositPaid || 0) > 0 && currentTenant.depositStatus !== 'PAID' && (
+        <div className="rounded-3xl bg-rose-50 border-2 border-rose-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="h-10 w-10 rounded-2xl bg-rose-100 text-rose-800 border border-rose-300 flex items-center justify-center shrink-0">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-black text-rose-950">
+                  Mandatory: Pay Security Deposit (₹{Number(currentTenant.depositPaid).toLocaleString('en-IN')})
+                </h3>
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-white text-rose-800 border border-rose-300">
+                  Deposit Unpaid
+                </span>
+              </div>
+              <p className="text-xs text-rose-900 mt-0.5">
+                Your refundable escrow deposit is required to finalize onboarding. Payment is recorded in the Staywise ledger and visible to your owner and admin.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsDepositPayModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto"
+          >
+            Pay Deposit Now
+          </button>
+        </div>
+      )}
+
       {/* Mandatory Tenant Bank Account & Auto-Debit Setup Banner */}
       {tenantBankLoaded && (!tenantBankConfirmed || !tenantAutopayEnabled) && (
         <div className="rounded-3xl bg-amber-50 border-2 border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
@@ -3124,6 +3206,86 @@ Official copy registered in the Staywise Tenancy Portal.`;
 
       {/* Modal: Connect to Landlord / Property */}
       {renderConnectModal()}
+
+      {/* Modal: Mandatory Security Deposit Payment */}
+      {isDepositPayModalOpen && currentTenant && (
+        <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-[#D2DDD7] p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <div>
+                <h3 className="text-base font-extrabold text-[#171717]">Pay Security Deposit</h3>
+                <p className="text-xs text-[#546E7A]">
+                  {currentTenant.propertyName} • Unit {currentTenant.unitNumber}
+                </p>
+              </div>
+              <button onClick={() => setIsDepositPayModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#171717]">Refundable Deposit Due</span>
+              <span className="text-xl font-black text-[#06110c] font-tabular">
+                ₹{Number(currentTenant.depositPaid || 0).toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            {depositPayError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{depositPayError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handlePaySecurityDeposit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-[#171717] mb-1.5">Payment Method *</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'UPI', label: 'UPI' },
+                    { id: 'CARD', label: 'Card' },
+                    { id: 'BANK_TRANSFER', label: 'Bank NEFT/IMPS' }
+                  ] as const).map(m => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setDepositPayMethod(m.id)}
+                      className={`py-2 px-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                        depositPayMethod === m.id
+                          ? 'bg-[#06110c] text-white border-[#06110c]'
+                          : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#171717] mb-1">UTR / Transaction Reference (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. UPI-432198765432"
+                  value={depositPayRef}
+                  onChange={e => setDepositPayRef(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-mono font-bold"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={depositPaySaving}
+                className="w-full py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition cursor-pointer"
+              >
+                {depositPaySaving
+                  ? 'Processing & Recording...'
+                  : `Confirm & Pay ₹${Number(currentTenant.depositPaid || 0).toLocaleString('en-IN')}`}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Mandatory Tenant Bank Account & Auto-Debit Confirmation */}
       {isTenantBankModalOpen && (

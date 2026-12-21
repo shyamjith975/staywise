@@ -226,8 +226,12 @@ export default function PGBedManagementView() {
         });
         propDbBeds.forEach(b => {
           const matchedRoom = propDbRooms.find(r => r.id === b.roomId);
+          // If the bed's assigned tenant has already Moved Out, treat the bed as Available immediately!
+          const bedTenantRecord = b.tenantId ? tenants.find(t => t.id === b.tenantId) : undefined;
+          const isStaleMovedOut = Boolean(bedTenantRecord && bedTenantRecord.status === 'Moved Out');
+
           // Fallback live tenant match for legacy onboarded PG tenants whose bed row wasn't flipped to Occupied yet
-          const matchedTenant = b.status !== 'Occupied'
+          const matchedTenant = (b.status !== 'Occupied' || isStaleMovedOut)
             ? tenants.find(t =>
                 t.status !== 'Moved Out' &&
                 t.propertyId === prop.id &&
@@ -238,10 +242,10 @@ export default function PGBedManagementView() {
           allBedsOut.push({
             ...b,
             sharingType: matchedRoom?.sharingType || b.sharingType,
-            status: matchedTenant ? 'Occupied' : b.status,
-            tenantId: b.tenantId || matchedTenant?.id,
-            tenantName: b.tenantName || matchedTenant?.name,
-            tenantPhone: b.tenantPhone || matchedTenant?.phone,
+            status: matchedTenant ? 'Occupied' : (isStaleMovedOut ? 'Available' : b.status),
+            tenantId: matchedTenant ? matchedTenant.id : (isStaleMovedOut ? undefined : b.tenantId),
+            tenantName: matchedTenant ? matchedTenant.name : (isStaleMovedOut ? undefined : b.tenantName),
+            tenantPhone: matchedTenant ? matchedTenant.phone : (isStaleMovedOut ? undefined : b.tenantPhone),
             propertyId: prop.id,
             propertyName: prop.name
           });

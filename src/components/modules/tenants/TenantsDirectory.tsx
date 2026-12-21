@@ -487,8 +487,18 @@ export default function TenantsDirectory() {
 
                     <td className="py-3.5 px-4 font-tabular font-medium text-[#171717]">
                       ₹{(t.depositPaid || 0).toLocaleString('en-IN')}
-                      <div className="text-[10px] text-[#666666]">
-                        Escrow locked
+                      <div className={`text-[10px] font-bold ${
+                        t.depositStatus === 'PAID'
+                          ? 'text-emerald-700'
+                          : (t.depositPaid || 0) > 0
+                          ? 'text-rose-700'
+                          : 'text-[#666666]'
+                      }`}>
+                        {t.depositStatus === 'PAID'
+                          ? 'Deposit Paid ✓'
+                          : (t.depositPaid || 0) > 0
+                          ? 'Deposit Unpaid'
+                          : 'No Deposit'}
                       </div>
                     </td>
 

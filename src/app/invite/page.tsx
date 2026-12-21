@@ -42,7 +42,9 @@ function InviteContent() {
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState(initialPhone);
+  const [emergencyContact, setEmergencyContact] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [aadhaarNumber, setAadhaarNumber] = useState('');
   const [panNumber, setPanNumber] = useState('');
   const [loading, setLoading] = useState(false);
@@ -63,8 +65,22 @@ function InviteContent() {
       setError('Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).');
       return;
     }
+    const cleanPhoneDigits = phone.replace(/\D/g, '');
+    if (cleanPhoneDigits.length < 10) {
+      setError('Please enter a valid 10-digit primary mobile number.');
+      return;
+    }
+    const cleanEmergencyDigits = emergencyContact.replace(/\D/g, '');
+    if (cleanEmergencyDigits.length < 10) {
+      setError('Please enter a valid 10-digit emergency contact number.');
+      return;
+    }
     if (!password || password.length < 6) {
       setError('Please create an account password (minimum 6 characters).');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Password and Confirm Password do not match.');
       return;
     }
 
@@ -80,13 +96,15 @@ function InviteContent() {
           isCoTenant,
           name: name.trim() || 'Resident',
           email: email.trim(),
-          phone: phone.trim() || '+91 98450 11928',
+          phone: phone.trim(),
+          emergencyContact: emergencyContact.trim(),
           propertyId,
           propertyName,
           unitNumber,
           monthlyRent,
           deposit,
           password,
+          confirmPassword,
           aadhaarNumber,
           panNumber: rawPan,
           tenancyType,
@@ -274,9 +292,10 @@ function InviteContent() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-[#112421]/90 border border-[#1D3D37] p-3 relative">
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Phone (WhatsApp)</label>
+                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Primary Phone (WhatsApp) *</label>
                   <input
                     type="tel"
+                    required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 98450 11928"
@@ -286,7 +305,22 @@ function InviteContent() {
                 </div>
 
                 <div className="rounded-2xl bg-[#112421]/90 border border-[#1D3D37] p-3 relative">
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Create Account Password</label>
+                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Emergency Contact Number *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={emergencyContact}
+                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    placeholder="+91 98450 99887 (Family)"
+                    className="w-full bg-transparent text-sm font-bold text-white outline-none pr-8"
+                  />
+                  <Phone className="absolute right-3.5 top-5 h-4 w-4 text-slate-400 pointer-events-none" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-[#112421]/90 border border-[#1D3D37] p-3 relative">
+                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Create Account Password *</label>
                   <input
                     type="password"
                     required
@@ -294,6 +328,20 @@ function InviteContent() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Min 6 characters"
+                    className="w-full bg-transparent text-sm font-bold text-white outline-none pr-8 font-mono"
+                  />
+                  <Lock className="absolute right-3.5 top-5 h-4 w-4 text-slate-400 pointer-events-none" />
+                </div>
+
+                <div className="rounded-2xl bg-[#112421]/90 border border-[#1D3D37] p-3 relative">
+                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Confirm Password *</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
                     className="w-full bg-transparent text-sm font-bold text-white outline-none pr-8 font-mono"
                   />
                   <Lock className="absolute right-3.5 top-5 h-4 w-4 text-slate-400 pointer-events-none" />
