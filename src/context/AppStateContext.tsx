@@ -994,12 +994,40 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           headers['If-None-Match'] = lastEtagRef.current;
         }
 
-        const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+        const extractTokenUserId = (tok: string | null): string | null => {
+          if (!tok || !tok.startsWith('sw_')) return null;
+          try {
+            const b64 = tok.slice(3).split('.')[0];
+            if (!b64) return null;
+            const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+            const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+            const decoded = atob(padded);
+            return decoded.split(':')[0] || null;
+          } catch {
+            return null;
+          }
+        };
+
+        const rawSessTok = typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') : null;
+        const rawLocalTok = typeof window !== 'undefined' ? localStorage.getItem('staywise_token') : null;
+        const targetUid = activeUser?.id;
+        const tokenMatchesUser = (tok: string | null) =>
+          Boolean(tok && (!targetUid || extractTokenUserId(tok) === targetUid));
+
+        // Prefer a token belonging to THIS tab's activeUser (never send another user's token across tabs!)
+        const effectiveToken = tokenMatchesUser(rawSessTok)
+          ? rawSessTok
+          : tokenMatchesUser(sessionToken)
+          ? sessionToken
+          : tokenMatchesUser(rawLocalTok)
+          ? rawLocalTok
+          : (rawSessTok || sessionToken || rawLocalTok || null);
+
         if (effectiveToken) {
           headers['Authorization'] = `Bearer ${effectiveToken}`;
         }
 
-        const res = await fetch(url, { headers, cache: 'no-store' });
+        const res = await fetch(url, { headers, cache: 'no-store', credentials: 'include' });
         lastLoadTimeRef.current = Date.now();
 
         // HTTP 304 Not Modified: Data is identical, retain existing state with ZERO re-render overhead!
@@ -1011,6 +1039,29 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (etag) lastEtagRef.current = etag;
 
         const json = await res.json();
+        // If server reports session is invalid/revoked while client thought user was signed in,
+        // clear stale client auth so the user is cleanly prompted to sign in again
+        // instead of seeing an empty dashboard with missing properties and 401 KYC errors!
+        if (json?.authValid === false && typeof window !== 'undefined') {
+          const clientThinksAuthed = sessionStorage.getItem('staywise_is_authenticated') === 'true';
+          if (clientThinksAuthed && (rawSessTok || rawLocalTok || sessionToken)) {
+            console.warn('[Staywise Auth] Session revoked or expired on server — clearing stale client session.');
+            setSessionToken(null);
+            setIsAuthenticated(false);
+            try {
+              sessionStorage.removeItem('staywise_token');
+              sessionStorage.removeItem('staywise_is_authenticated');
+              const localTok = localStorage.getItem('staywise_token');
+              if (localTok && (!targetUid || extractTokenUserId(localTok) === targetUid)) {
+                localStorage.removeItem('staywise_token');
+                localStorage.removeItem('staywise_is_authenticated');
+              }
+            } catch {}
+            setActiveView('login');
+            addNotification('Session Expired', 'Your login session expired or was signed out in another tab. Please sign in again.', 'SYSTEM');
+            return;
+          }
+        }
         if (json.success && json.data) {
           const d = json.data;
           if (Array.isArray(d.properties)) {
@@ -1045,7 +1096,28 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (Array.isArray(d.commercialVisitors)) setCommercialVisitors(d.commercialVisitors);
           if (Array.isArray(d.moveFlowChecklist)) setMoveFlowChecklist(d.moveFlowChecklist);
           if (Array.isArray(d.referrals)) setReferrals(d.referrals);
-          if (Array.isArray(d.users)) setUsers(d.users);
+          if (Array.isArray(d.users)) {
+            setUsers(d.users);
+            if (activeUser?.id) {
+              const liveMe = d.users.find((u: any) => u.id === activeUser.id);
+              if (liveMe && liveMe.ekycVerified && !activeUser.ekycVerified) {
+                setCurrentUser(prev => {
+                  if (prev.id !== liveMe.id) return prev;
+                  const merged = {
+                    ...prev,
+                    ekycVerified: Boolean(liveMe.ekycVerified),
+                    aadhaarNumber: liveMe.aadhaarNumber || prev.aadhaarNumber,
+                    panNumber: liveMe.panNumber || prev.panNumber
+                  };
+                  try {
+                    sessionStorage.setItem('staywise_current_user', JSON.stringify(merged));
+                    if (prev.role !== 'admin') localStorage.setItem('staywise_current_user', JSON.stringify(merged));
+                  } catch {}
+                  return merged;
+                });
+              }
+            }
+          }
           if (Array.isArray(d.tenantConnectionRequests)) {
             setTenantConnectionRequests(d.tenantConnectionRequests);
             try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(d.tenantConnectionRequests)); } catch {}
@@ -1174,6 +1246,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
       const res = await fetch('/api/properties', {
         method: 'POST',
+        credentials: 'include',
         headers: { 
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})

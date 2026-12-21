@@ -336,9 +336,25 @@ export default function OwnerDashboard() {
     }
     setOwnerKycLoading(true);
     try {
-      const tok = typeof window !== 'undefined' ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')) : null;
+      const readMatchingToken = () => {
+        if (typeof window === 'undefined') return null;
+        const candidates = [sessionStorage.getItem('staywise_token'), localStorage.getItem('staywise_token')].filter(Boolean) as string[];
+        for (const c of candidates) {
+          if (c.startsWith('sw_') && currentUser?.id) {
+            try {
+              const b64 = c.slice(3).split('.')[0];
+              const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+              const uid = atob(norm + '='.repeat((4 - (norm.length % 4)) % 4)).split(':')[0];
+              if (uid === currentUser.id) return c;
+            } catch {}
+          }
+        }
+        return candidates[0] || null;
+      };
+      const tok = readMatchingToken();
       const res = await fetch('/api/auth/ekyc', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(tok ? { Authorization: `Bearer ${tok}` } : {})
@@ -355,6 +371,10 @@ export default function OwnerDashboard() {
         if (json.code === 'DUPLICATE_KYC' && json.ekycVerified) {
           setOwnerKycVerified(true);
           setIsOwnerKycModalOpen(false);
+          return;
+        }
+        if (res.status === 401) {
+          setOwnerKycError('Your session expired or was signed out in another tab. Please sign out and sign in again to complete KYC.');
           return;
         }
         setOwnerKycError(json.error || 'Owner eKYC verification failed.');

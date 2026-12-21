@@ -29,63 +29,69 @@ export interface AuthContext {
  * - `Cookie: staywise_token=<token>`
  */
 export async function getAuthenticatedUser(req: NextRequest): Promise<AuthContext | null> {
-  let token: string | null = null;
+  const candidates: string[] = [];
 
-  // 1. Check Authorization header
+  // 1. Check Authorization header first
   const authHeader = req.headers.get('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.substring(7).trim();
+    const bearer = authHeader.substring(7).trim();
+    if (bearer) candidates.push(bearer);
   }
 
-  // 2. Check Cookie fallback
-  if (!token) {
-    token = req.cookies.get('staywise_token')?.value || null;
+  // 2. Also consider Cookie fallback (important if client holds a stale/revoked Bearer token across tabs)
+  const cookieToken = req.cookies.get('staywise_token')?.value || null;
+  if (cookieToken && !candidates.includes(cookieToken)) {
+    candidates.push(cookieToken);
   }
 
-  if (!token) return null;
+  if (candidates.length === 0) return null;
 
-  // 3. Cryptographically verify HMAC-SHA256 token and signature expiration
-  const tokenPayload = verifySessionToken(token);
-  if (!tokenPayload) return null;
-
-  // 4. Validate session record against SQLite store with anti-hijacking check
   const userAgent = req.headers.get('user-agent') || '';
   const forwardedFor = req.headers.get('x-forwarded-for') || '';
   const ipAddress = forwardedFor.split(',')[0].trim() || req.headers.get('x-real-ip') || '127.0.0.1';
 
-  try {
-    const sessionValidation = await db.sessions.validate(token, { userAgent, ipAddress });
-    if (!sessionValidation.valid) {
-      // If no session row in DB yet (e.g. legacy stateless token or mock unit test), fallback to user lookup
-      if (sessionValidation.reason === 'SESSION_NOT_FOUND') {
-        const legacyUser = await db.users.findById(tokenPayload.userId);
-        if (legacyUser && legacyUser.status !== 'SUSPENDED') {
-          return { user: legacyUser, session: tokenPayload };
+  for (const token of candidates) {
+    // 3. Cryptographically verify HMAC-SHA256 token and signature expiration
+    const tokenPayload = verifySessionToken(token);
+    if (!tokenPayload) continue;
+
+    // 4. Validate session record against SQLite store with anti-hijacking check
+    try {
+      const sessionValidation = await db.sessions.validate(token, { userAgent, ipAddress });
+      if (!sessionValidation.valid) {
+        // If no session row in DB yet (e.g. legacy stateless token or serverless cold start), fallback to user lookup
+        if (sessionValidation.reason === 'SESSION_NOT_FOUND') {
+          const legacyUser = await db.users.findById(tokenPayload.userId);
+          if (legacyUser && legacyUser.status !== 'SUSPENDED') {
+            return { user: legacyUser, session: tokenPayload };
+          }
         }
+        // Revoked / expired / hijacked — try next candidate token (e.g. cookie)
+        continue;
       }
-      // Explicitly revoked on logout, expired, or session hijacking detected!
-      return null;
+
+      if (!sessionValidation.user) continue;
+      if (sessionValidation.user.status === 'SUSPENDED') continue;
+
+      return {
+        user: sessionValidation.user,
+        session: {
+          userId: sessionValidation.user.id,
+          role: sessionValidation.user.role,
+          email: sessionValidation.user.email,
+          expiresAt: tokenPayload.expiresAt
+        }
+      };
+    } catch (err) {
+      console.error('[Staywise Auth] Session validation error:', err);
+      const user = await db.users.findById(tokenPayload.userId);
+      if (user && user.status !== 'SUSPENDED') {
+        return { user, session: tokenPayload };
+      }
     }
-
-    if (!sessionValidation.user) return null;
-    if (sessionValidation.user.status === 'SUSPENDED') return null;
-
-    return {
-      user: sessionValidation.user,
-      session: {
-        userId: sessionValidation.user.id,
-        role: sessionValidation.user.role,
-        email: sessionValidation.user.email,
-        expiresAt: tokenPayload.expiresAt
-      }
-    };
-  } catch (err) {
-    console.error('[Staywise Auth] Session validation error:', err);
-    // Graceful fallback to user lookup if sessions table check fails
-    const user = await db.users.findById(tokenPayload.userId);
-    if (!user || user.status === 'SUSPENDED') return null;
-    return { user, session: tokenPayload };
   }
+
+  return null;
 }
 
 /**

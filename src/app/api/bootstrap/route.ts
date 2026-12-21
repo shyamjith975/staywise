@@ -55,6 +55,7 @@ export async function GET(req: NextRequest) {
 
       return secureJsonResponse({
         success: true,
+        authValid: Boolean(targetUserId),
         data: cached.data
       }, {
         headers: {
@@ -118,6 +119,8 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
+        authValid: false,
+        code: 'SESSION_EXPIRED',
         data: emptyData
       }, {
         headers: {
@@ -400,6 +403,7 @@ export async function GET(req: NextRequest) {
 
     return secureJsonResponse({
       success: true,
+      authValid: true,
       data: responseData
     }, {
       headers: {

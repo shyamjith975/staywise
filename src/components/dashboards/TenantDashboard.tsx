@@ -734,12 +734,25 @@ export default function TenantDashboard() {
 
     setIsSavingEkyc(true);
     try {
-      const token =
-        typeof window !== 'undefined'
-          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
-          : null;
+      const readMatchingToken = () => {
+        if (typeof window === 'undefined') return null;
+        const candidates = [sessionStorage.getItem('staywise_token'), localStorage.getItem('staywise_token')].filter(Boolean) as string[];
+        for (const c of candidates) {
+          if (c.startsWith('sw_') && currentUser?.id) {
+            try {
+              const b64 = c.slice(3).split('.')[0];
+              const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+              const uid = atob(norm + '='.repeat((4 - (norm.length % 4)) % 4)).split(':')[0];
+              if (uid === currentUser.id) return c;
+            } catch {}
+          }
+        }
+        return candidates[0] || null;
+      };
+      const token = readMatchingToken();
       const res = await fetch('/api/auth/ekyc', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -759,11 +772,13 @@ export default function TenantDashboard() {
 
       if (!res.ok || !data?.success) {
         const errMsg =
-          data?.message ||
-          data?.error ||
-          (res.status === 429
-            ? 'Too many verification requests. Please wait a moment and try again.'
-            : 'Unable to verify eKYC right now. Please try again.');
+          res.status === 401
+            ? 'Your session expired or was signed out in another tab. Please sign out and sign in again to verify eKYC.'
+            : (data?.message ||
+              data?.error ||
+              (res.status === 429
+                ? 'Too many verification requests. Please wait a moment and try again.'
+                : 'Unable to verify eKYC right now. Please try again.'));
         setEkycError(errMsg);
         addNotification('eKYC Verification Failed', errMsg, 'SYSTEM');
         return;
