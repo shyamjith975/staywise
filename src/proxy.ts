@@ -193,7 +193,7 @@ export function proxy(req: NextRequest) {
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
 
   // 4. Permissions policy
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  response.headers.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(self)');
 
   // 5. DNS prefetch control
   response.headers.set('X-DNS-Prefetch-Control', 'on');
@@ -216,6 +216,6 @@ export default proxy;
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|images/).*)',
+    '/((?!_next/static|_next/image|favicon.ico|images/|icons/|sw\\.js|manifest\\.webmanifest|offline\\.html).*)',
   ],
 };
