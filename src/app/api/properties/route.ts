@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           code: 'DUPLICATE_PROPERTY_NAME',
-          error: `A property named "${payload.name}" already exists in your portfolio. Please choose a unique property name.`
+          error: `A property named "${payload.name}" already exists in your portfolio (Status: ${duplicateProp.verificationStatus || 'PENDING'}). View it in Properties & Units or choose a unique name.`
         },
         { status: 409 }
       );

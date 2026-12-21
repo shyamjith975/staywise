@@ -999,7 +999,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           headers['Authorization'] = `Bearer ${effectiveToken}`;
         }
 
-        const res = await fetch(url, { headers });
+        const res = await fetch(url, { headers, cache: 'no-store' });
         lastLoadTimeRef.current = Date.now();
 
         // HTTP 304 Not Modified: Data is identical, retain existing state with ZERO re-render overhead!
@@ -1414,6 +1414,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addNotification('Property Required', 'You must add at least one property before onboarding a tenant.', 'SYSTEM');
       setIsAddPropertyOpen(true);
       return { success: false, error: 'You must add at least one property before onboarding a tenant.' };
+    }
+    if (targetProp.verificationStatus !== 'APPROVED') {
+      const errMsg = `Admin Approval Required: "${targetProp.name}" is currently ${targetProp.verificationStatus || 'PENDING'}. Tenants can only be added after Platform Admin approves this property.`;
+      addNotification('Admin Approval Required', errMsg, 'SYSTEM');
+      return { success: false, error: errMsg };
     }
     const propName = targetProp.name;
 

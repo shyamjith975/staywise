@@ -36,10 +36,14 @@ export default function PropertyList() {
   // Owners only see properties added by or mapped to their user ID (ownerId).
   // Only Admin can see all properties across the entire database!
   const baseProperties = (activeRole === 'owner')
-    ? (currentUser?.id ? properties.filter(p => p.ownerId === currentUser.id) : [])
+    ? (currentUser?.id
+        ? properties.filter(p => p.ownerId === currentUser.id || (currentUser.email && (p as any).ownerEmail?.toLowerCase() === currentUser.email.toLowerCase()))
+        : [])
     : (activeRole === 'admin')
     ? properties
-    : (currentUser?.id ? properties.filter(p => p.ownerId === currentUser.id) : properties);
+    : (currentUser?.id
+        ? properties.filter(p => p.ownerId === currentUser.id || (currentUser.email && (p as any).ownerEmail?.toLowerCase() === currentUser.email.toLowerCase()))
+        : properties);
 
   // Derive all distinct portfolios belonging to this owner
   const availablePortfolios = Array.from(new Set(baseProperties.map(p => p.portfolio).filter(Boolean)));

@@ -500,6 +500,123 @@ export default function TenantDashboard() {
   const [isMealCustomizerOpen, setIsMealCustomizerOpen] = useState(false);
   const [isViewMenuModalOpen, setIsViewMenuModalOpen] = useState(false);
   const [foodOptedOut, setFoodOptedOut] = useState(false);
+
+  // Tenant Mandatory Bank Account & Auto-Debit State (synced with SQLite /api/settings)
+  const [tenantBankConfirmed, setTenantBankConfirmed] = useState<boolean>(isDemoTenant);
+  const [tenantAutopayEnabled, setTenantAutopayEnabled] = useState<boolean>(isDemoTenant);
+  const [tenantBankLoaded, setTenantBankLoaded] = useState<boolean>(isDemoTenant);
+  const [isTenantBankModalOpen, setIsTenantBankModalOpen] = useState(false);
+  const [tenantBankForm, setTenantBankForm] = useState({
+    bankName: '',
+    bankAccount: '',
+    ifsc: '',
+    upiId: '',
+    autopayMethod: 'UPI_AUTOPAY' as 'UPI_AUTOPAY' | 'CARD' | 'BANK_MANDATE',
+    autopayDetails: '',
+    consent: false
+  });
+  const [tenantBankError, setTenantBankError] = useState('');
+  const [tenantBankSaving, setTenantBankSaving] = useState(false);
+
+  const loadTenantBankingStatus = React.useCallback(async () => {
+    if (!currentUser?.id || isDemoTenant) {
+      setTenantBankLoaded(true);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/settings?userId=${encodeURIComponent(currentUser.id)}`, { cache: 'no-store' });
+      const json = await res.json();
+      if (json?.success && json?.data) {
+        const s = json.data;
+        const hasBank = Boolean(s.bankAccount && s.ifsc && s.bankName);
+        const hasAutopay = Boolean(s.preferences?.autopayEnabled);
+        setTenantBankConfirmed(hasBank);
+        setTenantAutopayEnabled(hasAutopay);
+        setTenantBankForm(prev => ({
+          ...prev,
+          bankName: s.bankName || '',
+          bankAccount: s.bankAccount || '',
+          ifsc: s.ifsc || '',
+          upiId: s.upiId || '',
+          autopayMethod: s.preferences?.autopayMethod || 'UPI_AUTOPAY',
+          autopayDetails: s.preferences?.autopayDetails || '',
+          consent: hasAutopay
+        }));
+      }
+    } catch {}
+    setTenantBankLoaded(true);
+  }, [currentUser?.id, isDemoTenant]);
+
+  useEffect(() => {
+    loadTenantBankingStatus();
+    if (typeof window === 'undefined') return;
+    const onUpdated = () => loadTenantBankingStatus();
+    window.addEventListener('staywise:tenant-banking-updated', onUpdated);
+    return () => window.removeEventListener('staywise:tenant-banking-updated', onUpdated);
+  }, [loadTenantBankingStatus]);
+
+  const handleSaveTenantBankAndAutopay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTenantBankError('');
+    if (!tenantBankForm.bankName.trim() || !tenantBankForm.bankAccount.trim() || !tenantBankForm.ifsc.trim()) {
+      setTenantBankError('Mandatory: Enter Bank Name, Account Number, and IFSC Code.');
+      return;
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(tenantBankForm.ifsc.trim().toUpperCase())) {
+      setTenantBankError('Enter a valid 11-character IFSC code (e.g. HDFC0001234).');
+      return;
+    }
+    if (tenantBankForm.autopayMethod === 'UPI_AUTOPAY' && !tenantBankForm.upiId.trim()) {
+      setTenantBankError('Mandatory Auto-Debit: Enter your UPI ID for UPI AutoPay.');
+      return;
+    }
+    if (tenantBankForm.autopayMethod !== 'UPI_AUTOPAY' && !tenantBankForm.autopayDetails.trim()) {
+      setTenantBankError('Mandatory Auto-Debit: Enter card last 4 digits or eNACH mandate reference.');
+      return;
+    }
+    if (!tenantBankForm.consent) {
+      setTenantBankError('Please tick the box to confirm your bank account and mandatory auto-debit mandate.');
+      return;
+    }
+    setTenantBankSaving(true);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser.id,
+          ownerName: currentUser.name,
+          bankName: tenantBankForm.bankName.trim(),
+          bankAccount: tenantBankForm.bankAccount.trim(),
+          ifsc: tenantBankForm.ifsc.trim().toUpperCase(),
+          upiId: tenantBankForm.upiId.trim(),
+          preferences: {
+            autopayEnabled: true,
+            autopayMethod: tenantBankForm.autopayMethod,
+            autopayDetails: tenantBankForm.autopayMethod === 'UPI_AUTOPAY' ? tenantBankForm.upiId.trim() : tenantBankForm.autopayDetails.trim(),
+            bankVerified: true,
+            bankConfirmedAt: new Date().toISOString()
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setTenantBankError(data?.error || 'Failed to save bank account & auto-debit.');
+        return;
+      }
+      setTenantBankConfirmed(true);
+      setTenantAutopayEnabled(true);
+      setIsTenantBankModalOpen(false);
+      addNotification('Bank & Auto-Debit Confirmed', 'Your bank account and mandatory auto-debit mandate are now active.', 'SYSTEM');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('staywise:tenant-banking-updated'));
+      }
+    } catch {
+      setTenantBankError('Network error while saving bank account & auto-debit.');
+    } finally {
+      setTenantBankSaving(false);
+    }
+  };
   const [subscribedMeals, setSubscribedMeals] = useState<{ breakfast: boolean; lunch: boolean; dinner: boolean }>({
     breakfast: true,
     lunch: true,
@@ -1906,6 +2023,35 @@ export default function TenantDashboard() {
         </div>
       </div>
 
+      {/* Mandatory Tenant Bank Account & Auto-Debit Setup Banner */}
+      {tenantBankLoaded && (!tenantBankConfirmed || !tenantAutopayEnabled) && (
+        <div className="rounded-3xl bg-amber-50 border-2 border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="h-10 w-10 rounded-2xl bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center shrink-0">
+              <CreditCard className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-black text-amber-950">Mandatory: Confirm Bank Account &amp; Auto-Debit</h3>
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                  Required
+                </span>
+              </div>
+              <p className="text-xs text-amber-900 mt-0.5">
+                Link your bank account for deposit refunds and activate your rent auto-debit mandate (UPI AutoPay, Card, or eNACH).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsTenantBankModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto"
+          >
+            Confirm Bank &amp; Auto-Debit
+          </button>
+        </div>
+      )}
+
       {/* Top 3 Metric Cards Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Metric 1: Monthly Rent */}
@@ -2963,6 +3109,131 @@ Official copy registered in the Staywise Tenancy Portal.`;
 
       {/* Modal: Connect to Landlord / Property */}
       {renderConnectModal()}
+
+      {/* Modal: Mandatory Tenant Bank Account & Auto-Debit Confirmation */}
+      {isTenantBankModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-[#D2DDD7] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <div>
+                <h3 className="text-base font-extrabold text-[#171717]">Bank Account &amp; Auto-Debit</h3>
+                <p className="text-xs text-[#546E7A]">Mandatory setup for rent auto-debit &amp; deposit refunds</p>
+              </div>
+              <button onClick={() => setIsTenantBankModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {tenantBankError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{tenantBankError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveTenantBankAndAutopay} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-[#171717] mb-1">Bank Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. HDFC Bank, SBI, Axis Bank"
+                  value={tenantBankForm.bankName}
+                  onChange={e => setTenantBankForm(prev => ({ ...prev, bankName: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-bold"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#171717] mb-1">Account Number *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Bank A/C number"
+                    value={tenantBankForm.bankAccount}
+                    onChange={e => setTenantBankForm(prev => ({ ...prev, bankAccount: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#171717] mb-1">IFSC Code *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. HDFC0001234"
+                    value={tenantBankForm.ifsc}
+                    onChange={e => setTenantBankForm(prev => ({ ...prev, ifsc: e.target.value.toUpperCase() }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#D2DDD7] space-y-2.5">
+                <label className="block font-bold text-[#171717]">Auto-Debit Mandate Method *</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'UPI_AUTOPAY', label: 'UPI AutoPay' },
+                    { id: 'CARD', label: 'Card' },
+                    { id: 'BANK_MANDATE', label: 'eNACH Bank' }
+                  ] as const).map(m => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setTenantBankForm(prev => ({ ...prev, autopayMethod: m.id }))}
+                      className={`py-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                        tenantBankForm.autopayMethod === m.id
+                          ? 'bg-[#06110c] text-white border-[#06110c]'
+                          : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                {tenantBankForm.autopayMethod === 'UPI_AUTOPAY' ? (
+                  <input
+                    type="text"
+                    required
+                    placeholder="UPI ID (e.g. name@okhdfcbank)"
+                    value={tenantBankForm.upiId}
+                    onChange={e => setTenantBankForm(prev => ({ ...prev, upiId: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-bold"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    placeholder={tenantBankForm.autopayMethod === 'CARD' ? 'Card last 4 digits (e.g. 4242)' : 'eNACH mandate reference'}
+                    value={tenantBankForm.autopayDetails}
+                    onChange={e => setTenantBankForm(prev => ({ ...prev, autopayDetails: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-mono font-bold"
+                  />
+                )}
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tenantBankForm.consent}
+                  onChange={e => setTenantBankForm(prev => ({ ...prev, consent: e.target.checked }))}
+                  className="mt-0.5 accent-[#06110c]"
+                />
+                <span className="text-[11px] font-semibold text-[#171717] leading-snug">
+                  I confirm this bank account and authorize mandatory rent auto-debit mandate activation.
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={tenantBankSaving}
+                className="w-full py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition cursor-pointer"
+              >
+                {tenantBankSaving ? 'Saving & Activating...' : 'Confirm Bank & Activate Auto-Debit'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Request Move-Out */}
       {isMoveOutModalOpen && (

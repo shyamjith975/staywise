@@ -36,11 +36,16 @@ export default function TenantSettingsView() {
   const [phone, setPhone] = useState((currentUser as any).phone || tenantRecord?.phone || '+91 98000 00000');
   const [emergencyContact, setEmergencyContact] = useState(tenantRecord?.emergencyContact || '+91 98765 43210 (Family)');
 
-  // Refund Banking Form State
+  // Refund Banking & Mandatory Auto-Debit Form State
   const [bankAccount, setBankAccount] = useState('');
   const [ifsc, setIfsc] = useState('');
   const [bankName, setBankName] = useState('');
   const [upiId, setUpiId] = useState('');
+  const [autopayEnabled, setAutopayEnabled] = useState(false);
+  const [autopayMethod, setAutopayMethod] = useState<'UPI_AUTOPAY' | 'CARD' | 'BANK_MANDATE'>('UPI_AUTOPAY');
+  const [autopayDetails, setAutopayDetails] = useState('');
+  const [autopayConsent, setAutopayConsent] = useState(false);
+  const [bankingError, setBankingError] = useState('');
 
   // Notification Preferences State
   const [whatsappAlerts, setWhatsappAlerts] = useState(true);
@@ -71,6 +76,12 @@ export default function TenantSettingsView() {
             if (typeof s.preferences.whatsappAlerts === 'boolean') setWhatsappAlerts(s.preferences.whatsappAlerts);
             if (typeof s.preferences.smsAlerts === 'boolean') setSmsAlerts(s.preferences.smsAlerts);
             if (typeof s.preferences.societyAnnouncements === 'boolean') setSocietyAnnouncements(s.preferences.societyAnnouncements);
+            if (typeof s.preferences.autopayEnabled === 'boolean') {
+              setAutopayEnabled(s.preferences.autopayEnabled);
+              setAutopayConsent(s.preferences.autopayEnabled);
+            }
+            if (s.preferences.autopayMethod) setAutopayMethod(s.preferences.autopayMethod);
+            if (s.preferences.autopayDetails) setAutopayDetails(s.preferences.autopayDetails);
           }
         }
       } catch (err) {
@@ -82,8 +93,35 @@ export default function TenantSettingsView() {
 
   // Save Settings Handler
   const handleSaveSettings = async () => {
+    setBankingError('');
+    if (activeTab === 'BANKING') {
+      const hasBank = Boolean(bankAccount.trim() && ifsc.trim() && bankName.trim());
+      if (!hasBank) {
+        setBankingError('Mandatory: Please enter Bank Name, Bank Account Number, and IFSC Code.');
+        return;
+      }
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc.trim().toUpperCase())) {
+        setBankingError('Please enter a valid 11-character IFSC code (e.g. HDFC0001234).');
+        return;
+      }
+      if (autopayMethod === 'UPI_AUTOPAY' && !upiId.trim() && !autopayDetails.trim()) {
+        setBankingError('Mandatory Auto-Debit: Please provide your UPI ID (e.g. name@okhdfcbank) for UPI AutoPay.');
+        return;
+      }
+      if (autopayMethod !== 'UPI_AUTOPAY' && !autopayDetails.trim()) {
+        setBankingError('Mandatory Auto-Debit: Please enter your card last 4 digits or eNACH mandate reference.');
+        return;
+      }
+      if (!autopayConsent) {
+        setBankingError('Mandatory: Please confirm and authorize auto-debit mandate activation.');
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
+      const isBankingSave = activeTab === 'BANKING';
+      const resolvedAutopayEnabled = isBankingSave ? true : autopayEnabled;
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -92,28 +130,43 @@ export default function TenantSettingsView() {
           ownerName: name,
           phone,
           bankAccount,
-          ifsc,
+          ifsc: ifsc.trim().toUpperCase(),
           bankName,
           upiId,
           preferences: {
             whatsappAlerts,
             smsAlerts,
             societyAnnouncements,
-            emergencyContact
+            emergencyContact,
+            autopayEnabled: resolvedAutopayEnabled,
+            autopayMethod,
+            autopayDetails: autopayMethod === 'UPI_AUTOPAY' ? (upiId.trim() || autopayDetails.trim()) : autopayDetails.trim(),
+            bankVerified: isBankingSave ? true : Boolean(bankAccount && ifsc),
+            bankConfirmedAt: isBankingSave ? new Date().toISOString() : undefined
           }
         })
       });
       const data = await res.json();
       if (data.success) {
+        if (isBankingSave) setAutopayEnabled(true);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('staywise:tenant-banking-updated'));
+        }
         setIsSavedToast(true);
-        addNotification('Settings Saved', 'Your resident profile and refund preferences have been updated.', 'SYSTEM');
+        addNotification(
+          isBankingSave ? 'Bank & Auto-Debit Confirmed' : 'Settings Saved',
+          isBankingSave
+            ? 'Your bank account and mandatory auto-debit mandate are verified and saved.'
+            : 'Your resident profile and refund preferences have been updated.',
+          'SYSTEM'
+        );
         setTimeout(() => setIsSavedToast(false), 3000);
       } else {
-        alert(data.error || 'Failed to save settings.');
+        setBankingError(data.error || 'Failed to save settings.');
       }
     } catch (e) {
       console.error(e);
-      alert('Network error while saving settings.');
+      setBankingError('Network error while saving settings.');
     } finally {
       setIsSaving(false);
     }
@@ -527,6 +580,87 @@ export default function TenantSettingsView() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#E8F0EC]/30 text-[#171717] font-mono font-bold focus:bg-white focus:outline-hidden focus:border-[#06110c]"
                 />
               </div>
+            </div>
+
+            {/* Mandatory Auto-Debit Mandate Section */}
+            <div className="pt-4 border-t border-[#D2DDD7] space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-extrabold text-sm text-[#171717]">Mandatory Rent Auto-Debit Mandate</h4>
+                  <p className="text-[11px] text-[#546E7A]">Authorize automatic monthly rent debit via UPI AutoPay, Card, or Bank eNACH.</p>
+                </div>
+                <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${
+                  autopayEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-rose-50 text-rose-800 border-rose-200'
+                }`}>
+                  {autopayEnabled ? 'Auto-Debit Active ✓' : 'Action Required'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'UPI_AUTOPAY', label: 'UPI AutoPay' },
+                  { id: 'CARD', label: 'Debit / Credit Card' },
+                  { id: 'BANK_MANDATE', label: 'eNACH Bank' }
+                ] as const).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAutopayMethod(opt.id)}
+                    className={`py-2 px-3 rounded-xl border font-bold text-xs cursor-pointer transition ${
+                      autopayMethod === opt.id
+                        ? 'bg-[#06110c] text-white border-[#06110c]'
+                        : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7] hover:bg-[#E8F0EC]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {autopayMethod !== 'UPI_AUTOPAY' && (
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">
+                    {autopayMethod === 'CARD' ? 'Card Number (Last 4 Digits)' : 'eNACH / Mandate Reference'}
+                  </label>
+                  <input
+                    type="text"
+                    value={autopayDetails}
+                    onChange={e => setAutopayDetails(e.target.value)}
+                    placeholder={autopayMethod === 'CARD' ? 'e.g. 4242' : 'e.g. ENACH-2026-001'}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#E8F0EC]/30 text-[#171717] font-mono font-bold focus:bg-white focus:outline-hidden focus:border-[#06110c]"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autopayConsent}
+                  onChange={e => setAutopayConsent(e.target.checked)}
+                  className="mt-0.5 accent-[#06110c] cursor-pointer"
+                />
+                <span className="text-[11px] text-[#171717] font-semibold leading-snug">
+                  I confirm my bank account details above and authorize Staywise to enable mandatory auto-debit for scheduled rent payments (deposit refunds also credit to this account).
+                </span>
+              </label>
+
+              {bankingError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{bankingError}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleSaveSettings}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer"
+              >
+                {isSaving ? 'Verifying & Saving...' : 'Confirm Bank Account & Activate Auto-Debit'}
+              </button>
             </div>
           </div>
         </div>

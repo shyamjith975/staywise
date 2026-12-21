@@ -31,12 +31,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Verify property exists before allowing onboarding
+    // Verify property exists and is approved by Platform Admin before allowing onboarding
     const targetProperty = await db.properties.findById(body.propertyId);
     if (!targetProperty) {
       return NextResponse.json(
         { success: false, error: 'You must add at least one property before onboarding a tenant.' },
         { status: 400 }
+      );
+    }
+    if (targetProperty.verificationStatus !== 'APPROVED') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'PROPERTY_PENDING_APPROVAL',
+          error: `Admin Approval Required: "${targetProperty.name}" is currently ${targetProperty.verificationStatus || 'PENDING'}. Tenants can only be added after Platform Admin approves this property.`
+        },
+        { status: 403 }
       );
     }
 

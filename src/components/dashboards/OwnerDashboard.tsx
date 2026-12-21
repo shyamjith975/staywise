@@ -474,7 +474,11 @@ export default function OwnerDashboard() {
   // Only Admin can see all properties across the entire database!
   const ownerProperties = (activeRole === 'owner')
     ? (currentUser?.id 
-        ? properties.filter(p => p.ownerId === currentUser.id || (isDemoAccount && p.ownerId === 'user-owner-vikram'))
+        ? properties.filter(p =>
+            p.ownerId === currentUser.id ||
+            (currentUser.email && (p as any).ownerEmail?.toLowerCase() === currentUser.email.toLowerCase()) ||
+            (isDemoAccount && p.ownerId === 'user-owner-vikram')
+          )
         : [])
     : (activeRole === 'admin')
     ? properties
@@ -1286,6 +1290,57 @@ export default function OwnerDashboard() {
 
             </div>
 
+            {/* Live Portfolio Properties Strip on Overview (shows both Approved & Pending Admin Approval) */}
+            {activeProperties.length > 0 && (
+              <div className="rounded-3xl bg-white border border-[#D2DDD7] p-4 sm:p-5 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-black text-[#171717]">
+                      Your Properties ({activeProperties.length})
+                    </h3>
+                    <p className="text-[11px] text-[#666666]">
+                      All saved properties — including assets awaiting Platform Admin approval
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('properties')}
+                    className="text-xs font-bold text-[#06110c] hover:underline cursor-pointer"
+                  >
+                    Manage All Properties →
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {activeProperties.map(prop => {
+                    const isApproved = prop.verificationStatus === 'APPROVED';
+                    const isRejected = prop.verificationStatus === 'REJECTED';
+                    return (
+                      <div key={prop.id} className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-bold uppercase text-[#546E7A]">{prop.type}</span>
+                            <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border ${
+                              isApproved
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : isRejected
+                                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}>
+                              {isApproved ? 'Approved ✓' : isRejected ? 'Rejected' : 'Pending Admin Approval'}
+                            </span>
+                          </div>
+                          <div className="font-extrabold text-sm text-[#171717] truncate mt-1">{prop.name}</div>
+                          <div className="text-[11px] text-[#666666] truncate">
+                            {prop.totalUnits} units/beds • ₹{Number(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')}/mo
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Performance Chart Card (Human-Readable, Responsive with Clear Y-Axis & Tooltips) */}
             {activeProperties.length > 0 && (
             <div className="rounded-3xl bg-white border border-[#D2DDD7] p-4 sm:p-5 md:p-6 shadow-xs space-y-4">
@@ -1943,9 +1998,20 @@ export default function OwnerDashboard() {
                 >
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-[#06110c] text-white border border-[#171717]/20">
-                        {prop.type}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-[#06110c] text-white border border-[#171717]/20">
+                          {prop.type}
+                        </span>
+                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                          prop.verificationStatus === 'APPROVED'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : prop.verificationStatus === 'REJECTED'
+                            ? 'bg-rose-50 text-rose-800 border-rose-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}>
+                          {prop.verificationStatus === 'APPROVED' ? 'Approved ✓' : prop.verificationStatus === 'REJECTED' ? 'Rejected' : 'Pending Approval'}
+                        </span>
+                      </div>
                       <h3 className="font-extrabold text-base text-[#171717] mt-1.5">{prop.name}</h3>
                       <p className="text-xs text-[#666666]">{prop.address}</p>
                     </div>

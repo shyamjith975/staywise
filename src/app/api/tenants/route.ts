@@ -62,6 +62,18 @@ export async function POST(req: NextRequest) {
     }
 
     const isInviteAcceptance = Boolean(body.inviteAcceptance);
+
+    // Require Platform Admin approval before onboarding new tenants onto a property
+    if (!isInviteAcceptance && targetProperty.verificationStatus !== 'APPROVED') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'PROPERTY_PENDING_APPROVAL',
+          error: `Admin Approval Required: "${targetProperty.name}" is currently ${targetProperty.verificationStatus || 'PENDING'}. Tenants can only be added after Platform Admin approves this property.`
+        },
+        { status: 403 }
+      );
+    }
     const cleanAadhaar = body.aadhaarNumber ? String(body.aadhaarNumber).replace(/[\s-]/g, '').trim() : undefined;
     const cleanPan = body.panNumber ? String(body.panNumber).toUpperCase().trim() : undefined;
 

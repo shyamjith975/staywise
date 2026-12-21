@@ -250,14 +250,27 @@ export default function ExistingTenantWizardModal() {
 
   const isDemo = currentUser?.email === 'owner@staywise.com' || currentUser?.id === 'user-owner-vikram' || currentUser?.role === 'admin';
   const ownerProperties = useMemo(
-    () => (isDemo ? properties : (currentUser?.id ? properties.filter(p => p.ownerId === currentUser.id) : [])),
-    [isDemo, properties, currentUser?.id]
+    () => (isDemo
+      ? properties
+      : (currentUser?.id
+          ? properties.filter(p => p.ownerId === currentUser.id || (currentUser.email && (p as any).ownerEmail?.toLowerCase() === currentUser.email.toLowerCase()))
+          : [])),
+    [isDemo, properties, currentUser?.id, currentUser?.email]
+  );
+  const approvedOwnerProperties = useMemo(
+    () => ownerProperties.filter(p => p.verificationStatus === 'APPROVED'),
+    [ownerProperties]
+  );
+  const pendingOwnerProperties = useMemo(
+    () => ownerProperties.filter(p => p.verificationStatus !== 'APPROVED'),
+    [ownerProperties]
   );
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [autoPriceSource, setAutoPriceSource] = useState<string | null>(null);
 
   const [partyCount, setPartyCount] = useState<number>(1);
   const [primarySharePct, setPrimarySharePct] = useState<number>(100);
@@ -283,23 +296,30 @@ export default function ExistingTenantWizardModal() {
     lockInMonths: '11'
   });
 
-  // Sync default propertyId when modal opens or properties load
+  // Sync default propertyId to an APPROVED property when modal opens or properties load
   useEffect(() => {
-    if (isExistingTenantWizardOpen && ownerProperties.length > 0) {
-      const stillValid = ownerProperties.some(p => p.id === formData.propertyId);
+    if (isExistingTenantWizardOpen && approvedOwnerProperties.length > 0) {
+      const stillValid = approvedOwnerProperties.some(p => p.id === formData.propertyId);
       if (!stillValid) {
-        const first = ownerProperties[0];
+        const first = approvedOwnerProperties[0];
         const catKey = resolveCategoryKey(first.type);
         const cfg = CATEGORY_CONFIGS.find(c => c.key === catKey)!;
+        const unitRent = first.units?.[0]?.rentAmount || (first.totalUnits > 0 ? Math.round((first.expectedMonthlyRent || 0) / first.totalUnits) : 0);
+        const unitDep = first.units?.[0]?.depositAmount || unitRent * 2;
         setFormData(prev => ({
           ...prev,
           propertyId: first.id,
           tenancyType: cfg.key as TenancyType,
-          includeFood: cfg.defaultFood
+          includeFood: cfg.defaultFood,
+          monthlyRent: catKey === 'PG' ? prev.monthlyRent : (unitRent > 0 ? unitRent : ''),
+          deposit: catKey === 'PG' ? prev.deposit : (unitDep > 0 ? unitDep : '')
         }));
+        if (catKey !== 'PG' && unitRent > 0) {
+          setAutoPriceSource(`Auto-fetched from ${first.name}`);
+        }
       }
     }
-  }, [isExistingTenantWizardOpen, ownerProperties, formData.propertyId]);
+  }, [isExistingTenantWizardOpen, approvedOwnerProperties, formData.propertyId]);
 
   const activeCategoryKey = resolveCategoryKey(formData.tenancyType);
   const activeConfig = CATEGORY_CONFIGS.find(c => c.key === activeCategoryKey) || CATEGORY_CONFIGS[0];
@@ -330,25 +350,63 @@ export default function ExistingTenantWizardModal() {
     [selectedRoomBeds]
   );
 
-  const applyPartyCount = (newCount: number, prefillBeds?: string[]) => {
+  const computePgBedsTotal = (roomObj: typeof selectedRoomObj, bedCodesList: string[], count: number) => {
+    if (!roomObj) return null;
+    const roomBeds = pgBeds.filter(b => b.roomId === roomObj.id);
+    if (roomBeds.length === 0) {
+      const unitRent = Number(roomObj.roomRentTotal) || 0;
+      return unitRent > 0 ? { rent: unitRent, deposit: unitRent * 2, label: `Room ${roomObj.roomNumber}` } : null;
+    }
+    const chosenBeds = bedCodesList
+      .slice(0, count)
+      .map(code => roomBeds.find(b => b.bedCode?.toLowerCase() === code?.toLowerCase()))
+      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+    const fallbackBeds = roomBeds.filter(b => b.status === 'Available').slice(0, count);
+    const activeBeds = chosenBeds.length > 0 ? chosenBeds : (fallbackBeds.length > 0 ? fallbackBeds : roomBeds.slice(0, count));
+    const rentSum = activeBeds.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+    const depSum = activeBeds.reduce((s, b) => s + (Number(b.deposit) || (Number(b.monthlyRent) || 0) * 2), 0);
+    return {
+      rent: rentSum,
+      deposit: depSum,
+      label: `Room ${roomObj.roomNumber} (${activeBeds.map(b => b.bedCode).join(', ')})`
+    };
+  };
+
+  const applyPartyCount = (newCount: number, prefillBeds?: string[], overrideRoom?: typeof selectedRoomObj) => {
     setPartyCount(newCount);
     const shares = equalPercentages(newCount);
     setPrimarySharePct(shares[0]);
-    if (prefillBeds && prefillBeds[0]) {
-      setPrimaryBedCode(prefillBeds[0]);
-    } else if (newCount === 1 && vacantRoomBeds[0]) {
-      setPrimaryBedCode(vacantRoomBeds[0].bedCode);
-    }
+    const roomRef = overrideRoom || selectedRoomObj;
+    const roomVacant = roomRef ? pgBeds.filter(b => b.roomId === roomRef.id && b.status === 'Available') : vacantRoomBeds;
+
+    const nextPrimaryBed = (prefillBeds && prefillBeds[0])
+      ? prefillBeds[0]
+      : (primaryBedCode && roomVacant.some(b => b.bedCode === primaryBedCode) ? primaryBedCode : (roomVacant[0]?.bedCode || ''));
+    setPrimaryBedCode(nextPrimaryBed);
+
+    const nextCoBeds: string[] = [];
     setCoParties(prev => {
       const needed = Math.max(0, newCount - 1);
-      return Array.from({ length: needed }, (_, idx) => ({
-        name: prev[idx]?.name || '',
-        phone: prev[idx]?.phone || '',
-        email: prev[idx]?.email || '',
-        rentSharePercentage: shares[idx + 1],
-        bedCode: prefillBeds?.[idx + 1] || prev[idx]?.bedCode || vacantRoomBeds[idx + 1]?.bedCode || ''
-      }));
+      return Array.from({ length: needed }, (_, idx) => {
+        const chosenBed = prefillBeds?.[idx + 1] || prev[idx]?.bedCode || roomVacant[idx + 1]?.bedCode || '';
+        nextCoBeds.push(chosenBed);
+        return {
+          name: prev[idx]?.name || '',
+          phone: prev[idx]?.phone || '',
+          email: prev[idx]?.email || '',
+          rentSharePercentage: shares[idx + 1],
+          bedCode: chosenBed
+        };
+      });
     });
+
+    if (roomRef) {
+      const priced = computePgBedsTotal(roomRef, [nextPrimaryBed, ...nextCoBeds], newCount);
+      if (priced && priced.rent > 0) {
+        setFormData(prev => ({ ...prev, monthlyRent: priced.rent, deposit: priced.deposit }));
+        setAutoPriceSource(`Auto-fetched from ${priced.label}`);
+      }
+    }
     setFieldErrors({});
   };
 
@@ -359,17 +417,26 @@ export default function ExistingTenantWizardModal() {
   };
 
   const handleCategorySelect = (cat: CategoryConfig) => {
-    const matchingProp = ownerProperties.find(p => resolveCategoryKey(p.type) === cat.key);
+    const matchingProp = approvedOwnerProperties.find(p => resolveCategoryKey(p.type) === cat.key);
+    const unitRent = matchingProp && cat.key !== 'PG'
+      ? (matchingProp.units?.[0]?.rentAmount || (matchingProp.totalUnits > 0 ? Math.round((matchingProp.expectedMonthlyRent || 0) / matchingProp.totalUnits) : 0))
+      : 0;
+    const unitDep = matchingProp && cat.key !== 'PG'
+      ? (matchingProp.units?.[0]?.depositAmount || unitRent * 2)
+      : 0;
     setFormData(prev => ({
       ...prev,
       tenancyType: cat.key as TenancyType,
       includeFood: cat.defaultFood,
       propertyId: matchingProp ? matchingProp.id : prev.propertyId,
       unitNumber: '',
+      monthlyRent: unitRent > 0 ? unitRent : '',
+      deposit: unitDep > 0 ? unitDep : '',
       companyName: cat.showBusinessFields ? prev.companyName : '',
       gstin: cat.showBusinessFields ? prev.gstin : '',
       camCharges: cat.showBusinessFields ? prev.camCharges : ''
     }));
+    setAutoPriceSource(unitRent > 0 && matchingProp ? `Auto-fetched from ${matchingProp.name}` : null);
     setPrimaryBedCode('');
     applyPartyCount(1);
     setFieldErrors({});
@@ -377,16 +444,25 @@ export default function ExistingTenantWizardModal() {
   };
 
   const handlePropertyChange = (propertyId: string) => {
-    const chosen = ownerProperties.find(p => p.id === propertyId);
+    const chosen = approvedOwnerProperties.find(p => p.id === propertyId);
     const inferredKey = chosen ? resolveCategoryKey(chosen.type) : activeCategoryKey;
     const cfg = CATEGORY_CONFIGS.find(c => c.key === inferredKey) || activeConfig;
+    const unitRent = chosen && inferredKey !== 'PG'
+      ? (chosen.units?.[0]?.rentAmount || (chosen.totalUnits > 0 ? Math.round((chosen.expectedMonthlyRent || 0) / chosen.totalUnits) : 0))
+      : 0;
+    const unitDep = chosen && inferredKey !== 'PG'
+      ? (chosen.units?.[0]?.depositAmount || unitRent * 2)
+      : 0;
     setFormData(prev => ({
       ...prev,
       propertyId,
       tenancyType: cfg.key as TenancyType,
       includeFood: cfg.defaultFood,
-      unitNumber: ''
+      unitNumber: '',
+      monthlyRent: unitRent > 0 ? unitRent : '',
+      deposit: unitDep > 0 ? unitDep : ''
     }));
+    setAutoPriceSource(unitRent > 0 && chosen ? `Auto-fetched from ${chosen.name}` : null);
     setPrimaryBedCode('');
     applyPartyCount(1);
   };
@@ -395,27 +471,34 @@ export default function ExistingTenantWizardModal() {
     const room = selectedPropPgRooms.find(r => r.roomNumber === roomNumber);
     if (!room) {
       setFormData(prev => ({ ...prev, unitNumber: roomNumber }));
+      setAutoPriceSource(null);
       return;
     }
     const beds = pgBeds.filter(b => b.roomId === room.id);
     const avail = beds.filter(b => b.status === 'Available');
-    const maxSelect = Math.min(4, Math.max(1, avail.length || 1));
-    const totalRoomRent = avail.length > 0
-      ? avail.slice(0, maxSelect).reduce((sum, b) => sum + (b.monthlyRent || 0), 0)
-      : room.roomRentTotal || 0;
-    const totalDeposit = avail.length > 0
-      ? avail.slice(0, maxSelect).reduce((sum, b) => sum + (b.deposit || (b.monthlyRent || 0) * 2), 0)
-      : totalRoomRent * 2;
+    const selectedBed = avail[0] || beds[0];
+    const singleRent = selectedBed
+      ? (Number(selectedBed.monthlyRent) || 0)
+      : Math.round((Number(room.roomRentTotal) || 0) / Math.max(1, beds.length || 1));
+    const singleDeposit = selectedBed
+      ? (Number(selectedBed.deposit) || singleRent * 2)
+      : singleRent * 2;
 
     setFormData(prev => ({
       ...prev,
       unitNumber: room.roomNumber,
-      monthlyRent: totalRoomRent || prev.monthlyRent,
-      deposit: totalDeposit || prev.deposit
+      monthlyRent: singleRent || '',
+      deposit: singleDeposit || ''
     }));
-    setPrimaryBedCode(avail[0]?.bedCode || '');
-    applyPartyCount(1, avail.map(b => b.bedCode));
+    setAutoPriceSource(
+      selectedBed
+        ? `Auto-fetched from Room ${room.roomNumber} (${selectedBed.bedCode})`
+        : `Auto-fetched from Room ${room.roomNumber}`
+    );
+    setPrimaryBedCode(selectedBed?.bedCode || '');
+    applyPartyCount(1, avail.map(b => b.bedCode), room);
     clearFieldError('unitNumber');
+    clearFieldError('monthlyRent');
   };
 
   const handleClose = () => {
@@ -453,7 +536,7 @@ export default function ExistingTenantWizardModal() {
 
   if (!isExistingTenantWizardOpen) return null;
 
-  if (ownerProperties.length === 0) {
+  if (approvedOwnerProperties.length === 0) {
     return (
       <div
         onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
@@ -463,30 +546,51 @@ export default function ExistingTenantWizardModal() {
           <div className="w-14 h-14 rounded-full bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center mx-auto">
             <Building className="h-7 w-7" />
           </div>
-          <div className="space-y-1.5">
-            <h3 className="text-lg font-black text-[#171717]">Property Required First</h3>
-            <p className="text-xs text-[#666666] leading-relaxed">
-              You must register at least 1 property in your portfolio before you can onboard tenants, allocate units, or generate digital lease invite links.
-            </p>
-          </div>
+          {ownerProperties.length === 0 ? (
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-black text-[#171717]">Property Required First</h3>
+              <p className="text-xs text-[#666666] leading-relaxed">
+                You must register at least 1 property in your portfolio before you can onboard tenants, allocate units, or generate digital lease invite links.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <h3 className="text-lg font-black text-[#171717]">Admin Approval Required</h3>
+              <p className="text-xs text-[#666666] leading-relaxed">
+                Tenants can only be added after Platform Admin verifies and approves your property. Your submitted property is currently awaiting review:
+              </p>
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-1 text-xs">
+                {pendingOwnerProperties.map(p => (
+                  <div key={p.id} className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#171717] truncate">{p.name}</span>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white text-amber-800 border border-amber-300 shrink-0">
+                      {p.verificationStatus || 'PENDING'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex items-center gap-3 pt-2">
             <button
               type="button"
               onClick={handleClose}
               className="flex-1 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-[#171717] text-xs font-bold transition cursor-pointer"
             >
-              Cancel
+              Close
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                handleClose();
-                setIsAddPropertyOpen(true);
-              }}
-              className="flex-1 py-2.5 rounded-full bg-[#a31c1b] hover:bg-[#8e1817] text-white text-xs font-black shadow-sm transition cursor-pointer"
-            >
-              + Add Property First
-            </button>
+            {ownerProperties.length === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleClose();
+                  setIsAddPropertyOpen(true);
+                }}
+                className="flex-1 py-2.5 rounded-full bg-[#a31c1b] hover:bg-[#8e1817] text-white text-xs font-black shadow-sm transition cursor-pointer"
+              >
+                + Add Property First
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -844,18 +948,23 @@ export default function ExistingTenantWizardModal() {
               {/* 2. Property & Unit/Room Selection */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 <div className="min-w-0">
-                  <label className="text-[#171717] font-semibold block mb-1.5">Target Property</label>
+                  <label className="text-[#171717] font-semibold block mb-1.5">Target Property (Admin-Approved Only)</label>
                   <select
                     value={formData.propertyId}
                     onChange={(e) => handlePropertyChange(e.target.value)}
                     className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-semibold focus:outline-none focus:border-[#06110c]"
                   >
-                    {ownerProperties.map(p => (
+                    {approvedOwnerProperties.map(p => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({p.type}){p.verificationStatus === 'PENDING' ? ' • Pending' : ''}
+                        {p.name} ({p.type}) ✓ Approved
                       </option>
                     ))}
                   </select>
+                  {pendingOwnerProperties.length > 0 && (
+                    <span className="text-[10px] text-amber-700 font-semibold mt-1 block">
+                      {pendingOwnerProperties.length} pending propert{pendingOwnerProperties.length === 1 ? 'y' : 'ies'} hidden until Admin approves.
+                    </span>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -1018,11 +1127,19 @@ export default function ExistingTenantWizardModal() {
                         {vacantRoomBeds.length > 0 ? (
                           <select
                             value={primaryBedCode}
-                            onChange={(e) => setPrimaryBedCode(e.target.value)}
+                            onChange={(e) => {
+                              const nextBed = e.target.value;
+                              setPrimaryBedCode(nextBed);
+                              const priced = computePgBedsTotal(selectedRoomObj, [nextBed, ...coParties.map(c => c.bedCode)], partyCount);
+                              if (priced && priced.rent > 0) {
+                                setFormData(prev => ({ ...prev, monthlyRent: priced.rent, deposit: priced.deposit }));
+                                setAutoPriceSource(`Auto-fetched from ${priced.label}`);
+                              }
+                            }}
                             className="px-2 py-0.5 rounded-lg bg-white border border-[#D2DDD7] text-[10px] font-mono font-bold text-[#06110c]"
                           >
                             {vacantRoomBeds.map(b => (
-                              <option key={b.id} value={b.bedCode}>{b.bedCode}</option>
+                              <option key={b.id} value={b.bedCode}>{b.bedCode} (₹{Number(b.monthlyRent || 0).toLocaleString('en-IN')})</option>
                             ))}
                           </select>
                         ) : (
@@ -1152,12 +1269,21 @@ export default function ExistingTenantWizardModal() {
                                 {vacantRoomBeds.length > 0 ? (
                                   <select
                                     value={cp.bedCode}
-                                    onChange={(e) => setCoParties(prev => prev.map((x, i) => i === idx ? { ...x, bedCode: e.target.value } : x))}
+                                    onChange={(e) => {
+                                      const nextBed = e.target.value;
+                                      const nextCo = coParties.map((x, i) => i === idx ? { ...x, bedCode: nextBed } : x);
+                                      setCoParties(nextCo);
+                                      const priced = computePgBedsTotal(selectedRoomObj, [primaryBedCode, ...nextCo.map(c => c.bedCode)], partyCount);
+                                      if (priced && priced.rent > 0) {
+                                        setFormData(prev => ({ ...prev, monthlyRent: priced.rent, deposit: priced.deposit }));
+                                        setAutoPriceSource(`Auto-fetched from ${priced.label}`);
+                                      }
+                                    }}
                                     className="px-1.5 py-1 rounded-lg border border-amber-200 font-mono text-[10px] font-bold bg-white"
                                   >
                                     <option value="">Auto</option>
                                     {vacantRoomBeds.map(b => (
-                                      <option key={b.id} value={b.bedCode}>{b.bedCode}</option>
+                                      <option key={b.id} value={b.bedCode}>{b.bedCode} (₹{Number(b.monthlyRent || 0).toLocaleString('en-IN')})</option>
                                     ))}
                                   </select>
                                 ) : (
@@ -1235,6 +1361,12 @@ export default function ExistingTenantWizardModal() {
               )}
 
               {/* 7. Rent, Deposit & Optional CAM */}
+              {autoPriceSource && (
+                <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center gap-1.5">
+                  <CheckCircle className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                  <span>{autoPriceSource}</span>
+                </div>
+              )}
               <div className={`grid gap-3 items-end ${activeConfig.showBusinessFields ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
