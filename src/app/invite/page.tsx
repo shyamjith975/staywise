@@ -37,6 +37,7 @@ function InviteContent() {
   const bedCode = searchParams.get('bedCode') || '';
   const companyName = searchParams.get('companyName') || '';
   const isCoTenant = searchParams.get('isCoTenant') === 'true';
+  const includeFoodPlan = tenancyType === 'PG' && searchParams.get('includeFoodPlan') === 'true';
 
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
@@ -92,7 +93,7 @@ function InviteContent() {
           leaseStart: new Date().toISOString().split('T')[0],
           leaseEnd: '2027-09-30',
           rentDueDate: 5,
-          hasFood: tenancyType === 'PG',
+          hasFood: includeFoodPlan,
           roomSharing: roomSharing || (isCoTenant ? '2_Sharing' : 'Single'),
           bedCode: bedCode || undefined,
           companyName: companyName || undefined

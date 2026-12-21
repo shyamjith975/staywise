@@ -62,7 +62,7 @@ const CATEGORY_CONFIGS: CategoryConfig[] = [
     subtitle: 'PG Room-Wise Sharing, Bed Allocation & License Agreements',
     step2Title: '2. Send Sharing Invite Links',
     icon: BedDouble,
-    defaultFood: true,
+    defaultFood: false,
     showFoodOption: true,
     showBusinessFields: false,
     showBedSelector: true,
@@ -276,7 +276,7 @@ export default function ExistingTenantWizardModal() {
     leaseEnd: '2027-09-30',
     rentDueDate: 5,
     tenancyType: 'PG' as TenancyType,
-    includeFood: true,
+    includeFood: false,
     companyName: '',
     gstin: '',
     camCharges: '' as string | number,
@@ -679,6 +679,7 @@ export default function ExistingTenantWizardModal() {
     `&ownerEmail=${encodeURIComponent(currentUser?.email || 'owner@staywise.com')}` +
     `&type=${encodeURIComponent(formData.tenancyType)}` +
     `&sharing=${encodeURIComponent(roomSharingCode)}` +
+    `&includeFoodPlan=${activeConfig.showFoodOption && formData.includeFood ? 'true' : 'false'}` +
     (p.bedCode ? `&bedCode=${encodeURIComponent(p.bedCode)}` : '') +
     (formData.companyName ? `&companyName=${encodeURIComponent(formData.companyName)}` : '') +
     (p.isCo ? '&isCoTenant=true' : '');

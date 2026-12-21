@@ -409,7 +409,7 @@ class DatabaseEngine {
         lease_start_date TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
         tenancy_type TEXT DEFAULT 'PG',
-        include_food_plan INTEGER DEFAULT 1,
+        include_food_plan INTEGER DEFAULT 0,
         aadhaar_number TEXT,
         pan_number TEXT,
         ekyc_verified INTEGER DEFAULT 1,
@@ -1147,7 +1147,7 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN gstin TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN documents_json TEXT DEFAULT "[]";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN tenancy_type TEXT DEFAULT "PG";'); } catch (e) {}
-    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN include_food_plan INTEGER DEFAULT 1;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN include_food_plan INTEGER DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN aadhaar_number TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN pan_number TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN ekyc_verified INTEGER DEFAULT 1;'); } catch (e) {}
@@ -4614,7 +4614,7 @@ class DatabaseEngine {
         req.leaseStartDate,
         req.status || 'PENDING_APPROVAL',
         req.tenancyType || 'PG',
-        req.includeFoodPlan !== false ? 1 : 0,
+        req.includeFoodPlan === true ? 1 : 0,
         sb(req.aadhaarNumber, null),
         sb(req.panNumber, null),
         req.ekycVerified !== false ? 1 : 0,
@@ -4630,7 +4630,20 @@ class DatabaseEngine {
     },
 
     updateStatus: async (id: string, status: string, extra?: any): Promise<boolean> => {
-      if (extra?.moveOutDate) {
+      if (extra?.clearMoveOut) {
+        this.sqlite.prepare(`
+          UPDATE tenant_connection_requests SET
+            status = ?, move_out_date = NULL, move_out_reason = NULL, inspection_notes = COALESCE(?, inspection_notes)
+          WHERE id = ?
+        `).run(status, extra.inspectionNotes ?? null, id);
+      } else if (extra?.moveOutDate && extra?.depositSettledAmount !== undefined) {
+        this.sqlite.prepare(`
+          UPDATE tenant_connection_requests SET
+            status = ?, move_out_date = ?, move_out_reason = COALESCE(?, move_out_reason),
+            inspection_notes = ?, deposit_settled_amount = ?
+          WHERE id = ?
+        `).run(status, extra.moveOutDate, extra.moveOutReason ?? null, extra.inspectionNotes || '', extra.depositSettledAmount, id);
+      } else if (extra?.moveOutDate) {
         this.sqlite.prepare(`
           UPDATE tenant_connection_requests SET
             status = ?, move_out_date = ?, move_out_reason = ?
@@ -4658,6 +4671,67 @@ class DatabaseEngine {
       } else {
         this.sqlite.prepare(`UPDATE tenant_connection_requests SET status = ? WHERE id = ?`).run(status, id);
       }
+      this.syncRootDb();
+      return true;
+    },
+
+    completeMoveOut: async (id: string, extra?: { moveOutDate?: string; inspectionNotes?: string; depositSettledAmount?: number }): Promise<boolean> => {
+      const row = this.sqlite.prepare('SELECT * FROM tenant_connection_requests WHERE id = ?').get(id) as any;
+      if (!row) return false;
+      const moveOutDate = extra?.moveOutDate || row.move_out_date || new Date().toISOString().split('T')[0];
+      const settledAmt = extra?.depositSettledAmount ?? row.deposit_amount ?? 0;
+      const notes = extra?.inspectionNotes || 'MoveFlow handover inspection completed. Deposit balance settled.';
+
+      // 1. Update connection request status
+      this.sqlite.prepare(`
+        UPDATE tenant_connection_requests SET
+          status = 'MOVED_OUT',
+          move_out_date = ?,
+          inspection_notes = ?,
+          deposit_settled_amount = ?
+        WHERE id = ?
+      `).run(moveOutDate, notes, settledAmt, id);
+
+      // 2. Find matching active tenant row(s) and mark as Moved Out
+      const matchedTenants = this.sqlite.prepare(`
+        SELECT id, property_id, unit_number FROM tenants
+        WHERE status != 'Moved Out' AND (
+          (user_id IS NOT NULL AND user_id = ?) OR
+          (LOWER(email) = LOWER(?)) OR
+          (property_id = ? AND LOWER(unit_number) = LOWER(?))
+        )
+      `).all(row.tenant_user_id || '', row.tenant_email || '', row.property_id || '', row.unit_number || '') as any[];
+
+      const touchedPropIds = new Set<string>();
+      for (const t of matchedTenants) {
+        this.sqlite.prepare("UPDATE tenants SET status = 'Moved Out', vacated_at = ? WHERE id = ?").run(moveOutDate, t.id);
+        if (t.property_id) {
+          touchedPropIds.add(t.property_id);
+          // 3. Free PG bed if occupied by this tenant
+          this.sqlite.prepare(
+            "UPDATE pg_beds SET status = 'Available', tenant_id = NULL, tenant_name = NULL, tenant_phone = NULL WHERE tenant_id = ? OR (LOWER(bed_code) = LOWER(?) AND room_id IN (SELECT id FROM pg_rooms WHERE property_id = ?))"
+          ).run(t.id, t.unit_number || '', t.property_id);
+          // 4. Free property_unit
+          this.sqlite.prepare(
+            "UPDATE property_units SET status = 'VACANT', current_tenant_id = NULL, current_tenant_name = NULL, lease_end = NULL WHERE property_id = ? AND (current_tenant_id = ? OR LOWER(unit_number) = LOWER(?))"
+          ).run(t.property_id, t.id, t.unit_number || '');
+        }
+      }
+
+      // Also free any property_unit/bed referenced directly by the connection request
+      if (row.property_id) {
+        touchedPropIds.add(row.property_id);
+        this.sqlite.prepare(
+          "UPDATE pg_beds SET status = 'Available', tenant_id = NULL, tenant_name = NULL, tenant_phone = NULL WHERE LOWER(bed_code) = LOWER(?) AND room_id IN (SELECT id FROM pg_rooms WHERE property_id = ?)"
+        ).run(row.unit_number || '', row.property_id);
+      }
+
+      // 5. Recompute occupied_units accurately for touched properties
+      for (const pid of touchedPropIds) {
+        const cntRow = this.sqlite.prepare("SELECT COUNT(*) as c FROM tenants WHERE property_id = ? AND status != 'Moved Out'").get(pid) as any;
+        this.sqlite.prepare('UPDATE properties SET occupied_units = ? WHERE id = ?').run(Number(cntRow?.c || 0), pid);
+      }
+
       this.syncRootDb();
       return true;
     },

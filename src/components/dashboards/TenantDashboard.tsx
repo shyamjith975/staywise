@@ -106,27 +106,16 @@ export default function TenantDashboard() {
     forwardingUpi: currentUser.email || ''
   });
 
-  // Check connection requests for this user (with persistent fallback for immediate render)
-  const rawUserConnection = tenantConnectionRequests.find(r => 
-    r.tenantUserId === currentUser?.id || 
-    (currentUser?.email && r.tenantEmail?.toLowerCase() === currentUser.email?.toLowerCase()) ||
-    ((currentUser as any)?.phone && r.tenantPhone && r.tenantPhone.replace(/\D/g, '') === (currentUser as any).phone?.replace(/\D/g, ''))
-  ) || (() => {
-    if (typeof window === 'undefined') return undefined;
-    try {
-      const saved = localStorage.getItem('staywise_tenant_connections');
-      if (!saved) return undefined;
-      const list = JSON.parse(saved);
-      if (Array.isArray(list)) {
-        return list.find((r: any) => 
-          r.tenantUserId === currentUser?.id || 
-          (currentUser?.email && r.tenantEmail?.toLowerCase() === currentUser.email?.toLowerCase()) ||
-          ((currentUser as any)?.phone && r.tenantPhone && r.tenantPhone.replace(/\D/g, '') === (currentUser as any).phone?.replace(/\D/g, ''))
-        );
-      }
-    } catch { return undefined; }
-    return undefined;
-  })();
+  // Check connection requests for this user directly from live DB-backed context state
+  // (Never resurrect declined or cancelled requests from stale localStorage!)
+  const userMatchingConnections = tenantConnectionRequests
+    .filter(r =>
+      r.tenantUserId === currentUser?.id ||
+      (currentUser?.email && r.tenantEmail?.toLowerCase() === currentUser.email?.toLowerCase()) ||
+      ((currentUser as any)?.phone && r.tenantPhone && r.tenantPhone.replace(/\D/g, '') === (currentUser as any).phone?.replace(/\D/g, ''))
+    )
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const rawUserConnection = userMatchingConnections[0];
 
   // Strict tenant scoping: demo account maps to Shyam Sundar, new accounts ONLY match their own records
   const currentTenant = isDemoTenant
@@ -705,13 +694,13 @@ export default function TenantDashboard() {
     if (nextOptOut) {
       addNotification(
         'Food Plan Removed',
-        'Mess subscription removed from your resident plan. ₹3,600/mo meal dues subtracted.',
+        'Mess subscription removed from your resident plan.',
         'RENT'
       );
     } else {
       addNotification(
         'Food Plan Re-activated',
-        'Mess subscription active. Daily breakfast, lunch, and dinner pass restored.',
+        'Mess subscription opt-in saved. Contact owner for meal plan charges.',
         'RENT'
       );
     }
@@ -786,7 +775,7 @@ export default function TenantDashboard() {
           const type = (params.get('type') as TenancyType) || 'Residential';
           const oId = params.get('ownerId') || '';
           const oEmail = params.get('ownerEmail') || '';
-          const hasFood = params.get('includeFoodPlan') === 'true' || type === 'PG';
+          const hasFood = type === 'PG' && params.get('includeFoodPlan') === 'true';
 
           if (pName || pId || rent > 0) {
             setConnectForm(prev => ({
@@ -1157,7 +1146,7 @@ export default function TenantDashboard() {
               <div className="p-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
                 <div>
                   <div className="font-bold text-[#171717] text-xs">Include Mess &amp; Daily Meals</div>
-                  <div className="text-[10px] text-[#546E7A]">₹3,600/month for daily breakfast, lunch &amp; dinner pass</div>
+                  <div className="text-[10px] text-[#546E7A]">Optional — confirm meal availability &amp; pricing with the property owner</div>
                 </div>
                 <input
                   type="checkbox"
@@ -1502,6 +1491,47 @@ export default function TenantDashboard() {
                   </span>
                 </div>
               )}
+            </div>
+          </div>
+        ) : userConnection?.status === 'REJECTED' ? (
+          <div className="rounded-3xl bg-rose-50 border border-rose-200 p-6 sm:p-8 shadow-sm">
+            <div className="max-w-2xl space-y-4">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 text-rose-700" />
+                <span className="text-xs font-black tracking-wide text-rose-900 uppercase">
+                  Connection Request Declined
+                </span>
+              </div>
+              <div>
+                <h2 className="text-lg sm:text-xl font-black text-[#171717]">
+                  Request to {userConnection.propertyName || 'Property'} • Unit {userConnection.unitNumber} was declined
+                </h2>
+                <p className="text-xs text-rose-800 mt-1 leading-relaxed">
+                  The property owner declined this connection request. You can remove it and submit a new request with updated details.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await cancelTenantConnectionRequest(userConnection.id);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Dismiss &amp; Remove</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await cancelTenantConnectionRequest(userConnection.id);
+                    setIsConnectModalOpen(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Send New Request
+                </button>
+              </div>
             </div>
           </div>
         ) : ((userConnection?.status === 'MOVED_OUT') || pastTenant) ? (
@@ -2096,7 +2126,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
 
           {/* Tenancy Category Specific Service Card */}
           {activeTenancyType === 'PG' ? (
-            currentTenant && currentTenant.hasFood === false ? (
+            !currentTenant?.hasFood ? (
               /* Mess & Dining Service Disabled / Accommodation Only Message Card */
               <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
                 <div className="flex items-center gap-3 border-b border-[#D1D5DB] pb-3">
@@ -2105,36 +2135,36 @@ Official copy registered in the Staywise Tenancy Portal.`;
                   </div>
                   <div>
                     <h3 className="text-base font-extrabold text-[#171717]">Mess &amp; Dining Service — Accommodation Only</h3>
-                    <p className="text-xs text-[#546E7A]">No meal plan is registered for Room {currentTenant.unitNumber || 'assigned'}</p>
+                    <p className="text-xs text-[#546E7A]">No meal plan is registered for Room {currentTenant?.unitNumber || 'assigned'}</p>
                   </div>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[#fbebeb] border border-[#f5c2c2] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider bg-white text-[#7a1413] border border-[#f5c2c2]">
                         No Food Facility Active
                       </span>
-                      <span className="text-xs font-bold text-[#7a1413]">Mess charges excluded from your rent</span>
+                      <span className="text-xs font-bold text-[#7a1413]">No mess charges added to your rent</span>
                     </div>
                     <p className="text-xs text-[#171717] leading-relaxed">
-                      Your room/bed was onboarded with accommodation-only (No Food). If you would like fresh breakfast, lunch, and dinner delivered daily from Annapoorna Kitchens, submit an activation request to your property manager.
+                      Your room/bed was onboarded without a meal plan (Accommodation Only). No mess price has been set by the property owner. You can request meal availability and pricing directly from the owner.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
                     <button
                       onClick={() => {
                         addNotification(
-                          'Meal Plan Requested',
-                          'Your request to activate daily mess & food plan (₹3,600/mo) has been sent to the property manager.',
+                          'Meal Plan Inquiry Sent',
+                          'Your request asking for meal plan availability & pricing has been sent to the property owner.',
                           'RENT'
                         );
                       }}
                       className="px-4 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5"
                     >
                       <Utensils className="h-3.5 w-3.5 text-[#a31c1b]" />
-                      <span>Request Meal Plan (₹3,600/mo)</span>
+                      <span>Ask Owner About Meals</span>
                     </button>
                     <button
                       onClick={() => setIsViewMenuModalOpen(true)}
@@ -2158,7 +2188,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                       <h3 className="text-base font-extrabold text-[#171717]">Mess &amp; Dining Subscription</h3>
                       <p className="text-xs text-[#546E7A]">
                         {foodOptedOut
-                          ? 'You have opted out of the mess plan (₹3,600 deducted from monthly dues)'
+                          ? 'You have opted out of the mess plan'
                           : `Active Plan: ${[subscribedMeals.breakfast && 'Breakfast', subscribedMeals.lunch && 'Lunch', subscribedMeals.dinner && 'Dinner'].filter(Boolean).join(', ') || 'No meals selected'}`}
                       </p>
                     </div>
@@ -2207,8 +2237,8 @@ Official copy registered in the Staywise Tenancy Portal.`;
                   <div className="flex items-center gap-3 self-end sm:self-auto">
                     <div className="text-right">
                       <div className="text-[10px] text-[#546E7A] font-semibold">Monthly Mess Fee</div>
-                      <div className="text-base font-black text-[#06110c] font-tabular">
-                        {foodOptedOut ? '₹0' : '₹3,600 / mo'}
+                      <div className="text-sm font-black text-[#06110c]">
+                        {foodOptedOut ? '₹0' : 'As agreed with owner'}
                       </div>
                     </div>
 
@@ -2948,13 +2978,17 @@ Official copy registered in the Staywise Tenancy Portal.`;
               </button>
             </div>
 
-            <form onSubmit={(e) => {
+            <form onSubmit={async (e) => {
               e.preventDefault();
-              requestTenantMoveOut(userConnection?.id || (currentTenant ? currentTenant.id : 'req-default'), {
+              const targetReqId = userConnection?.id || currentTenant?.id || '';
+              if (!targetReqId) return;
+              const res = await requestTenantMoveOut(targetReqId, {
                 moveOutDate: moveOutForm.moveOutDate,
                 moveOutReason: moveOutForm.moveOutReason
               });
-              setIsMoveOutModalOpen(false);
+              if (res?.success) {
+                setIsMoveOutModalOpen(false);
+              }
             }} className="space-y-3.5 text-xs">
               <div>
                 <label className="block text-[#171717] font-bold mb-1">Expected Move-Out Date</label>

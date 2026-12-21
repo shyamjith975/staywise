@@ -42,6 +42,7 @@ export default function TenantsDirectory() {
     approveTenantConnectionRequest,
     rejectTenantConnectionRequest,
     verifyAndSettleMoveOut,
+    declineMoveOutRequest,
     disconnectTenant,
     setIsExistingTenantWizardOpen
   } = useAppState();
@@ -345,13 +346,23 @@ export default function TenantsDirectory() {
 
                 <div className="flex items-center gap-2 pt-1">
                   <button
-                    onClick={() => verifyAndSettleMoveOut(req.id, {
-                      inspectionNotes: 'MoveFlow handover inspection passed. All damages cleared.',
-                      depositSettledAmount: req.depositAmount
-                    })}
+                    onClick={async () => {
+                      await verifyAndSettleMoveOut(req.id, {
+                        inspectionNotes: 'MoveFlow handover inspection passed. All damages cleared.',
+                        depositSettledAmount: req.depositAmount
+                      });
+                    }}
                     className="flex-1 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer text-center"
                   >
-                    Verify Inspection &amp; Settle Deposit (₹{req.depositAmount?.toLocaleString('en-IN')})
+                    Approve Move-Out &amp; Settle (₹{req.depositAmount?.toLocaleString('en-IN')})
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await declineMoveOutRequest(req.id);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 font-bold text-xs border border-rose-200 transition cursor-pointer"
+                  >
+                    Decline
                   </button>
                 </div>
               </div>

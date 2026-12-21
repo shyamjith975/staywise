@@ -222,8 +222,8 @@ export async function POST(req: NextRequest) {
       status: 'PENDING_APPROVAL',
       createdAt: body.createdAt || new Date().toISOString(),
       tenancyType: body.tenancyType || 'Residential',
-      includeFoodPlan: body.tenancyType === 'PG' && Boolean(body.includeFoodPlan),
-      hasFood: body.tenancyType === 'PG' && Boolean(body.includeFoodPlan),
+      includeFoodPlan: body.tenancyType === 'PG' && body.includeFoodPlan === true,
+      hasFood: body.tenancyType === 'PG' && body.includeFoodPlan === true,
       depositScheme: 'STANDARD_ADVANCE',
       aadhaarNumber: body.aadhaarNumber,
       panNumber: cleanPan,
@@ -263,7 +263,49 @@ export async function PATCH(req: NextRequest) {
     }
 
     const allReqs = await db.tenantConnections.findMany();
-    const targetReq = allReqs.find(r => r.id === body.id);
+    let targetReq = allReqs.find(r => r.id === body.id);
+
+    // If a tenant requests move-out and they were onboarded via invite/owner wizard without a connection row,
+    // automatically create a real connection record linked to their active tenancy in SQLite!
+    if (!targetReq && body.status === 'MOVE_OUT_PENDING') {
+      const allTenants = await db.tenants.findMany();
+      const authEmail = auth.user.email.toLowerCase();
+      const matchedTenant =
+        allTenants.find(t => t.id === body.id && t.status !== 'Moved Out') ||
+        allTenants.find(t => t.status !== 'Moved Out' && (t.userId === auth.user.id || (t.email && t.email.toLowerCase() === authEmail)));
+
+      if (matchedTenant) {
+        const matchedProp = matchedTenant.propertyId ? await db.properties.findById(matchedTenant.propertyId) : null;
+        const propOwner = matchedProp?.ownerId ? await db.users.findById(matchedProp.ownerId) : null;
+        targetReq = await db.tenantConnections.create({
+          id: `conn-mo-${Date.now()}`,
+          tenantUserId: matchedTenant.userId || auth.user.id,
+          tenantName: matchedTenant.name,
+          tenantEmail: matchedTenant.email,
+          tenantPhone: matchedTenant.phone || '',
+          ownerId: matchedProp?.ownerId,
+          ownerEmail: propOwner?.email,
+          propertyId: matchedTenant.propertyId,
+          propertyName: matchedProp?.name || matchedTenant.propertyName,
+          unitNumber: matchedTenant.unitNumber,
+          monthlyRent: Number(matchedTenant.monthlyRent) || 0,
+          depositAmount: Number(matchedTenant.depositPaid) || 0,
+          leaseStartDate: matchedTenant.leaseStart || new Date().toISOString().split('T')[0],
+          status: 'MOVE_OUT_PENDING',
+          createdAt: new Date().toISOString(),
+          tenancyType: matchedTenant.tenancyType || 'Residential',
+          includeFoodPlan: Boolean(matchedTenant.hasFood),
+          hasFood: Boolean(matchedTenant.hasFood),
+          depositScheme: 'STANDARD_ADVANCE',
+          ekycVerified: Boolean(matchedTenant.kycVerified),
+          documents: matchedTenant.documents || [],
+          moveOutDate: body.moveOutDate || new Date().toISOString().split('T')[0],
+          moveOutReason: body.moveOutReason || 'Tenure completed'
+        });
+        body.id = targetReq.id;
+      }
+    }
+
     if (!targetReq) {
       return NextResponse.json(
         { success: false, error: 'Connection request not found.' },
@@ -274,10 +316,21 @@ export async function PATCH(req: NextRequest) {
     if (auth.user.role !== 'admin') {
       const targetProp = targetReq.propertyId ? await db.properties.findById(targetReq.propertyId) : null;
       const userEmail = auth.user.email.toLowerCase();
+      // Also check if owner owns an active tenant matching this email/userId (handles legacy connections with missing propertyId)
+      const allTenantsForAuth = (!targetProp && auth.user.role === 'owner') ? await db.tenants.findMany() : [];
+      const ownerPropsForAuth = (!targetProp && auth.user.role === 'owner') ? await db.properties.findMany({ ownerId: auth.user.id }) : [];
+      const ownerPropIdSet = new Set(ownerPropsForAuth.map(p => p.id));
+      const ownsMatchingTenant = allTenantsForAuth.some(
+        t =>
+          ownerPropIdSet.has(t.propertyId) &&
+          ((targetReq!.tenantUserId && t.userId === targetReq!.tenantUserId) ||
+            (targetReq!.tenantEmail && t.email?.toLowerCase() === targetReq!.tenantEmail.toLowerCase()))
+      );
       const isOwner =
         targetReq.ownerId === auth.user.id ||
         targetProp?.ownerId === auth.user.id ||
-        (targetReq.ownerEmail && targetReq.ownerEmail.toLowerCase() === userEmail);
+        (targetReq.ownerEmail && targetReq.ownerEmail.toLowerCase() === userEmail) ||
+        ownsMatchingTenant;
       const isTenant =
         targetReq.tenantUserId === auth.user.id ||
         (targetReq.tenantEmail && targetReq.tenantEmail.toLowerCase() === userEmail);
@@ -295,7 +348,12 @@ export async function PATCH(req: NextRequest) {
     let agreementUrl: string | undefined;
 
     if (body.status === 'APPROVED') {
-      if (targetReq) {
+      if (body.clearMoveOut) {
+        await db.tenantConnections.updateStatus(body.id, 'APPROVED', {
+          clearMoveOut: true,
+          inspectionNotes: body.inspectionNotes
+        });
+      } else if (targetReq) {
         const existingDocs = Array.isArray(targetReq.documents) ? targetReq.documents : [];
         const hasAgreement = existingDocs.some((d: any) => d?.type === 'RENTAL_AGREEMENT');
         if (!hasAgreement) {
@@ -342,6 +400,12 @@ export async function PATCH(req: NextRequest) {
       } else {
         await db.tenantConnections.updateStatus(body.id, body.status);
       }
+    } else if (body.status === 'MOVED_OUT') {
+      await db.tenantConnections.completeMoveOut(body.id, {
+        moveOutDate: body.moveOutDate,
+        inspectionNotes: body.inspectionNotes,
+        depositSettledAmount: body.depositSettledAmount
+      });
     } else {
       await db.tenantConnections.updateStatus(body.id, body.status, {
         moveOutDate: body.moveOutDate,
@@ -352,10 +416,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     invalidateBootstrapCache();
+    const refreshedReqs = await db.tenantConnections.findMany();
+    const updatedRow = refreshedReqs.find(r => r.id === body.id);
 
     return NextResponse.json({
       success: true,
       message: `Connection request ${body.id} updated to ${body.status}`,
+      data: updatedRow,
       agreementUrl,
       agreementDocument: generatedAgreementDoc
     });

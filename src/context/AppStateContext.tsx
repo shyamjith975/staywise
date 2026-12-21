@@ -398,9 +398,10 @@ interface AppStateContextType {
   createTenantConnectionRequest: (req: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>) => Promise<{ success: boolean; error?: string }>;
   cancelTenantConnectionRequest: (id: string) => Promise<{ success: boolean; error?: string }>;
   approveTenantConnectionRequest: (id: string) => void;
-  rejectTenantConnectionRequest: (id: string) => void;
-  requestTenantMoveOut: (requestId: string, details: { moveOutDate: string; moveOutReason: string }) => void;
-  verifyAndSettleMoveOut: (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number }) => void;
+  rejectTenantConnectionRequest: (id: string) => Promise<{ success: boolean; error?: string }>;
+  requestTenantMoveOut: (requestId: string, details: { moveOutDate: string; moveOutReason: string }) => Promise<{ success: boolean; error?: string }>;
+  verifyAndSettleMoveOut: (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number }) => Promise<{ success: boolean; error?: string }>;
+  declineMoveOutRequest: (requestId: string) => Promise<{ success: boolean; error?: string }>;
   disconnectTenant: (tenantId: string, reason?: string, settlementDetails?: { depositHeld: number; lastMonthRentDeducted: number; refundAmount: number; deductionNotes?: string }) => Promise<void>;
 
   // Authorized Delegates (Manager & CA with strict withdrawal restrictions)
@@ -1046,17 +1047,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (Array.isArray(d.referrals)) setReferrals(d.referrals);
           if (Array.isArray(d.users)) setUsers(d.users);
           if (Array.isArray(d.tenantConnectionRequests)) {
-            setTenantConnectionRequests(prev => {
-              const serverMap = new Map(d.tenantConnectionRequests.map((r: any) => [r.id, r]));
-              const merged = [...d.tenantConnectionRequests];
-              for (const r of prev) {
-                if (!serverMap.has(r.id)) {
-                  merged.push(r);
-                }
-              }
-              try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(merged)); } catch {}
-              return merged;
-            });
+            setTenantConnectionRequests(d.tenantConnectionRequests);
+            try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(d.tenantConnectionRequests)); } catch {}
           }
           if (d.subscription) setSubscription(d.subscription);
           if (d.rewardsAccount) setRewardsAccount(d.rewardsAccount);
@@ -2249,16 +2241,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const rejectTenantConnectionRequest = async (id: string) => {
+  const rejectTenantConnectionRequest = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    const previousList = tenantConnectionRequests;
     setTenantConnectionRequests(prev => {
       const updated = prev.map(r => r.id === id ? { ...r, status: 'REJECTED' as const } : r);
       try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
       return updated;
     });
-    addNotification('Request Declined', 'The tenant connection request has been declined.', 'SYSTEM');
     try {
       const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
-      await fetch('/api/tenant-connections', {
+      const res = await fetch('/api/tenant-connections', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -2266,24 +2258,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         },
         body: JSON.stringify({ id, status: 'REJECTED' })
       });
-    } catch (e) {}
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setTenantConnectionRequests(previousList);
+        try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(previousList)); } catch {}
+        const errMsg = data?.error || 'Failed to decline connection request.';
+        addNotification('Decline Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
+      addNotification('Request Declined', 'The tenant connection request has been declined and saved.', 'SYSTEM');
+      broadcastSync('CONNECTION_REQUEST_REJECTED', { id });
+      await loadDatabaseData(undefined, true);
+      return { success: true };
+    } catch (e: any) {
+      setTenantConnectionRequests(previousList);
+      try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(previousList)); } catch {}
+      return { success: false, error: e?.message || 'Network error declining request.' };
+    }
   };
 
-  const requestTenantMoveOut = async (requestId: string, details: { moveOutDate: string; moveOutReason: string }) => {
-    setTenantConnectionRequests(prev => {
-      const updated = prev.map(r => r.id === requestId ? {
-        ...r,
-        status: 'MOVE_OUT_PENDING' as const,
-        moveOutDate: details.moveOutDate,
-        moveOutReason: details.moveOutReason
-      } : r);
-      try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
-      return updated;
-    });
-    addNotification('Move-Out Requested', 'Move-out inspection & deposit settlement requested. Awaiting owner verification.', 'RENT');
+  const requestTenantMoveOut = async (requestId: string, details: { moveOutDate: string; moveOutReason: string }): Promise<{ success: boolean; error?: string }> => {
+    const previousList = tenantConnectionRequests;
     try {
       const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
-      await fetch('/api/tenant-connections', {
+      const res = await fetch('/api/tenant-connections', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -2296,16 +2294,40 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           moveOutReason: details.moveOutReason
         })
       });
-    } catch (e) {}
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        const errMsg = data?.error || 'Could not submit move-out request.';
+        addNotification('Move-Out Failed', errMsg, 'RENT');
+        return { success: false, error: errMsg };
+      }
+      if (data.data) {
+        setTenantConnectionRequests(prev => {
+          const updated = [data.data, ...prev.filter(r => r.id !== requestId && r.id !== data.data.id)];
+          try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
+          return updated;
+        });
+      }
+      addNotification('Move-Out Requested', 'Move-out inspection & deposit settlement requested. Awaiting owner approval.', 'RENT');
+      broadcastSync('MOVE_OUT_REQUESTED', { requestId: data.data?.id || requestId });
+      await loadDatabaseData(undefined, true);
+      return { success: true };
+    } catch (e: any) {
+      setTenantConnectionRequests(previousList);
+      const errMsg = e?.message || 'Network error submitting move-out request.';
+      addNotification('Move-Out Failed', errMsg, 'RENT');
+      return { success: false, error: errMsg };
+    }
   };
 
-  const verifyAndSettleMoveOut = async (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number }) => {
+  const verifyAndSettleMoveOut = async (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number }): Promise<{ success: boolean; error?: string }> => {
     const req = tenantConnectionRequests.find(r => r.id === requestId);
-    if (!req) return;
+    if (!req) return { success: false, error: 'Move-out request not found.' };
 
     const today = new Date().toISOString().split('T')[0];
+    const previousTenants = tenants;
+    const previousList = tenantConnectionRequests;
 
-    // Mark as past tenant instead of deleting
+    // Optimistic state update
     setTenants(prev => prev.map(t => {
       if (t.userId === req.tenantUserId || (t.email && req.tenantEmail && t.email.toLowerCase() === req.tenantEmail.toLowerCase())) {
         return {
@@ -2329,10 +2351,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       return updated;
     });
 
-    addNotification('Move-Out Verified', `Move-out verified for ${req.tenantName}. Tenant moved to Past Residents archive.`, 'RENT');
     try {
       const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
-      await fetch('/api/tenant-connections', {
+      const res = await fetch('/api/tenant-connections', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -2341,11 +2362,69 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({
           id: requestId,
           status: 'MOVED_OUT',
+          moveOutDate: today,
           inspectionNotes: details.inspectionNotes,
           depositSettledAmount: details.depositSettledAmount ?? req.depositAmount
         })
       });
-    } catch (e) {}
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setTenants(previousTenants);
+        setTenantConnectionRequests(previousList);
+        try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(previousList)); } catch {}
+        const errMsg = data?.error || 'Failed to approve move-out request.';
+        addNotification('Move-Out Approval Failed', errMsg, 'RENT');
+        return { success: false, error: errMsg };
+      }
+
+      addNotification('Move-Out Verified', `Move-out verified for ${req.tenantName}. Tenant moved to Past Residents and bed/unit freed.`, 'RENT');
+      broadcastSync('TENANT_VACATED', { requestId, propertyId: req.propertyId });
+      await loadDatabaseData(undefined, true);
+      return { success: true };
+    } catch (e: any) {
+      setTenants(previousTenants);
+      setTenantConnectionRequests(previousList);
+      try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(previousList)); } catch {}
+      return { success: false, error: e?.message || 'Network error approving move-out.' };
+    }
+  };
+
+  const declineMoveOutRequest = async (requestId: string): Promise<{ success: boolean; error?: string }> => {
+    const previousList = tenantConnectionRequests;
+    try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const res = await fetch('/api/tenant-connections', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({
+          id: requestId,
+          status: 'APPROVED',
+          clearMoveOut: true,
+          inspectionNotes: 'Move-out request declined by property owner.'
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        const errMsg = data?.error || 'Failed to decline move-out request.';
+        addNotification('Decline Failed', errMsg, 'RENT');
+        return { success: false, error: errMsg };
+      }
+      setTenantConnectionRequests(prev => {
+        const updated = prev.map(r => r.id === requestId ? { ...r, status: 'APPROVED' as const, moveOutDate: undefined, moveOutReason: undefined } : r);
+        try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(updated)); } catch {}
+        return updated;
+      });
+      addNotification('Move-Out Declined', 'The move-out request was declined and lease remains active.', 'RENT');
+      broadcastSync('MOVE_OUT_DECLINED', { requestId });
+      await loadDatabaseData(undefined, true);
+      return { success: true };
+    } catch (e: any) {
+      setTenantConnectionRequests(previousList);
+      return { success: false, error: e?.message || 'Network error declining move-out.' };
+    }
   };
 
   const disconnectTenant = async (
@@ -3014,6 +3093,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       rejectTenantConnectionRequest,
       requestTenantMoveOut,
       verifyAndSettleMoveOut,
+      declineMoveOutRequest,
       disconnectTenant,
       delegates,
       addDelegate,
