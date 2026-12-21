@@ -4103,6 +4103,13 @@ class DatabaseEngine {
         downloadUrl: '#'
       };
 
+      const isUpi = paymentMethod.toLowerCase().includes('upi');
+      const autopayMethod: 'UPI' | 'CARD' | 'NET_BANKING' = isUpi
+        ? 'UPI'
+        : paymentMethod.toLowerCase().includes('net')
+        ? 'NET_BANKING'
+        : 'CARD';
+
       const updatedSub: OwnerSubscription = {
         id: sub ? sub.id : `sub_${Date.now()}`,
         userId: sub ? sub.userId : (userId || 'user-owner-vikram'),
@@ -4123,7 +4130,7 @@ class DatabaseEngine {
         lastPaymentTxnId: txnId,
         lastPaymentDate: startDate,
         autoRenew: true,
-        gstin: sub?.gstin || '29AAACS1928K1Z5',
+        gstin: sub?.gstin || '',
         tamperProofHash: calculateSubscriptionHash({
           userId: sub ? sub.userId : (userId || 'user-owner-vikram'),
           planId,
@@ -4134,7 +4141,10 @@ class DatabaseEngine {
         history: sub?.history ? [newInvoice, ...sub.history] : [newInvoice],
         isTrial: false,
         trialDaysRemaining: 0,
-        trialEndsAt: undefined
+        trialEndsAt: undefined,
+        autopayConnected: true,
+        autopayMethod,
+        autopayMaskedDetails: paymentMethod
       };
 
       await this.subscriptions.save(updatedSub);
@@ -4182,17 +4192,19 @@ class DatabaseEngine {
         startDate,
         endDate,
         daysRemaining: 7,
-        amount: authoritativeAmount,
+        amount: 0,
         currency: 'INR',
         maxUnits: plan.maxUnits,
         currentUnits: 1,
-        paymentMethod: params.autopayMethod === 'CARD' 
-          ? `Autopay Card: ${params.autopayMaskedDetails}` 
-          : `Autopay Bank Mandate: ${params.autopayMaskedDetails}`,
-        lastPaymentTxnId: `TXN-TRIAL-MANDATE-${Date.now()}`,
-        lastPaymentDate: startDate,
+        paymentMethod: params.autopayMaskedDetails
+          ? (params.autopayMethod === 'CARD'
+              ? `Autopay Card: ${params.autopayMaskedDetails}`
+              : `Autopay UPI / Mandate: ${params.autopayMaskedDetails}`)
+          : 'No Payment Method Linked',
+        lastPaymentTxnId: '',
+        lastPaymentDate: '',
         autoRenew: true,
-        gstin: '29AAACS1928K1Z5',
+        gstin: '',
         tamperProofHash: calculateSubscriptionHash({
           userId: params.userId,
           planId: params.planId,
@@ -4200,26 +4212,12 @@ class DatabaseEngine {
           endDate,
           amount: authoritativeAmount
         }),
-        history: [{
-          invoiceId: `INV-TRIAL-TOKEN-${Date.now()}`,
-          date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-          amount: 0,
-          currency: 'INR',
-          planId: params.planId,
-          planName: `${plan.name} (7-Day Free Trial - ₹0 Today)`,
-          billingCycle: params.billingCycle,
-          txnId: `TXN-TRIAL-${Date.now()}`,
-          paymentMethod: params.autopayMethod === 'CARD' ? 'Card Tokenization (₹0.00 Auth)' : 'e-NACH Mandate Registration',
-          status: 'PAID',
-          taxAmount: 0,
-          gstin: '29AAACS1928K1Z5',
-          downloadUrl: '#'
-        }],
+        history: [],
         isTrial: true,
         trialDaysRemaining: 7,
         trialEndsAt: endDate,
         canCancelBefore: endDate,
-        autopayConnected: true,
+        autopayConnected: Boolean(params.autopayMaskedDetails),
         autopayMethod: params.autopayMethod,
         autopayMaskedDetails: params.autopayMaskedDetails,
         firstChargeAmount: authoritativeAmount,

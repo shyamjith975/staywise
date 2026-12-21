@@ -128,8 +128,8 @@ export default function TenantSettingsView() {
       setPasswordStatus({ message: 'Please enter your current password.', isError: true });
       return;
     }
-    if (newPassword.length < 6) {
-      setPasswordStatus({ message: 'New password must be at least 6 characters.', isError: true });
+    if (newPassword.length < 8) {
+      setPasswordStatus({ message: 'New password must be at least 8 characters with uppercase, lowercase, number, and special character.', isError: true });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -145,7 +145,8 @@ export default function TenantSettingsView() {
         body: JSON.stringify({
           email: currentUser.email,
           currentPassword,
-          newPassword
+          newPassword,
+          confirmPassword
         })
       });
       const data = await res.json();

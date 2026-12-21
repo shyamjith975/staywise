@@ -168,8 +168,8 @@ export default function EstateSettingsView() {
       setPasswordStatus({ message: 'Please enter your current password.', isError: true });
       return;
     }
-    if (!newPasswordInput || newPasswordInput.length < 6) {
-      setPasswordStatus({ message: 'New password must be at least 6 characters.', isError: true });
+    if (!newPasswordInput || newPasswordInput.length < 8) {
+      setPasswordStatus({ message: 'New password must be at least 8 characters with uppercase, lowercase, number, and special character.', isError: true });
       return;
     }
     if (newPasswordInput !== confirmPasswordInput) {
@@ -186,7 +186,8 @@ export default function EstateSettingsView() {
         body: JSON.stringify({
           email: currentUser.email,
           currentPassword: currentPasswordInput,
-          newPassword: newPasswordInput
+          newPassword: newPasswordInput,
+          confirmPassword: confirmPasswordInput
         })
       });
       const data = await res.json();
@@ -391,47 +392,103 @@ export default function EstateSettingsView() {
 
           {/* 2-Column Plan Details & Quota Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* Card 1: Subscription Financials */}
-            <div className="organic-card p-5 space-y-3.5 border border-[#D2DDD7] bg-white rounded-3xl">
-              <div className="flex items-center justify-between pb-2 border-b border-[#D1D5DB]">
-                <div className="flex items-center gap-2">
-                  <div className="h-8 w-8 rounded-xl bg-[#E8F0EC] text-[#171717] flex items-center justify-center">
-                    <DollarSign className="h-4 w-4" />
+            {/* Card 1: Subscription Financials (Clean on 7-Day Free Trial; Full Details After Payment) */}
+            {(() => {
+              const isFreeTrial = Boolean(
+                subscription?.isTrial ||
+                subscription?.status === 'TRIAL' ||
+                (subscription?.planId as string) === 'trial'
+              );
+              const isPaidActive = Boolean(
+                subscription &&
+                !isFreeTrial &&
+                subscription.status === 'ACTIVE' &&
+                Number(subscription.amount) > 0 &&
+                subscription.lastPaymentTxnId &&
+                !String(subscription.lastPaymentTxnId).startsWith('TXN-TRIAL-')
+              );
+              return (
+                <div className="organic-card p-5 space-y-3.5 border border-[#D2DDD7] bg-white rounded-3xl">
+                  <div className="flex items-center justify-between pb-2 border-b border-[#D1D5DB]">
+                    <div className="flex items-center gap-2">
+                      <div className="h-8 w-8 rounded-xl bg-[#E8F0EC] text-[#171717] flex items-center justify-center">
+                        <DollarSign className="h-4 w-4" />
+                      </div>
+                      <h4 className="font-extrabold text-sm text-[#171717]">Subscription Billing</h4>
+                    </div>
+                    <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                      isPaidActive
+                        ? 'text-[#06110c] bg-[#E8F0EC] border-[#D2DDD7]'
+                        : 'text-amber-800 bg-amber-50 border-amber-200'
+                    }`}>
+                      {isPaidActive ? 'Cleared' : '7-Day Free Trial'}
+                    </span>
                   </div>
-                  <h4 className="font-extrabold text-sm text-[#171717]">Subscription Billing</h4>
-                </div>
-                <span className="text-[11px] font-bold text-[#06110c] bg-[#E8F0EC] px-2.5 py-0.5 rounded-full border border-[#D2DDD7]">
-                  Cleared
-                </span>
-              </div>
 
-              <div className="space-y-2.5 text-xs">
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Annual Invoiced Fee:</span>
-                  <span className="font-black text-[#171717] text-sm font-tabular">
-                    ₹{(subscription?.amount ?? 79990).toLocaleString('en-IN')}
-                  </span>
+                  {isPaidActive ? (
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex justify-between items-center text-[#546E7A]">
+                        <span>{subscription?.billingCycle === 'monthly' ? 'Monthly' : 'Annual'} Invoiced Fee:</span>
+                        <span className="font-black text-[#171717] text-sm font-tabular">
+                          ₹{(subscription?.amount ?? 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center text-[#546E7A]">
+                        <span>GST Applicable (18%):</span>
+                        <span className="font-bold text-[#171717] font-tabular">
+                          Included (₹{Math.round(((subscription?.amount ?? 0) * 0.18) / 1.18).toLocaleString('en-IN')})
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-[#546E7A]">
+                        <span className="shrink-0">Active Payment Method:</span>
+                        <span className="font-bold text-[#171717] text-right truncate">
+                          {subscription?.paymentMethod || 'Paid Online'}
+                        </span>
+                      </div>
+                      {subscription?.gstin && (
+                        <div className="flex justify-between items-center text-[#546E7A]">
+                          <span>Billing Entity GSTIN:</span>
+                          <span className="font-mono text-[#171717] font-bold">{subscription.gstin}</span>
+                        </div>
+                      )}
+                      {subscription?.lastPaymentTxnId && (
+                        <div className="flex justify-between items-center gap-2 text-[#546E7A]">
+                          <span className="shrink-0">Last Cleared Txn:</span>
+                          <span className="font-mono text-[10px] text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] font-bold truncate">
+                            {subscription.lastPaymentTxnId}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3 text-xs">
+                      <div className="p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] text-[11px] text-[#546E7A]">
+                        No billing charges yet — billing details, GST, and auto-debit Card/UPI info appear after payment.
+                      </div>
+                      <div className="flex justify-between items-center text-[#546E7A]">
+                        <span>Amount Billed Today:</span>
+                        <span className="font-black text-emerald-800 text-sm font-tabular">₹0</span>
+                      </div>
+                      <div className="flex justify-between items-center text-[#546E7A]">
+                        <span>Auto-Debit (Card / UPI):</span>
+                        <span className="font-bold text-[#171717]">
+                          {subscription?.autopayConnected && subscription?.autopayMaskedDetails
+                            ? `${subscription.autopayMethod || 'Mandate'}: ${subscription.autopayMaskedDetails}`
+                            : 'Not Connected'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsUpgradeModalOpen(true)}
+                        className="w-full py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Make Payment / Choose Paid Plan
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>GST Applicable (18%):</span>
-                  <span className="font-bold text-[#171717] font-tabular">Included (₹{Math.round(((subscription?.amount ?? 79990) * 0.18) / 1.18).toLocaleString('en-IN')})</span>
-                </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Active Payment Method:</span>
-                  <span className="font-bold text-[#171717]">{subscription?.paymentMethod || 'Autopay Card: Visa/Mastercard ending in •••• 9842'}</span>
-                </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Billing Entity GSTIN:</span>
-                  <span className="font-mono text-[#171717] font-bold">{subscription?.gstin || '29AAACS1928K1Z5'}</span>
-                </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Last Cleared Txn:</span>
-                  <span className="font-mono text-[11px] text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] font-bold">
-                    {subscription?.lastPaymentTxnId || 'TXN-TRIAL-MANDATE-1791103833091'}
-                  </span>
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Card 2: Quota & Capacity Usage — Connected to Real Database */}
             <div className="organic-card p-5 space-y-3.5 border border-[#D2DDD7] bg-white rounded-3xl">

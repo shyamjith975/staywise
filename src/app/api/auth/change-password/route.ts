@@ -5,7 +5,7 @@ import { validatePassword } from '../../../../lib/validation';
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.json();
-    const { email, currentPassword, newPassword } = rawBody;
+    const { email, currentPassword, newPassword, confirmPassword } = rawBody;
 
     if (!email || typeof email !== 'string') {
       return NextResponse.json(
@@ -17,6 +17,13 @@ export async function POST(req: NextRequest) {
     if (!currentPassword || typeof currentPassword !== 'string') {
       return NextResponse.json(
         { success: false, error: 'Current password is required.' },
+        { status: 400 }
+      );
+    }
+
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      return NextResponse.json(
+        { success: false, error: 'New password and confirm password do not match.' },
         { status: 400 }
       );
     }

@@ -805,6 +805,29 @@ export default function AddPropertyModal() {
       'SYSTEM'
     );
 
+    // Check mandatory owner compliance (Owner eKYC + Payout Bank Account) after adding a property
+    try {
+      const hasBankLocal = typeof window !== 'undefined' && currentUser?.id
+        ? (() => {
+            const raw = localStorage.getItem(`staywise_owner_banks_${currentUser.id}`);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) && parsed.length > 0;
+          })()
+        : false;
+      const needsKyc = !currentUser?.ekycVerified;
+      const needsBank = !hasBankLocal;
+      if (currentUser?.role === 'owner' && (needsKyc || needsBank)) {
+        addNotification(
+          'Mandatory Setup Required',
+          `Please complete ${[needsKyc ? 'Owner eKYC (Aadhaar & PAN)' : '', needsBank ? 'Payout Bank Account setup' : ''].filter(Boolean).join(' and ')} to activate rent payouts.`,
+          'SYSTEM'
+        );
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('staywise:open-owner-setup', { detail: { needsKyc, needsBank } }));
+        }
+      }
+    } catch {}
+
     localStorage.removeItem(LOCAL_STORAGE_KEY);
     setSavedDraftInfo(null);
     setIsDraftExplicitlySaved(false);

@@ -73,6 +73,9 @@ export default function SettingsView() {
   // Subscription Upgrade Modal State
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [selectedCycle, setSelectedCycle] = useState<'annual' | 'monthly'>('annual');
+  const [checkoutMethod, setCheckoutMethod] = useState<'UPI' | 'CARD'>('UPI');
+  const [checkoutUpiId, setCheckoutUpiId] = useState('');
+  const [checkoutCardLast4, setCheckoutCardLast4] = useState('');
   const [isUpgrading, setIsUpgrading] = useState(false);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [upgradeSuccess, setUpgradeSuccess] = useState<boolean>(false);
@@ -309,6 +312,7 @@ export default function SettingsView() {
   // Security Password State
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [passwordStatus, setPasswordStatus] = useState<{ message: string; isError: boolean } | null>(null);
 
@@ -317,8 +321,12 @@ export default function SettingsView() {
       setPasswordStatus({ message: 'Please enter your current password.', isError: true });
       return;
     }
-    if (!newPasswordInput || newPasswordInput.length < 6) {
-      setPasswordStatus({ message: 'New password must be at least 6 characters long.', isError: true });
+    if (!newPasswordInput || newPasswordInput.length < 8) {
+      setPasswordStatus({ message: 'New password must be at least 8 characters with uppercase, lowercase, number, and special character.', isError: true });
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      setPasswordStatus({ message: 'New password and Confirm Password do not match.', isError: true });
       return;
     }
     setPasswordLoading(true);
@@ -330,7 +338,8 @@ export default function SettingsView() {
         body: JSON.stringify({
           email: currentUser.email,
           currentPassword: currentPasswordInput,
-          newPassword: newPasswordInput
+          newPassword: newPasswordInput,
+          confirmPassword: confirmPasswordInput
         })
       });
       const data = await res.json();
@@ -340,6 +349,7 @@ export default function SettingsView() {
         setPasswordStatus({ message: 'Password updated and encrypted in SHA-256 format.', isError: false });
         setCurrentPasswordInput('');
         setNewPasswordInput('');
+        setConfirmPasswordInput('');
         addNotification('Password Updated', 'Your security password was successfully updated and hashed with SHA-256.', 'SYSTEM');
       }
     } catch (e: any) {
@@ -350,10 +360,23 @@ export default function SettingsView() {
   };
 
   const handleUpgradeTier = async (planId: 'starter' | 'growth_pro' | 'enterprise') => {
-    setIsUpgrading(true);
     setUpgradeError(null);
+    if (checkoutMethod === 'UPI' && checkoutUpiId.trim() && !checkoutUpiId.includes('@')) {
+      setUpgradeError('Please enter a valid UPI ID (e.g. name@okaxis) or leave blank to use default UPI Autopay.');
+      return;
+    }
+    if (checkoutMethod === 'CARD' && checkoutCardLast4.trim() && checkoutCardLast4.replace(/\D/g, '').length < 4) {
+      setUpgradeError('Please enter the last 4 digits of your card.');
+      return;
+    }
+    const methodLabel =
+      checkoutMethod === 'UPI'
+        ? `UPI Auto-Debit: ${checkoutUpiId.trim() || upiId || 'verified@upi'}`
+        : `Autopay Card: •••• ${checkoutCardLast4.replace(/\D/g, '').slice(-4) || '4242'}`;
+
+    setIsUpgrading(true);
     try {
-      const res = await upgradeSubscription(planId, selectedCycle);
+      const res = await upgradeSubscription(planId, selectedCycle, methodLabel);
       setIsUpgrading(false);
       if (!res.success) {
         setUpgradeError(res.error || 'Failed to complete cryptographic upgrade');
@@ -568,47 +591,123 @@ export default function SettingsView() {
 
           {/* 2-Column Plan Details & Quota Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* Card 1: Subscription Financials */}
-            <div className="organic-card p-5 space-y-3.5 border border-[#D2DDD7] bg-white rounded-3xl">
-              <div className="flex items-center justify-between pb-2 border-b border-[#D1D5DB]">
-                <div className="flex items-center gap-2">
-                  <div className="h-8 w-8 rounded-xl bg-[#E8F0EC] text-[#171717] flex items-center justify-center">
-                    <DollarSign className="h-4 w-4" />
-                  </div>
-                  <h4 className="font-extrabold text-sm text-[#171717]">Subscription Billing</h4>
-                </div>
-                <span className="text-[11px] font-bold text-[#06110c] bg-[#E8F0EC] px-2.5 py-0.5 rounded-full border border-[#D2DDD7]">
-                  Cleared
-                </span>
-              </div>
+            {/* Card 1: Subscription Financials (Clean on 7-Day Free Trial; Full Billing Details After Payment) */}
+            {(() => {
+              const isFreeTrial = Boolean(
+                subscription?.isTrial ||
+                subscription?.status === 'TRIAL' ||
+                (subscription?.planId as string) === 'trial'
+              );
+              const isPaidActive = Boolean(
+                subscription &&
+                !isFreeTrial &&
+                subscription.status === 'ACTIVE' &&
+                Number(subscription.amount) > 0 &&
+                subscription.lastPaymentTxnId &&
+                !String(subscription.lastPaymentTxnId).startsWith('TXN-TRIAL-')
+              );
+              return (
+                <div className="organic-card p-5 space-y-3.5 border border-[#D2DDD7] bg-white rounded-3xl flex flex-col justify-between">
+                  <div className="space-y-3.5">
+                    <div className="flex items-center justify-between pb-2 border-b border-[#D1D5DB]">
+                      <div className="flex items-center gap-2">
+                        <div className="h-8 w-8 rounded-xl bg-[#E8F0EC] text-[#171717] flex items-center justify-center">
+                          <DollarSign className="h-4 w-4" />
+                        </div>
+                        <h4 className="font-extrabold text-sm text-[#171717]">Subscription Billing</h4>
+                      </div>
+                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        isPaidActive
+                          ? 'text-[#06110c] bg-[#E8F0EC] border-[#D2DDD7]'
+                          : 'text-amber-800 bg-amber-50 border-amber-200'
+                      }`}>
+                        {isPaidActive ? 'Cleared' : '7-Day Free Trial'}
+                      </span>
+                    </div>
 
-              <div className="space-y-2.5 text-xs">
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Annual Invoiced Fee:</span>
-                  <span className="font-black text-[#171717] text-sm font-tabular">
-                    ₹{(subscription?.amount ?? 79990).toLocaleString('en-IN')}
-                  </span>
+                    {isPaidActive ? (
+                      <div className="space-y-2.5 text-xs">
+                        <div className="flex justify-between items-center text-[#546E7A]">
+                          <span>{subscription?.billingCycle === 'monthly' ? 'Monthly' : 'Annual'} Invoiced Fee:</span>
+                          <span className="font-black text-[#171717] text-sm font-tabular">
+                            ₹{(subscription?.amount ?? 0).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-[#546E7A]">
+                          <span>GST Applicable (18%):</span>
+                          <span className="font-bold text-[#171717] font-tabular">
+                            Included (₹{Math.round(((subscription?.amount ?? 0) * 0.18) / 1.18).toLocaleString('en-IN')})
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center gap-2 text-[#546E7A]">
+                          <span className="shrink-0">Active Payment Method:</span>
+                          <span className="font-bold text-[#171717] text-right truncate">
+                            {subscription?.paymentMethod || 'Paid Online'}
+                          </span>
+                        </div>
+                        {subscription?.autopayConnected && (
+                          <div className="flex justify-between items-center gap-2 text-[#546E7A]">
+                            <span className="shrink-0">Auto-Debit ({subscription?.autopayMethod || 'Mandate'}):</span>
+                            <span className="font-bold text-emerald-800 text-right truncate">
+                              {subscription?.autopayMaskedDetails || subscription?.paymentMethod}
+                            </span>
+                          </div>
+                        )}
+                        {subscription?.gstin && (
+                          <div className="flex justify-between items-center text-[#546E7A]">
+                            <span>Billing Entity GSTIN:</span>
+                            <span className="font-mono text-[#171717] font-bold">{subscription.gstin}</span>
+                          </div>
+                        )}
+                        {subscription?.lastPaymentTxnId && (
+                          <div className="flex justify-between items-center gap-2 text-[#546E7A]">
+                            <span className="shrink-0">Last Cleared Txn:</span>
+                            <span className="font-mono text-[10px] text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] font-bold truncate">
+                              {subscription.lastPaymentTxnId}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-3 text-xs">
+                        <div className="p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-1">
+                          <div className="font-bold text-[#171717]">No billing charges yet — Free Trial active</div>
+                          <p className="text-[11px] text-[#546E7A] leading-relaxed">
+                            Your invoice, GST, transaction ID, and auto-debit details will appear here once you complete a plan payment.
+                          </p>
+                        </div>
+                        <div className="flex justify-between items-center text-[#546E7A]">
+                          <span>Amount Billed Today:</span>
+                          <span className="font-black text-emerald-800 text-sm font-tabular">₹0</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[#546E7A]">
+                          <span>Trial Ends On:</span>
+                          <span className="font-bold text-[#171717] font-tabular">
+                            {subscription?.trialEndsAt || subscription?.endDate || '—'} ({subscription?.daysRemaining ?? 7} days left)
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center gap-2 text-[#546E7A]">
+                          <span>Auto-Debit (Card / UPI):</span>
+                          <span className="font-bold text-[#171717]">
+                            {subscription?.autopayConnected && subscription?.autopayMaskedDetails
+                              ? `${subscription.autopayMethod || 'Mandate'}: ${subscription.autopayMaskedDetails} (₹0 charged)`
+                              : 'Not Connected'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsUpgradeModalOpen(true)}
+                          className="w-full py-2.5 px-4 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" />
+                          <span>Make Payment &amp; Set Up Auto-Debit (Card / UPI)</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>GST Applicable (18%):</span>
-                  <span className="font-bold text-[#171717] font-tabular">Included (₹{Math.round(((subscription?.amount ?? 79990) * 0.18) / 1.18).toLocaleString('en-IN')})</span>
-                </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Active Payment Method:</span>
-                  <span className="font-bold text-[#171717]">{subscription?.paymentMethod || 'Autopay Card: Visa/Mastercard ending in •••• 9842'}</span>
-                </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Billing Entity GSTIN:</span>
-                  <span className="font-mono text-[#171717] font-bold">{subscription?.gstin || '29AAACS1928K1Z5'}</span>
-                </div>
-                <div className="flex justify-between items-center text-[#546E7A]">
-                  <span>Last Cleared Txn:</span>
-                  <span className="font-mono text-[11px] text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] font-bold">
-                    {subscription?.lastPaymentTxnId || 'TXN-TRIAL-MANDATE-1791103833091'}
-                  </span>
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Card 2: Quota & Capacity Usage — Connected to SQLite Database */}
             <div className="organic-card p-5 space-y-3.5 border border-[#D2DDD7] bg-white rounded-3xl">
@@ -1213,7 +1312,17 @@ This is a computer-generated tax invoice verified by digital certificate.
 
       {/* TAB 4: Payout Escrow & UPI */}
       {activeTab === 'BANKING' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="space-y-4">
+          {(!bankAccount.trim() || !ifsc.trim()) && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <span className="font-black block">Mandatory Setup Required After Adding a Property</span>
+                <span>Connect your payout bank account (Account Number &amp; IFSC) and save settings to receive rent &amp; escrow settlements.</span>
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="organic-card p-6 space-y-4">
             <div>
               <h3 className="text-base font-extrabold text-[#171717]">Primary Escrow Payout Bank Account</h3>
@@ -1310,6 +1419,7 @@ This is a computer-generated tax invoice verified by digital certificate.
             >
               Run Penny-Drop Re-Verification
             </button>
+          </div>
           </div>
         </div>
       )}
@@ -1510,11 +1620,28 @@ This is a computer-generated tax invoice verified by digital certificate.
                 <label className="block text-[#171717] font-semibold mb-1">New Password</label>
                 <input
                   type="password"
-                  placeholder="Enter strong new password (min 6 chars)"
+                  placeholder="Min 8 chars (A-Z, a-z, 0-9, symbol)"
                   value={newPasswordInput}
                   onChange={(e) => setNewPasswordInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white text-[#171717] focus:outline-none focus:ring-1 focus:ring-[#06110c]"
                 />
+              </div>
+              <div>
+                <label className="block text-[#171717] font-semibold mb-1">Confirm New Password</label>
+                <input
+                  type="password"
+                  placeholder="Re-enter new password"
+                  value={confirmPasswordInput}
+                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-xl border bg-white text-[#171717] focus:outline-none focus:ring-1 ${
+                    confirmPasswordInput && confirmPasswordInput !== newPasswordInput
+                      ? 'border-rose-400 focus:ring-rose-500'
+                      : 'border-[#D2DDD7] focus:ring-[#06110c]'
+                  }`}
+                />
+                {confirmPasswordInput && confirmPasswordInput !== newPasswordInput && (
+                  <p className="text-[11px] font-bold text-rose-600 mt-1">Passwords do not match.</p>
+                )}
               </div>
             </div>
 
@@ -1601,6 +1728,59 @@ This is a computer-generated tax invoice verified by digital certificate.
                   <span>Plan upgraded and cryptographically verified! Refreshing workspace...</span>
                 </div>
               )}
+
+              {/* Auto-Debit Payment Method Selection (UPI / Card) */}
+              <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-3 text-xs">
+                <div className="font-extrabold text-[#171717]">Select Payment &amp; Auto-Debit Method</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutMethod('UPI')}
+                    className={`py-2 px-3 rounded-xl border font-bold transition cursor-pointer ${
+                      checkoutMethod === 'UPI'
+                        ? 'bg-[#06110c] text-white border-[#06110c]'
+                        : 'bg-white text-[#171717] border-[#D2DDD7] hover:bg-[#E8F0EC]'
+                    }`}
+                  >
+                    UPI Auto-Debit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutMethod('CARD')}
+                    className={`py-2 px-3 rounded-xl border font-bold transition cursor-pointer ${
+                      checkoutMethod === 'CARD'
+                        ? 'bg-[#06110c] text-white border-[#06110c]'
+                        : 'bg-white text-[#171717] border-[#D2DDD7] hover:bg-[#E8F0EC]'
+                    }`}
+                  >
+                    Card Auto-Debit
+                  </button>
+                </div>
+                {checkoutMethod === 'UPI' ? (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#546E7A] mb-1">UPI ID for Auto-Debit</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. name@okaxis"
+                      value={checkoutUpiId}
+                      onChange={(e) => setCheckoutUpiId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-mono text-xs text-[#171717]"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#546E7A] mb-1">Card Last 4 Digits (Auto-Debit Label)</label>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      placeholder="e.g. 4242"
+                      value={checkoutCardLast4}
+                      onChange={(e) => setCheckoutCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-mono text-xs text-[#171717]"
+                    />
+                  </div>
+                )}
+              </div>
 
               {/* 3 Tier Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

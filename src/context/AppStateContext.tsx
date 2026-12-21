@@ -151,6 +151,9 @@ export interface DemoCredential {
   title: string;
   description: string;
   twoFactorEnabled?: boolean;
+  ekycVerified?: boolean;
+  aadhaarNumber?: string;
+  panNumber?: string;
 }
 
 export const DEMO_CREDENTIALS: Record<UserRole, DemoCredential> = {

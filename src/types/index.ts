@@ -688,7 +688,7 @@ export interface OwnerSubscription {
   trialEndsAt?: string;
   canCancelBefore?: string;
   autopayConnected?: boolean;
-  autopayMethod?: 'CARD' | 'BANK_MANDATE';
+  autopayMethod?: 'CARD' | 'BANK_MANDATE' | 'UPI' | 'NET_BANKING';
   autopayMaskedDetails?: string;
   firstChargeAmount?: number;
   firstChargeDate?: string;

@@ -260,7 +260,7 @@ export default function OwnerDashboard() {
   // Heatmap & Property Filter
   const [heatmapFilter, setHeatmapFilter] = useState<'ALL' | 'HIGH_YIELD' | 'STABLE' | 'NEEDS_ATTENTION' | 'VACANT'>('ALL');
 
-  // Bank Accounts State (Persisted & Scoped per user)
+  // Bank Accounts State (Persisted & Scoped per user + synced with SQLite /api/settings)
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => {
     if (typeof window !== 'undefined' && currentUser?.id) {
       try {
@@ -270,6 +270,118 @@ export default function OwnerDashboard() {
     }
     return [];
   });
+  const [ownerKycVerified, setOwnerKycVerified] = useState<boolean>(Boolean(currentUser?.ekycVerified));
+  const [isOwnerKycModalOpen, setIsOwnerKycModalOpen] = useState(false);
+  const [ownerAadhaarInput, setOwnerAadhaarInput] = useState('');
+  const [ownerPanInput, setOwnerPanInput] = useState('');
+  const [ownerKycLoading, setOwnerKycLoading] = useState(false);
+  const [ownerKycError, setOwnerKycError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentUser?.ekycVerified) setOwnerKycVerified(true);
+  }, [currentUser?.ekycVerified]);
+
+  // Sync saved bank account from SQLite /api/settings
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    fetch(`/api/settings?userId=${encodeURIComponent(currentUser.id)}`)
+      .then(r => r.json())
+      .then(json => {
+        const s = json?.data;
+        if (s?.bankAccount && s?.ifsc) {
+          setBankAccounts(prev => {
+            if (prev.length > 0) return prev;
+            const synced: BankAccount = {
+              id: `bank-db-${currentUser.id}`,
+              bankName: s.bankName || 'Primary Bank Account',
+              accountNumber: `•••• •••• ${String(s.bankAccount).slice(-4)}`,
+              ifsc: String(s.ifsc).toUpperCase(),
+              holderName: s.ownerName || currentUser.name || 'Property Owner',
+              status: 'Verified',
+              isPrimary: true
+            };
+            return [synced];
+          });
+        }
+      })
+      .catch(() => {});
+  }, [currentUser?.id, currentUser?.name]);
+
+  // Listen for mandatory post-property-creation prompt
+  useEffect(() => {
+    const onOpenSetup = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (detail?.needsKyc) {
+        setIsOwnerKycModalOpen(true);
+      } else if (detail?.needsBank) {
+        setIsAddBankModalOpen(true);
+      }
+    };
+    window.addEventListener('staywise:open-owner-setup', onOpenSetup);
+    return () => window.removeEventListener('staywise:open-owner-setup', onOpenSetup);
+  }, []);
+
+  const handleOwnerKycSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOwnerKycError(null);
+    const cleanAadhaar = ownerAadhaarInput.replace(/[\s-]/g, '').trim();
+    const cleanPan = ownerPanInput.trim().toUpperCase();
+    if (!/^\d{12}$/.test(cleanAadhaar)) {
+      setOwnerKycError('Please enter a valid 12-digit Aadhaar number.');
+      return;
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      setOwnerKycError('Please enter a valid 10-character PAN (e.g. ABCDE1234F).');
+      return;
+    }
+    setOwnerKycLoading(true);
+    try {
+      const tok = typeof window !== 'undefined' ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')) : null;
+      const res = await fetch('/api/auth/ekyc', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {})
+        },
+        body: JSON.stringify({
+          userId: currentUser?.id,
+          email: currentUser?.email,
+          aadhaarNumber: cleanAadhaar,
+          panNumber: cleanPan
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        if (json.code === 'DUPLICATE_KYC' && json.ekycVerified) {
+          setOwnerKycVerified(true);
+          setIsOwnerKycModalOpen(false);
+          return;
+        }
+        setOwnerKycError(json.error || 'Owner eKYC verification failed.');
+        return;
+      }
+      setOwnerKycVerified(true);
+      try {
+        const stored = sessionStorage.getItem('staywise_current_user') || localStorage.getItem('staywise_current_user');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          const updated = { ...parsed, ekycVerified: true, aadhaarNumber: cleanAadhaar, panNumber: cleanPan };
+          sessionStorage.setItem('staywise_current_user', JSON.stringify(updated));
+          localStorage.setItem('staywise_current_user', JSON.stringify(updated));
+        }
+      } catch {}
+      addNotification('Owner KYC Verified', 'Your Aadhaar & PAN identity verification is complete.', 'SYSTEM');
+      setIsOwnerKycModalOpen(false);
+      // If bank account is still missing, chain straight into bank setup!
+      if (bankAccounts.length === 0) {
+        setIsAddBankModalOpen(true);
+      }
+    } catch (err: any) {
+      setOwnerKycError(err?.message || 'Network error while verifying KYC.');
+    } finally {
+      setOwnerKycLoading(false);
+    }
+  };
 
   // Document Vault State (Persisted & Scoped per user)
   const [documents, setDocuments] = useState<StoredDocument[]>(() => {
@@ -817,6 +929,76 @@ export default function OwnerDashboard() {
             <span className="text-[11px] text-[#546E7A] hidden sm:inline">
               Days remaining: <b className="text-[#171717] font-mono">{subscription?.daysRemaining ?? 30} days</b>
             </span>
+          </div>
+        )}
+
+        {/* Mandatory Compliance Banner: Owner eKYC & Bank Account Setup After Adding a Property */}
+        {ownerProperties.length > 0 && (!ownerKycVerified || bankAccounts.length === 0) && activeRole === 'owner' && (
+          <div className="p-4 sm:p-5 rounded-3xl bg-amber-50 border-2 border-amber-300 shadow-sm space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-black text-amber-950">
+                    Mandatory Owner Setup Required
+                  </h3>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    You have registered {ownerProperties.length} {ownerProperties.length === 1 ? 'property' : 'properties'}. Complete both steps below to activate rent collection, escrow settlements, and payouts.
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-amber-200/80 text-amber-950 text-[10px] font-black uppercase shrink-0 self-start sm:self-auto">
+                {[ownerKycVerified, bankAccounts.length > 0].filter(Boolean).length} / 2 Completed
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                ownerKycVerified ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-amber-200'
+              }`}>
+                <div className="min-w-0">
+                  <div className="font-extrabold text-[#171717] flex items-center gap-1.5">
+                    {ownerKycVerified ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />}
+                    <span>1. Owner eKYC (Aadhaar &amp; PAN)</span>
+                  </div>
+                  <p className="text-[10px] text-[#546E7A] mt-0.5">
+                    {ownerKycVerified ? 'Identity verified in database' : 'Mandatory identity verification for property owners'}
+                  </p>
+                </div>
+                {!ownerKycVerified && (
+                  <button
+                    type="button"
+                    onClick={() => { setOwnerKycError(null); setIsOwnerKycModalOpen(true); }}
+                    className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                  >
+                    Verify KYC
+                  </button>
+                )}
+              </div>
+
+              <div className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                bankAccounts.length > 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-amber-200'
+              }`}>
+                <div className="min-w-0">
+                  <div className="font-extrabold text-[#171717] flex items-center gap-1.5">
+                    {bankAccounts.length > 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <Landmark className="h-4 w-4 text-amber-600 shrink-0" />}
+                    <span>2. Payout Bank Account</span>
+                  </div>
+                  <p className="text-[10px] text-[#546E7A] mt-0.5">
+                    {bankAccounts.length > 0 ? `${bankAccounts.length} verified account connected` : 'Required to receive rent & deposit payouts'}
+                  </p>
+                </div>
+                {bankAccounts.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setBankStep('details'); setIsAddBankModalOpen(true); }}
+                    className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                  >
+                    Connect Bank
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -2329,6 +2511,18 @@ Digitally stamped and compliant with Indian Tenancy Acts & Section 24.`
                 if (typeof window !== 'undefined') {
                   localStorage.setItem(`staywise_owner_banks_${currentUser?.id || 'demo'}`, JSON.stringify(updated));
                 }
+                // Persist bank account to SQLite /api/settings so SettingsView & compliance checks stay synced
+                fetch('/api/settings', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userId: currentUser?.id,
+                    ownerName: newBank.holderName || currentUser?.name || 'Property Owner',
+                    bankName: newBank.bankName,
+                    bankAccount: newBank.accountNumber,
+                    ifsc: (newBank.ifsc || 'HDFC0001234').toUpperCase()
+                  })
+                }).catch(() => {});
                 addNotification('Bank Account Verified', `${newBank.bankName} account verified via penny-drop and Bank OTP.`, 'SYSTEM');
                 setNewBank({
                   bankName: 'ICICI Bank',
@@ -2655,6 +2849,76 @@ Digitally stamped and compliant with Indian Tenancy Acts & Section 24.`
 
               <button type="submit" className="w-full py-2.5 rounded-full bg-[#06110c] text-white text-xs font-black hover:bg-[#06110c] transition shadow-xs cursor-pointer">
                 Authorize Delegate
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Owner eKYC Verification Modal */}
+      {isOwnerKycModalOpen && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setIsOwnerKycModalOpen(false); }}
+          className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-white rounded-3xl border border-[#D2DDD7] shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E0E0E0] pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-[#171717]">Owner eKYC Verification</h3>
+                  <p className="text-[11px] text-[#666666]">Mandatory Aadhaar &amp; PAN verification for property owners</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsOwnerKycModalOpen(false)}
+                className="h-8 w-8 rounded-full hover:bg-[#E8F0EC] flex items-center justify-center text-[#666666] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {ownerKycError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{ownerKycError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleOwnerKycSubmit} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-bold text-[#171717] mb-1">12-Digit Aadhaar Number <span className="text-rose-600">*</span></label>
+                <input
+                  type="text"
+                  maxLength={14}
+                  placeholder="e.g. 1234 5678 9012"
+                  value={ownerAadhaarInput}
+                  onChange={(e) => setOwnerAadhaarInput(e.target.value.replace(/[^\d\s]/g, ''))}
+                  className="w-full h-10 px-3.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] font-mono text-[#171717] focus:outline-none focus:border-[#06110c]"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-[#171717] mb-1">10-Character PAN Number <span className="text-rose-600">*</span></label>
+                <input
+                  type="text"
+                  maxLength={10}
+                  placeholder="e.g. ABCDE1234F"
+                  value={ownerPanInput}
+                  onChange={(e) => setOwnerPanInput(e.target.value.toUpperCase())}
+                  className="w-full h-10 px-3.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] font-mono text-[#171717] focus:outline-none focus:border-[#06110c]"
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={ownerKycLoading}
+                className="w-full py-3 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition cursor-pointer disabled:opacity-60"
+              >
+                {ownerKycLoading ? 'Verifying with Database...' : 'Verify Owner eKYC'}
               </button>
             </form>
           </div>
