@@ -1992,6 +1992,39 @@ class DatabaseEngine {
     create: async (payload: Omit<Property, 'id'> & { id?: string; ownerId?: string }): Promise<Property> => {
       const id = payload.id || generatePropertyId();
       const createdAt = new Date().toISOString();
+      const isPgCreateType = (() => {
+        const l = String(payload.type || '').toLowerCase();
+        return l.includes('pg') || l.includes('hostel') || l.includes('co-living') || l.includes('coliving') || l.includes('dorm') || l.includes('student housing') || l.includes('working-professional');
+      })();
+      const bedsForSharingCreate = (s?: string) => {
+        if (!s) return 2;
+        const m = String(s).match(/(\d+)/);
+        if (m) return Math.min(8, Math.max(1, parseInt(m[1], 10)));
+        if (String(s).toLowerCase().includes('single')) return 1;
+        if (String(s).toLowerCase().includes('triple')) return 3;
+        if (String(s).toLowerCase().includes('quad')) return 4;
+        return 2;
+      };
+      const createRoomConfigs = (isPgCreateType && Array.isArray((payload as any).pgRoomsConfig) && (payload as any).pgRoomsConfig.length > 0)
+        ? (payload as any).pgRoomsConfig
+        : null;
+      const derivedPgTotalBeds = createRoomConfigs
+        ? createRoomConfigs.reduce((sum: number, rc: any) => sum + bedsForSharingCreate(rc.sharingType), 0)
+        : 0;
+      const derivedPgTotalRent = createRoomConfigs
+        ? createRoomConfigs.reduce((sum: number, rc: any) => {
+            const beds = bedsForSharingCreate(rc.sharingType);
+            const rent = Math.max(0, Number(rc.rentPerBed) || 0);
+            return sum + beds * rent;
+          }, 0)
+        : 0;
+      const finalTotalUnits = createRoomConfigs && derivedPgTotalBeds > 0
+        ? derivedPgTotalBeds
+        : Math.max(1, Number(sb(payload.totalUnits, 1)) || 1);
+      const finalExpectedRent = createRoomConfigs && derivedPgTotalRent > 0
+        ? derivedPgTotalRent
+        : Number(sb(payload.expectedMonthlyRent, 25000)) || 25000;
+
       const insert = this.sqlite.prepare(`
         INSERT OR REPLACE INTO properties (
           id, owner_id, name, type, portfolio, address, city, state, pincode,
@@ -2012,11 +2045,11 @@ class DatabaseEngine {
         payload.city,
         payload.state,
         payload.pincode,
-        sb(payload.totalUnits, 1),
+        finalTotalUnits,
         sb(payload.occupiedUnits, 0),
-        sb(payload.expectedMonthlyRent, 25000),
+        finalExpectedRent,
         sb(payload.collectedRent, 0),
-        sb(payload.pendingRent, payload.expectedMonthlyRent || 0),
+        sb(payload.pendingRent, finalExpectedRent || 0),
         payload.imageUrl || '/images/properties/beach-road.jpg',
         payload.status || 'VACANT',
         sb(payload.healthScore, 90),
@@ -2031,8 +2064,8 @@ class DatabaseEngine {
         createdAt
       );
 
-      const unitCount = Math.max(1, payload.totalUnits || 1);
-      const rentPerUnit = Math.round((payload.expectedMonthlyRent || 25000) / unitCount);
+      const unitCount = Math.max(1, finalTotalUnits);
+      const rentPerUnit = Math.round((finalExpectedRent || 25000) / unitCount);
       
       const unitsToCreate = (Array.isArray(payload.units) && payload.units.length > 0)
         ? payload.units
@@ -2208,7 +2241,124 @@ class DatabaseEngine {
       const existing = await this.properties.findById(id);
       if (!existing) return null;
 
-      const merged = { ...existing, ...updates };
+      const isPgProp = (() => {
+        const l = String(updates.type || existing.type || '').toLowerCase();
+        return l.includes('pg') || l.includes('hostel') || l.includes('co-living') || l.includes('coliving') || l.includes('dorm') || l.includes('student housing') || l.includes('working-professional');
+      })();
+      const bedsPerSharing = (s?: string) => {
+        if (!s) return 2;
+        const m = String(s).match(/(\d+)/);
+        if (m) return Math.min(8, Math.max(1, parseInt(m[1], 10)));
+        if (String(s).toLowerCase().includes('single')) return 1;
+        if (String(s).toLowerCase().includes('triple')) return 3;
+        if (String(s).toLowerCase().includes('quad')) return 4;
+        return 2;
+      };
+
+      const incomingRooms = (isPgProp && Array.isArray((updates as any).pgRoomsConfig) && (updates as any).pgRoomsConfig.length > 0)
+        ? (updates as any).pgRoomsConfig
+        : null;
+
+      let computedTotalUnits = updates.totalUnits ?? existing.totalUnits;
+      let computedExpectedRent = updates.expectedMonthlyRent ?? existing.expectedMonthlyRent;
+
+      if (incomingRooms) {
+        let totalBedsSum = 0;
+        let totalRentSum = 0;
+
+        // Snapshot existing rooms & beds to preserve occupied bed tenant assignments
+        const existingRooms = this.sqlite.prepare('SELECT id, room_number FROM pg_rooms WHERE property_id = ?').all(id) as any[];
+        const existingRoomByNum = new Map(existingRooms.map(r => [String(r.room_number).trim().toLowerCase(), r.id]));
+        const keepRoomIds = new Set<string>();
+        const keepBedIds = new Set<string>();
+
+        const upsertRoom = this.sqlite.prepare(`
+          INSERT OR REPLACE INTO pg_rooms (id, property_id, room_number, floor, sharing_type, room_rent_total, electricity_split_method, submeter_reading)
+          VALUES (?, ?, ?, ?, ?, ?, COALESCE((SELECT electricity_split_method FROM pg_rooms WHERE id = ?), 'Submeter'), COALESCE((SELECT submeter_reading FROM pg_rooms WHERE id = ?), 0))
+        `);
+        const upsertBed = this.sqlite.prepare(`
+          INSERT INTO pg_beds (
+            id, bed_code, room_id, room_number, floor, sharing_type, status,
+            monthly_rent, deposit, ac, attached_bath, food_included, wifi_included, laundry_included
+          ) VALUES (?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?, ?, 1, 1)
+          ON CONFLICT(id) DO UPDATE SET
+            bed_code = excluded.bed_code,
+            room_id = excluded.room_id,
+            room_number = excluded.room_number,
+            floor = excluded.floor,
+            sharing_type = excluded.sharing_type,
+            monthly_rent = excluded.monthly_rent,
+            deposit = excluded.deposit,
+            ac = excluded.ac,
+            attached_bath = excluded.attached_bath,
+            food_included = excluded.food_included
+        `);
+
+        for (const rc of incomingRooms) {
+          const roomNum = String(rc.roomNumber || '101').trim();
+          const floor = Math.max(1, Number(rc.floor) || 1);
+          const sharingType = String(rc.sharingType || '2-Sharing');
+          const bedCount = bedsPerSharing(sharingType);
+          const rentPerBed = Math.max(0, Number(rc.rentPerBed) || 0);
+          const depositPerBed = Math.max(0, rc.depositPerBed !== undefined ? Number(rc.depositPerBed) : rentPerBed * 2);
+          const roomId = rc.id || existingRoomByNum.get(roomNum.toLowerCase()) || `pg-r-${id}-${roomNum}`;
+          keepRoomIds.add(roomId);
+
+          upsertRoom.run(roomId, id, roomNum, floor, sharingType, rentPerBed * bedCount, roomId, roomId);
+
+          totalBedsSum += bedCount;
+          totalRentSum += rentPerBed * bedCount;
+
+          const existingBedsForRoom = this.sqlite.prepare('SELECT id, bed_code FROM pg_beds WHERE room_id = ?').all(roomId) as any[];
+          const existingBedByCode = new Map(existingBedsForRoom.map(b => [String(b.bed_code || '').trim().toLowerCase(), b.id]));
+
+          for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+            const bedCode = `${roomNum}-${String.fromCharCode(65 + bIdx)}`;
+            const bedId = existingBedByCode.get(bedCode.toLowerCase()) || `bed-${id}-${bedCode.toLowerCase()}`;
+            keepBedIds.add(bedId);
+            upsertBed.run(
+              bedId,
+              bedCode,
+              roomId,
+              roomNum,
+              floor,
+              sharingType,
+              rentPerBed,
+              depositPerBed,
+              rc.ac === false ? 0 : 1,
+              rc.attachedBath === false ? 0 : 1,
+              rc.foodIncluded === false ? 0 : 1
+            );
+          }
+        }
+
+        // Remove vacant beds/rooms that were deleted in the editor (never delete occupied beds!)
+        for (const r of existingRooms) {
+          const roomBeds = this.sqlite.prepare('SELECT id, status FROM pg_beds WHERE room_id = ?').all(r.id) as any[];
+          for (const b of roomBeds) {
+            const isOccupied = String(b.status || '').toLowerCase() === 'occupied';
+            if (!keepBedIds.has(b.id) && !isOccupied) {
+              this.sqlite.prepare('DELETE FROM pg_beds WHERE id = ?').run(b.id);
+            }
+          }
+          if (!keepRoomIds.has(r.id)) {
+            const remaining = this.sqlite.prepare('SELECT COUNT(*) as c FROM pg_beds WHERE room_id = ?').get(r.id) as any;
+            if (!remaining || Number(remaining.c) === 0) {
+              this.sqlite.prepare('DELETE FROM pg_rooms WHERE id = ?').run(r.id);
+            }
+          }
+        }
+
+        if (totalBedsSum > 0) computedTotalUnits = totalBedsSum;
+        if (totalRentSum > 0) computedExpectedRent = totalRentSum;
+      }
+
+      const merged = {
+        ...existing,
+        ...updates,
+        totalUnits: computedTotalUnits,
+        expectedMonthlyRent: computedExpectedRent
+      };
       const updateStmt = this.sqlite.prepare(`
         UPDATE properties SET
           owner_id = COALESCE(?, owner_id),
@@ -2721,30 +2871,37 @@ class DatabaseEngine {
       // 3a. Sync PG bed occupancy if matching pg_rooms / pg_beds exist for this property
       let updatedPgBedsCount = 0;
       try {
-        const cleanRoomNum = String(data.unitNumber || '').replace(/^room\s*/i, '').trim();
+        const rawUnit = String(data.unitNumber || '').trim();
+        const cleanRoomNum = rawUnit.replace(/^room\s*/i, '').replace(/[-/\s][a-zA-Z]$/, '').trim();
         const pgRoom = this.sqlite.prepare(
           'SELECT id, room_number FROM pg_rooms WHERE property_id = ? AND (LOWER(room_number) = LOWER(?) OR LOWER(room_number) = LOWER(?)) LIMIT 1'
-        ).get(resolvedPropertyId, data.unitNumber, cleanRoomNum) as any;
+        ).get(resolvedPropertyId, rawUnit, cleanRoomNum) as any;
 
-        if (pgRoom) {
-          const allParties = [
-            { id: tenantId, name: data.name, phone: data.phone, bedCode: data.bedCode },
-            ...newCoTenants.map((ct, idx) => ({ id: ct.id, name: ct.name, phone: ct.phone, bedCode: incomingCoTenants[idx]?.bedCode }))
-          ];
-          for (const party of allParties) {
-            let bedRow: any = null;
-            if (party.bedCode) {
-              bedRow = this.sqlite.prepare('SELECT id FROM pg_beds WHERE room_id = ? AND LOWER(bed_code) = LOWER(?) LIMIT 1').get(pgRoom.id, party.bedCode);
-            }
-            if (!bedRow) {
-              bedRow = this.sqlite.prepare("SELECT id FROM pg_beds WHERE room_id = ? AND status = 'Available' ORDER BY bed_code ASC LIMIT 1").get(pgRoom.id);
-            }
-            if (bedRow) {
-              this.sqlite.prepare(
-                "UPDATE pg_beds SET status = 'Occupied', tenant_id = ?, tenant_name = ?, tenant_phone = ? WHERE id = ?"
-              ).run(party.id, party.name, party.phone || null, bedRow.id);
-              updatedPgBedsCount++;
-            }
+        const allParties = [
+          { id: tenantId, name: data.name, phone: data.phone, bedCode: data.bedCode || rawUnit },
+          ...newCoTenants.map((ct, idx) => ({ id: ct.id, name: ct.name, phone: ct.phone, bedCode: incomingCoTenants[idx]?.bedCode }))
+        ];
+
+        for (const party of allParties) {
+          let bedRow: any = null;
+          if (party.bedCode) {
+            bedRow = this.sqlite.prepare(`
+              SELECT b.id FROM pg_beds b
+              JOIN pg_rooms r ON r.id = b.room_id
+              WHERE r.property_id = ? AND LOWER(b.bed_code) = LOWER(?)
+              LIMIT 1
+            `).get(resolvedPropertyId, party.bedCode);
+          }
+          if (!bedRow && pgRoom) {
+            bedRow = this.sqlite.prepare(
+              "SELECT id FROM pg_beds WHERE room_id = ? AND LOWER(status) IN ('available', 'vacant') ORDER BY bed_code ASC LIMIT 1"
+            ).get(pgRoom.id);
+          }
+          if (bedRow) {
+            this.sqlite.prepare(
+              "UPDATE pg_beds SET status = 'Occupied', tenant_id = ?, tenant_name = ?, tenant_phone = ? WHERE id = ?"
+            ).run(party.id, party.name, party.phone || null, bedRow.id);
+            updatedPgBedsCount++;
           }
         }
       } catch (bedErr) {
@@ -4503,6 +4660,12 @@ class DatabaseEngine {
       }
       this.syncRootDb();
       return true;
+    },
+
+    delete: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM tenant_connection_requests WHERE id = ?').run(id);
+      this.syncRootDb();
+      return res.changes > 0;
     }
   };
 

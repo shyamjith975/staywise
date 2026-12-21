@@ -1243,10 +1243,15 @@ export default function ExistingTenantWizardModal() {
                     {fieldErrors.monthlyRent && <span className="text-[10px] font-bold text-rose-600">{fieldErrors.monthlyRent}</span>}
                   </div>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     placeholder="e.g. 24000"
                     value={formData.monthlyRent}
-                    onChange={(e) => { setFormData({ ...formData, monthlyRent: e.target.value }); clearFieldError('monthlyRent'); }}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                      setFormData({ ...formData, monthlyRent: clean });
+                      clearFieldError('monthlyRent');
+                    }}
                     className={`w-full min-w-0 h-10 px-3.5 rounded-xl border text-[#171717] text-xs placeholder-[#888888] focus:outline-none font-tabular ${
                       fieldErrors.monthlyRent ? 'border-rose-500 bg-rose-50/20' : 'bg-[#E8F0EC] border-[#D2DDD7] focus:border-[#06110c]'
                     }`}
@@ -1256,10 +1261,14 @@ export default function ExistingTenantWizardModal() {
                 <div className="min-w-0">
                   <label className="block text-[#171717] font-semibold mb-1.5">{activeConfig.depositFieldLabel}</label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     placeholder="e.g. 48000"
                     value={formData.deposit}
-                    onChange={(e) => setFormData({ ...formData, deposit: e.target.value })}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                      setFormData({ ...formData, deposit: clean });
+                    }}
                     className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-[#06110c] font-tabular"
                   />
                 </div>
@@ -1268,10 +1277,14 @@ export default function ExistingTenantWizardModal() {
                   <div className="min-w-0">
                     <label className="block text-[#171717] font-semibold mb-1.5">Monthly CAM Charges (₹)</label>
                     <input
-                      type="number"
+                      type="text"
+                      inputMode="numeric"
                       placeholder="e.g. 15000"
                       value={formData.camCharges}
-                      onChange={(e) => setFormData({ ...formData, camCharges: e.target.value })}
+                      onChange={(e) => {
+                        const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                        setFormData({ ...formData, camCharges: clean });
+                      }}
                       className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-teal-50/60 border border-teal-200 text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-teal-600 font-tabular"
                     />
                   </div>

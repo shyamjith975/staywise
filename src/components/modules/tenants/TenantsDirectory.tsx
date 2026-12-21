@@ -62,16 +62,21 @@ export default function TenantsDirectory() {
   const ownerPropIds = ownerProps.map(p => p.id);
   const ownerPropNames = ownerProps.map(p => p.name.toLowerCase());
 
-  // Approved connection emails for this owner
-  const approvedTenantEmails = tenantConnectionRequests
+  // Approved connection emails & user IDs for this owner
+  const ownerApprovedConnections = tenantConnectionRequests
     .filter(r => r.status === 'APPROVED' && (
       (activeRole === 'admin' || isDemoAccount) ||
       r.ownerId === currentUser?.id ||
       (currentUser?.email && r.ownerEmail?.toLowerCase() === currentUser.email?.toLowerCase()) ||
       (r.propertyId && ownerPropIds.includes(r.propertyId)) ||
       (r.propertyName && ownerPropNames.includes(r.propertyName.toLowerCase()))
-    ))
-    .map(r => r.tenantEmail?.toLowerCase());
+    ));
+  const approvedTenantEmails = ownerApprovedConnections
+    .map(r => r.tenantEmail?.toLowerCase())
+    .filter(Boolean);
+  const approvedTenantUserIds = ownerApprovedConnections
+    .map(r => r.tenantUserId)
+    .filter(Boolean);
 
   const scopedTenants = (activeRole === 'admin' || isDemoAccount)
     ? tenants
@@ -79,7 +84,8 @@ export default function TenantsDirectory() {
     ? tenants.filter(t => {
         return ownerPropIds.includes(t.propertyId) || 
                (t.propertyName && ownerPropNames.includes(t.propertyName.toLowerCase())) ||
-               (t.email && approvedTenantEmails.includes(t.email.toLowerCase()));
+               (t.email && approvedTenantEmails.includes(t.email.toLowerCase())) ||
+               (t.userId && approvedTenantUserIds.includes(t.userId));
       })
     : (activeRole === 'tenant')
     ? tenants.filter(t => t.userId === currentUser?.id || (currentUser?.email && t.email?.toLowerCase() === currentUser.email.toLowerCase()))

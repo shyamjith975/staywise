@@ -240,10 +240,15 @@ export async function GET(req: NextRequest) {
       };
     } else {
 
-    // Approved connection emails for this owner
-    const approvedTenantEmails = allTenantConnections
-      .filter(r => (r.ownerId === targetUserId || (userEmail && r.ownerEmail?.toLowerCase() === userEmail.toLowerCase()) || (r.propertyId && allProperties.some(p => p.id === r.propertyId && p.ownerId === targetUserId))) && r.status === 'APPROVED')
-      .map(r => r.tenantEmail?.toLowerCase() || '');
+    // Approved connection emails & user IDs for this owner
+    const ownerApprovedConnections = allTenantConnections
+      .filter(r => (r.ownerId === targetUserId || (userEmail && r.ownerEmail?.toLowerCase() === userEmail.toLowerCase()) || (r.propertyId && allProperties.some(p => p.id === r.propertyId && p.ownerId === targetUserId))) && r.status === 'APPROVED');
+    const approvedTenantEmails = ownerApprovedConnections
+      .map(r => r.tenantEmail?.toLowerCase() || '')
+      .filter(Boolean);
+    const approvedTenantUserIds = ownerApprovedConnections
+      .map(r => r.tenantUserId || '')
+      .filter(Boolean);
 
     const ownTenants = (userRole === 'tenant')
       ? allTenants.filter(t => t.userId === targetUserId || (userEmail && t.email.toLowerCase() === userEmail.toLowerCase()))
@@ -259,12 +264,15 @@ export async function GET(req: NextRequest) {
           .map(({ aadhaarNumber, panNumber, ...safeRoommate }) => safeRoommate)
       : [];
 
+    const ownerPropIdsEarly = allProperties.filter(p => p.ownerId === targetUserId).map(p => p.id);
+    const ownerPropNamesEarly = allProperties.filter(p => p.ownerId === targetUserId).map(p => p.name.toLowerCase());
     const userTenants = (userRole === 'tenant')
       ? [...ownTenants, ...unitRoommates]
       : allTenants.filter(t => 
-          (allProperties.filter(p => p.ownerId === targetUserId).map(p => p.id)).includes(t.propertyId) || 
-          (t.propertyName && (allProperties.filter(p => p.ownerId === targetUserId).map(p => p.name.toLowerCase())).includes(t.propertyName.toLowerCase())) ||
-          (t.email && approvedTenantEmails.includes(t.email.toLowerCase()))
+          ownerPropIdsEarly.includes(t.propertyId) || 
+          (t.propertyName && ownerPropNamesEarly.includes(t.propertyName.toLowerCase())) ||
+          (t.email && approvedTenantEmails.includes(t.email.toLowerCase())) ||
+          (t.userId && approvedTenantUserIds.includes(t.userId))
         );
     const userTenantIds = (userRole === 'tenant' ? ownTenants : userTenants).map(t => t.id);
 

@@ -147,17 +147,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 1c. Enforce mandatory real property ownership documents / deeds / lease agreements for PG & Co-living
+    const typeLower = String(payload.type || '').toLowerCase();
+    const isPgAsset = typeLower.includes('pg') || typeLower.includes('hostel') || typeLower.includes('co-living') || typeLower.includes('coliving') || typeLower.includes('dorm');
+    const submittedDocsList = Array.isArray(rawBody.submittedDocs)
+      ? rawBody.submittedDocs.map((d: any) => String(d || '').trim()).filter(Boolean)
+      : [];
+
+    if (isPgAsset && submittedDocsList.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'MANDATORY_PROPERTY_DOCS_REQUIRED',
+          error: 'Mandatory Documents Required: Please upload a valid property deed, lease agreement, or ownership proof before adding a PG / Co-living property.'
+        },
+        { status: 400 }
+      );
+    }
+
     // 2. Owner created property defaults to PENDING verification for admin audit
     const newProperty = await db.properties.create({
       ...payload,
       ownerId: effectiveOwnerId,
       verificationStatus: 'PENDING',
-      submittedDocs: rawBody.submittedDocs || [
-        'Title_Deed_Registry.pdf',
-        'Municipal_Building_Permit_2026.pdf',
-        'Fire_Safety_NOC.pdf',
-        'Property_Tax_Receipt_FY2526.pdf'
-      ]
+      submittedDocs: submittedDocsList
     });
 
     // 3. Record audit event in ledger

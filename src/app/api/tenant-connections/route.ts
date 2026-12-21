@@ -53,9 +53,45 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    if ((!body.tenantUserId && !body.tenantEmail) || !body.tenantName || !body.unitNumber) {
+    const cleanName = String(body.tenantName || '').trim();
+    const cleanUnitInput = String(body.unitNumber || '').trim();
+    const cleanTenantEmail = String(body.tenantEmail || auth.user.email || '').trim().toLowerCase();
+    const cleanTenantPhone = String(body.tenantPhone || '').trim();
+    const cleanMonthlyRent = Number(body.monthlyRent);
+    const cleanDepositAmount = Number(body.depositAmount);
+
+    if ((!body.tenantUserId && !cleanTenantEmail) || !cleanName || !cleanUnitInput) {
       return NextResponse.json(
-        { success: false, error: 'Missing required connection request fields (tenantUserId/tenantEmail, tenantName, unitNumber)' },
+        { success: false, error: 'Missing required connection request fields (tenant name, email, and unit/bed number are required).' },
+        { status: 400 }
+      );
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTenantEmail)) {
+      return NextResponse.json(
+        { success: false, error: 'Please provide a valid tenant email address.' },
+        { status: 400 }
+      );
+    }
+
+    const phoneDigits = cleanTenantPhone.replace(/\D/g, '');
+    if (phoneDigits.length < 10) {
+      return NextResponse.json(
+        { success: false, error: 'Please provide a valid 10-digit mobile number.' },
+        { status: 400 }
+      );
+    }
+
+    if (!Number.isFinite(cleanMonthlyRent) || cleanMonthlyRent <= 0) {
+      return NextResponse.json(
+        { success: false, error: 'Monthly rent must be a valid amount greater than ₹0.' },
+        { status: 400 }
+      );
+    }
+
+    if (!Number.isFinite(cleanDepositAmount) || cleanDepositAmount < 0) {
+      return NextResponse.json(
+        { success: false, error: 'Security deposit cannot be negative.' },
         { status: 400 }
       );
     }
@@ -66,26 +102,23 @@ export async function POST(req: NextRequest) {
     let propertyId = body.propertyId;
     let propertyName = body.propertyName;
 
-    // 1. If propertyId provided, lookup property to resolve ownerId & name
-    if (propertyId) {
-      const prop = await db.properties.findById(propertyId);
-      if (prop) {
-        if (!ownerId && prop.ownerId) ownerId = prop.ownerId;
-        if (!propertyName) propertyName = prop.name;
-      }
+    const allProps = await db.properties.findMany();
+
+    // 1. If propertyId provided, verify property actually exists in DB
+    let matchedProp = propertyId ? allProps.find(p => p.id === propertyId) : undefined;
+    if (propertyId && !matchedProp) {
+      return NextResponse.json(
+        { success: false, code: 'PROPERTY_NOT_FOUND', error: 'Selected property was not found. Please select a valid listed property.' },
+        { status: 400 }
+      );
     }
 
-    // 2. If propertyName provided but no propertyId, lookup by name
-    if (!propertyId && propertyName) {
-      const allProps = await db.properties.findMany();
-      const matchedProp = allProps.find(p => p.name.toLowerCase() === propertyName.toLowerCase());
-      if (matchedProp) {
-        propertyId = matchedProp.id;
-        if (!ownerId && matchedProp.ownerId) ownerId = matchedProp.ownerId;
-      }
+    // 2. If propertyName provided (not placeholder 'Property') and no propertyId, match exactly
+    if (!matchedProp && propertyName && String(propertyName).trim().toLowerCase() !== 'property') {
+      matchedProp = allProps.find(p => p.name.toLowerCase() === String(propertyName).trim().toLowerCase());
     }
 
-    // 3. If ownerIdentifier / ownerCode / ownerEmail is provided, lookup owner user
+    // 3. Resolve owner user from identifier/email/ID if provided
     const ownerLookupVal = body.ownerCode || ownerEmail || body.ownerIdentifier;
     if (!ownerId && ownerLookupVal) {
       const cleanVal = String(ownerLookupVal).trim();
@@ -97,17 +130,60 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 4. If tenantUserId is missing, lookup tenant by email
-    let tenantUserId = body.tenantUserId;
-    if (!tenantUserId && body.tenantEmail) {
-      const tUser = await db.users.findByEmail(body.tenantEmail);
+    // 4. Strictly require a valid listed property (block connecting when no property is listed!)
+    if (!matchedProp) {
+      const ownerHasAnyProp = ownerId ? allProps.some(p => p.ownerId === ownerId) : false;
+      return NextResponse.json(
+        {
+          success: false,
+          code: ownerHasAnyProp ? 'PROPERTY_SELECTION_REQUIRED' : 'NO_LISTED_PROPERTY',
+          error: ownerHasAnyProp
+            ? 'Please select one of the owner’s listed properties before sending a connection request.'
+            : 'Cannot send connection request: no listed property found for this owner. The owner must list and register a property first.'
+        },
+        { status: 400 }
+      );
+    }
+
+    // Lock resolved property & owner metadata to the actual listed property
+    propertyId = matchedProp.id;
+    propertyName = matchedProp.name;
+    if (matchedProp.ownerId) {
+      ownerId = matchedProp.ownerId;
+      const propOwner = await db.users.findById(matchedProp.ownerId);
+      if (propOwner) {
+        if (!ownerEmail) ownerEmail = propOwner.email;
+        if (!ownerPhone && propOwner.phone) ownerPhone = propOwner.phone;
+      }
+    }
+
+    // 5. If tenantUserId is missing, lookup tenant by email
+    let tenantUserId = body.tenantUserId || auth.user.id;
+    if (!tenantUserId && cleanTenantEmail) {
+      const tUser = await db.users.findByEmail(cleanTenantEmail);
       if (tUser) tenantUserId = tUser.id;
     }
 
-    // 5. Prevent duplicate active/pending connection requests for same tenant+property+unit
+    // 6. Enforce mandatory eKYC fields
+    const cleanAadhaar = String(body.aadhaarNumber || '').replace(/[\s-]/g, '');
+    const cleanPan = String(body.panNumber || '').trim().toUpperCase();
+    if (!/^\d{12}$/.test(cleanAadhaar)) {
+      return NextResponse.json(
+        { success: false, error: 'Mandatory eKYC: Please enter a valid 12-digit Aadhaar number.' },
+        { status: 400 }
+      );
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      return NextResponse.json(
+        { success: false, error: 'Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).' },
+        { status: 400 }
+      );
+    }
+
+    // 7. Prevent duplicate active/pending connection requests for same tenant+property+unit
     const existingReqs = await db.tenantConnections.findMany();
-    const cleanEmail = String(body.tenantEmail || '').trim().toLowerCase();
-    const cleanUnit = String(body.unitNumber || '').trim().toLowerCase();
+    const cleanEmail = cleanTenantEmail;
+    const cleanUnit = cleanUnitInput.toLowerCase();
     const dupReq = existingReqs.find(
       r =>
         (r.status === 'PENDING_APPROVAL' || r.status === 'APPROVED') &&
@@ -121,7 +197,7 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           code: 'DUPLICATE_CONNECTION_REQUEST',
-          error: `A connection request (${dupReq.status}) already exists for ${body.tenantName} in Unit ${body.unitNumber}.`
+          error: `A connection request (${dupReq.status}) already exists for ${cleanName} in Unit ${cleanUnitInput}.`
         },
         { status: 409 }
       );
@@ -130,29 +206,29 @@ export async function POST(req: NextRequest) {
     const newReq = await db.tenantConnections.create({
       id: body.id || `conn-${Date.now()}`,
       tenantUserId: tenantUserId || 'usr-tenant',
-      tenantName: body.tenantName,
-      tenantEmail: body.tenantEmail || '',
-      tenantPhone: body.tenantPhone || '',
+      tenantName: cleanName,
+      tenantEmail: cleanTenantEmail,
+      tenantPhone: cleanTenantPhone,
       ownerId: ownerId || undefined,
       ownerCode: body.ownerCode || undefined,
       ownerEmail: ownerEmail || undefined,
       ownerPhone: ownerPhone || undefined,
-      propertyId: propertyId || undefined,
-      propertyName: propertyName || undefined,
-      unitNumber: body.unitNumber,
-      monthlyRent: Number(body.monthlyRent) || 20000,
-      depositAmount: Number(body.depositAmount) || 40000,
+      propertyId,
+      propertyName,
+      unitNumber: cleanUnitInput,
+      monthlyRent: cleanMonthlyRent,
+      depositAmount: cleanDepositAmount,
       leaseStartDate: body.leaseStartDate || new Date().toISOString().split('T')[0],
-      status: body.status || 'PENDING_APPROVAL',
+      status: 'PENDING_APPROVAL',
       createdAt: body.createdAt || new Date().toISOString(),
       tenancyType: body.tenancyType || 'Residential',
       includeFoodPlan: body.tenancyType === 'PG' && Boolean(body.includeFoodPlan),
       hasFood: body.tenancyType === 'PG' && Boolean(body.includeFoodPlan),
       depositScheme: 'STANDARD_ADVANCE',
       aadhaarNumber: body.aadhaarNumber,
-      panNumber: body.panNumber,
+      panNumber: cleanPan,
       ekycVerified: body.ekycVerified !== false,
-      documents: body.documents || [],
+      documents: Array.isArray(body.documents) ? body.documents : [],
       agreementUrl: body.agreementUrl,
       coTenantName: body.coTenantName,
       coTenantPhone: body.coTenantPhone,
@@ -286,5 +362,69 @@ export async function PATCH(req: NextRequest) {
   } catch (error) {
     console.error('[API /api/tenant-connections] PATCH Error:', error);
     return NextResponse.json({ success: false, error: 'Failed to update tenant connection request' }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const auth = await getAuthenticatedUser(req);
+    if (!auth) {
+      return NextResponse.json(
+        { success: false, error: 'UNAUTHORIZED: Sign in required to cancel a connection request.' },
+        { status: 401 }
+      );
+    }
+
+    const { searchParams } = new URL(req.url);
+    let id = searchParams.get('id') || '';
+    if (!id) {
+      try {
+        const body = await req.json();
+        id = String(body?.id || '').trim();
+      } catch {}
+    }
+
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Connection request ID is required.' },
+        { status: 400 }
+      );
+    }
+
+    const allReqs = await db.tenantConnections.findMany();
+    const targetReq = allReqs.find(r => r.id === id);
+    if (!targetReq) {
+      return NextResponse.json(
+        { success: false, error: 'Connection request not found.' },
+        { status: 404 }
+      );
+    }
+
+    const userEmail = auth.user.email.toLowerCase();
+    const isRequester =
+      targetReq.tenantUserId === auth.user.id ||
+      (targetReq.tenantEmail && targetReq.tenantEmail.toLowerCase() === userEmail);
+
+    if (auth.user.role !== 'admin' && !isRequester) {
+      return NextResponse.json(
+        { success: false, error: 'FORBIDDEN: Only the tenant who created this connection request can cancel or remove it.' },
+        { status: 403 }
+      );
+    }
+
+    if (targetReq.status === 'APPROVED') {
+      return NextResponse.json(
+        { success: false, error: 'Approved connections cannot be cancelled directly. Please submit a Move-Out request instead.' },
+        { status: 400 }
+      );
+    }
+
+    await db.tenantConnections.delete(id);
+    invalidateBootstrapCache();
+
+    return NextResponse.json({ success: true, message: 'Connection request cancelled and removed.', id });
+  } catch (error) {
+    console.error('[API /api/tenant-connections] DELETE Error:', error);
+    return NextResponse.json({ success: false, error: 'Failed to cancel connection request' }, { status: 500 });
   }
 }

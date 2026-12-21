@@ -63,6 +63,7 @@ export default function TenantDashboard() {
     properties,
     tenantConnectionRequests,
     createTenantConnectionRequest,
+    cancelTenantConnectionRequest,
     requestTenantMoveOut,
     addNotification,
     rewardsAccount,
@@ -827,6 +828,36 @@ export default function TenantDashboard() {
       e.preventDefault();
       setConnectValidationError('');
 
+      // Strictly require a valid listed property before sending a connection request
+      const matchedProp = mergedCatalogProperties.find(
+        p => (connectForm.propertyId && p.id === connectForm.propertyId) ||
+             (connectForm.propertyName && connectForm.propertyName.toLowerCase() !== 'property' && p.name.toLowerCase() === connectForm.propertyName.toLowerCase())
+      );
+      if (!matchedProp) {
+        setConnectValidationError('No listed property selected. Please search and select an actual listed property (owners with zero listed properties cannot receive connection requests).');
+        return;
+      }
+
+      if (!connectForm.unitNumber.trim()) {
+        setConnectValidationError('Please enter a valid unit, flat, room, or bed number.');
+        return;
+      }
+
+      if (!Number(connectForm.monthlyRent) || Number(connectForm.monthlyRent) <= 0) {
+        setConnectValidationError('Please enter a valid monthly rent greater than ₹0.');
+        return;
+      }
+
+      if (Number(connectForm.depositAmount) < 0) {
+        setConnectValidationError('Security deposit cannot be negative.');
+        return;
+      }
+
+      if (!connectForm.leaseStartDate) {
+        setConnectValidationError('Please choose a valid lease start date.');
+        return;
+      }
+
       const effectiveAadhaar = connectForm.aadhaarNumber || aadhaarNumber;
       const effectivePan = connectForm.panNumber || panNumber;
 
@@ -868,8 +899,7 @@ export default function TenantDashboard() {
       const isPhone = /^(\+91[\-\s]?)?[0-9]{10}$/.test(identifier.replace(/[\s\-]/g, '')) || (!isEmail && !identifier.startsWith('usr-') && !identifier.startsWith('owner-') && /\d{6,}/.test(identifier));
 
       // Resolve ownerId directly from matched property or identifier
-      const matchedProp = mergedCatalogProperties.find(p => p.id === connectForm.propertyId || (connectForm.propertyName && p.name.toLowerCase() === connectForm.propertyName.toLowerCase()));
-      const resolvedOwnerId = matchedProp?.ownerId || (!isEmail && !isPhone && identifier ? identifier : undefined);
+      const resolvedOwnerId = matchedProp.ownerId || (!isEmail && !isPhone && identifier ? identifier : undefined);
 
       setIsSubmittingConnect(true);
       try {
@@ -878,15 +908,15 @@ export default function TenantDashboard() {
           tenantName: currentUser.name || 'Tenant',
           tenantEmail: currentUser.email || '',
           tenantPhone: (currentUser as any).phone || '+91 98450 11928',
-          ownerEmail: isEmail ? identifier : (connectForm.ownerEmail || matchedProp?.ownerEmail || undefined),
+          ownerEmail: isEmail ? identifier : (connectForm.ownerEmail || matchedProp.ownerEmail || undefined),
           ownerPhone: isPhone ? identifier : undefined,
           ownerId: resolvedOwnerId,
           ownerCode: identifier || resolvedOwnerId,
-          propertyId: connectForm.propertyId || matchedProp?.id || undefined,
-          propertyName: connectForm.propertyName || matchedProp?.name || 'Property',
-          unitNumber: connectForm.unitNumber || 'Unit 101',
-          monthlyRent: Number(connectForm.monthlyRent) || 15000,
-          depositAmount: Number(connectForm.depositAmount) || 30000,
+          propertyId: matchedProp.id,
+          propertyName: matchedProp.name,
+          unitNumber: connectForm.unitNumber.trim(),
+          monthlyRent: Number(connectForm.monthlyRent),
+          depositAmount: Number(connectForm.depositAmount) || 0,
           leaseStartDate: connectForm.leaseStartDate,
           tenancyType: connectForm.tenancyType,
           depositScheme: 'STANDARD_ADVANCE',
@@ -1092,8 +1122,8 @@ export default function TenantDashboard() {
                       ) : (
                         <div className="p-3 text-center text-xs text-[#546E7A]">
                           No registered properties found matching &ldquo;{propertySearchQuery || connectForm.ownerIdentifier}&rdquo;.
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            Check owner email / owner ID or type a custom property name.
+                          <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
+                            Connection requires a listed property. Ask the owner to add &amp; list their property first.
                           </div>
                         </div>
                       )}
@@ -1170,11 +1200,13 @@ export default function TenantDashboard() {
               <div>
                 <label className="block text-[#171717] font-bold mb-1">Monthly Rent (₹)</label>
                 <input
-                  type="number"
-                  value={connectForm.monthlyRent || ''}
-                  onFocus={(e) => e.target.select()}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="e.g. 15000"
+                  value={connectForm.monthlyRent ? String(connectForm.monthlyRent) : ''}
                   onChange={(e) => {
-                    const val = Number(e.target.value) || 0;
+                    const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                    const val = clean === '' ? 0 : Number(clean);
                     setConnectForm(prev => ({ ...prev, monthlyRent: val, depositAmount: val * 2 }));
                   }}
                   required
@@ -1186,10 +1218,14 @@ export default function TenantDashboard() {
                   Security Deposit (₹)
                 </label>
                 <input
-                  type="number"
-                  value={connectForm.depositAmount || ''}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setConnectForm({ ...connectForm, depositAmount: Number(e.target.value) || 0 })}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="e.g. 30000"
+                  value={connectForm.depositAmount ? String(connectForm.depositAmount) : ''}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                    setConnectForm({ ...connectForm, depositAmount: clean === '' ? 0 : Number(clean) });
+                  }}
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-white text-[#171717] font-bold font-tabular"
                 />
@@ -1447,6 +1483,25 @@ export default function TenantDashboard() {
                   <span className="font-bold text-[#171717]">{userConnection.leaseStartDate}</span>
                 </div>
               </div>
+
+              {(userConnection.tenantUserId === currentUser?.id ||
+                (currentUser?.email && userConnection.tenantEmail?.toLowerCase() === currentUser.email.toLowerCase())) && (
+                <div className="pt-2 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await cancelTenantConnectionRequest(userConnection.id);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Cancel / Remove Request</span>
+                  </button>
+                  <span className="text-[11px] text-[#546E7A]">
+                    Only you can cancel this pending request before owner approval.
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         ) : ((userConnection?.status === 'MOVED_OUT') || pastTenant) ? (

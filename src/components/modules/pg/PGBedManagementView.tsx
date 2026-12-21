@@ -225,8 +225,23 @@ export default function PGBedManagementView() {
           });
         });
         propDbBeds.forEach(b => {
+          const matchedRoom = propDbRooms.find(r => r.id === b.roomId);
+          // Fallback live tenant match for legacy onboarded PG tenants whose bed row wasn't flipped to Occupied yet
+          const matchedTenant = b.status !== 'Occupied'
+            ? tenants.find(t =>
+                t.status !== 'Moved Out' &&
+                t.propertyId === prop.id &&
+                b.bedCode &&
+                String(t.unitNumber || '').trim().toLowerCase() === b.bedCode.trim().toLowerCase()
+              )
+            : undefined;
           allBedsOut.push({
             ...b,
+            sharingType: matchedRoom?.sharingType || b.sharingType,
+            status: matchedTenant ? 'Occupied' : b.status,
+            tenantId: b.tenantId || matchedTenant?.id,
+            tenantName: b.tenantName || matchedTenant?.name,
+            tenantPhone: b.tenantPhone || matchedTenant?.phone,
             propertyId: prop.id,
             propertyName: prop.name
           });
@@ -977,7 +992,7 @@ export default function PGBedManagementView() {
 
           {/* Property Selector Bar (Switch between All PGs or any individual approved/pending PG) */}
           {pgPropertiesList.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-2xl border border-[#D2DDD7]">
+            <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-2xl border border-[#D2DDD7] min-w-0 max-w-full overflow-hidden">
               <span className="text-[10px] uppercase font-bold text-slate-500 px-1">PG Property:</span>
               <button
                 onClick={() => { setSelectedPropertyFilter(null); setSelectedRoomFilter(null); setSelectedFloor('ALL'); }}
@@ -1032,9 +1047,9 @@ export default function PGBedManagementView() {
           )}
 
           {/* Controls & Filter Bar */}
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-[#D2DDD7]">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-[#D2DDD7] overflow-hidden min-w-0">
             {/* Search */}
-            <div className="relative flex-1 max-w-sm">
+            <div className="relative flex-1 min-w-0 lg:max-w-sm">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="text"
@@ -1046,11 +1061,11 @@ export default function PGBedManagementView() {
             </div>
 
             {/* Filter Buttons & View Switcher */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 bg-[#E8F0EC] p-1 rounded-xl border border-[#D2DDD7] overflow-x-auto max-w-full">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 w-full lg:w-auto">
+              <div className="flex flex-wrap items-center gap-1 bg-[#E8F0EC] p-1 rounded-xl border border-[#D2DDD7] max-w-full min-w-0">
                 <button
                   onClick={() => setSelectedFloor('ALL')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                     selectedFloor === 'ALL' ? 'bg-[#171717] text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1060,7 +1075,7 @@ export default function PGBedManagementView() {
                   <button
                     key={floor}
                     onClick={() => setSelectedFloor(floor)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                       selectedFloor === floor ? 'bg-[#171717] text-white' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >

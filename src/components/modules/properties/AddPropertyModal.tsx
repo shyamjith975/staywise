@@ -451,6 +451,13 @@ export default function AddPropertyModal() {
     setValidationError(null);
   };
 
+  const sanitizeNumericInput = (raw: string): string => {
+    const digitsOnly = raw.replace(/[^\d.]/g, '');
+    if (digitsOnly === '') return '';
+    // Prevent leading zeros like 02000 while keeping "0" or "0.5"
+    return digitsOnly.replace(/^0+(?=\d)/, '');
+  };
+
   const bedsCountForSharing = (s: RoomSharingType): number => {
     if (s === 'Single') return 1;
     const m = s.match(/(\d+)/);
@@ -711,8 +718,54 @@ export default function AddPropertyModal() {
     const finalPropertyName = propertyName.trim() || `${selectedAsset.label} Property`;
     const finalAddress = addressSearch.trim() || 'Central City Area';
     const finalCity = city.trim() || 'Bengaluru';
-    const totalUnits = Math.max(1, Number(calculatedTotalUnits()) || 1);
-    const expectedRent = Math.max(1000, Number(calculatedMonthlyRent()) || 25000);
+    const isPgAsset = selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel';
+
+    if (isPgAsset && !propertyProofFile && !propertyProofName.trim()) {
+      setValidationError('Mandatory Documents Required: Please upload a valid property deed, lease agreement, or ownership proof before publishing a PG.');
+      return;
+    }
+
+    const finalPgRoomsConfig: PGRoomConfigItem[] | undefined = isPgAsset
+      ? (pgRoomsConfig.length > 0
+          ? pgRoomsConfig.map(r => ({
+              ...r,
+              roomNumber: String(r.roomNumber || '101').trim(),
+              floor: Math.max(1, Number(r.floor) || 1),
+              rentPerBed: Math.max(0, Number(r.rentPerBed) || 0),
+              depositPerBed: Math.max(0, Number(r.depositPerBed) || 0),
+              foodIncluded: pgMealsIncluded.length > 0
+            }))
+          : (() => {
+              const floors = Math.max(1, Number(pgFloors) || 1);
+              const rpf = Math.max(1, Number(pgRoomsPerFloor) || 1);
+              const baseRent = Math.max(500, Number(pgRentPerBed) || 6500);
+              const baseDep = pgDepositPerBed !== '' ? Math.max(0, Number(pgDepositPerBed)) : baseRent * 2;
+              const out: PGRoomConfigItem[] = [];
+              for (let f = 1; f <= floors; f++) {
+                for (let r = 1; r <= rpf; r++) {
+                  out.push({
+                    roomNumber: `${f}${String(r).padStart(2, '0')}`,
+                    floor: f,
+                    sharingType: pgSharingType,
+                    rentPerBed: baseRent,
+                    depositPerBed: baseDep,
+                    ac: true,
+                    attachedBath: true,
+                    foodIncluded: pgMealsIncluded.length > 0
+                  });
+                }
+              }
+              return out;
+            })())
+      : undefined;
+
+    const totalUnits = finalPgRoomsConfig && finalPgRoomsConfig.length > 0
+      ? finalPgRoomsConfig.reduce((sum, r) => sum + bedsCountForSharing(r.sharingType), 0)
+      : Math.max(1, Number(calculatedTotalUnits()) || 1);
+
+    const expectedRent = finalPgRoomsConfig && finalPgRoomsConfig.length > 0
+      ? finalPgRoomsConfig.reduce((sum, r) => sum + bedsCountForSharing(r.sharingType) * (Number(r.rentPerBed) || 0), 0)
+      : Math.max(1000, Number(calculatedMonthlyRent()) || 25000);
 
     const amenitiesMap: Record<string, string[]> = {
       PG: [...pgRoomAmenities, ...pgBuildingAmenities],
@@ -728,9 +781,13 @@ export default function AddPropertyModal() {
       ? activePortfolio
       : (currentUser.name && currentUser.name !== 'Member' ? `${currentUser.name}'s Portfolio` : `${finalCity} Central`);
 
-    const finalProofDoc = propertyProofName 
-      ? `${propertyProofType.replace(/[^a-zA-Z0-9]/g, '_')}_${propertyProofName}`
-      : 'Property_Tax_Receipt_FY2526.pdf';
+    const submittedDocsPayload: string[] = [];
+    if (propertyProofName.trim()) {
+      submittedDocsPayload.push(`${propertyProofType.replace(/[^a-zA-Z0-9]/g, '_')}_${propertyProofName.trim()}`);
+    }
+    if (isKycVerified) {
+      submittedDocsPayload.push(kycMethod === 'digilocker' ? 'UIDAI_DigiLocker_eKYC_Verified.pdf' : 'Owner_Aadhaar_Manual_KYC.pdf');
+    }
 
     const result = await addProperty({
       ownerId: currentUser.id || 'user-owner-vikram',
@@ -744,12 +801,7 @@ export default function AddPropertyModal() {
       totalUnits,
       expectedMonthlyRent: expectedRent,
       amenities: amenitiesMap[selectedAsset.type] || ['24/7 Security', 'Elevator', 'Power Backup'],
-      submittedDocs: [
-        finalProofDoc,
-        'UIDAI_DigiLocker_eKYC_Verified.pdf',
-        'Fire_Safety_NOC.pdf',
-        'Municipal_Building_Permit_2026.pdf'
-      ],
+      submittedDocs: submittedDocsPayload,
       imageUrl: selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel'
         ? '/images/properties/beach-road.jpg'
         : selectedAsset.type === 'Warehouse' || selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office'
@@ -762,36 +814,7 @@ export default function AddPropertyModal() {
       electricityBillingMode: propElectricityBillingMode,
       dgBackupRatePerUnit: Number(propDgBackupRate) || 24.0,
       consumerNumber: propConsumerNumber.trim() || undefined,
-      pgRoomsConfig:
-        (selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel')
-          ? (pgRoomsConfig.length > 0
-              ? pgRoomsConfig.map(r => ({
-                  ...r,
-                  foodIncluded: pgMealsIncluded.length > 0
-                }))
-              : (() => {
-                  const floors = Math.max(1, Number(pgFloors) || 1);
-                  const rpf = Math.max(1, Number(pgRoomsPerFloor) || 1);
-                  const baseRent = Math.max(500, Number(pgRentPerBed) || 6500);
-                  const baseDep = pgDepositPerBed !== '' ? Math.max(0, Number(pgDepositPerBed)) : baseRent * 2;
-                  const out: PGRoomConfigItem[] = [];
-                  for (let f = 1; f <= floors; f++) {
-                    for (let r = 1; r <= rpf; r++) {
-                      out.push({
-                        roomNumber: `${f}${String(r).padStart(2, '0')}`,
-                        floor: f,
-                        sharingType: pgSharingType,
-                        rentPerBed: baseRent,
-                        depositPerBed: baseDep,
-                        ac: true,
-                        attachedBath: true,
-                        foodIncluded: pgMealsIncluded.length > 0
-                      });
-                    }
-                  }
-                  return out;
-                })())
-          : undefined
+      pgRoomsConfig: finalPgRoomsConfig
     });
 
     if (!result?.success) {
@@ -1388,7 +1411,7 @@ export default function AddPropertyModal() {
                         placeholder="e.g. 3"
                         value={pgFloors}
                         onChange={(e) => {
-                          setPgFloors(e.target.value);
+                          setPgFloors(sanitizeNumericInput(e.target.value));
                           clearFieldError('pgFloors');
                         }}
                         className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
@@ -1417,7 +1440,7 @@ export default function AddPropertyModal() {
                         placeholder="e.g. 6"
                         value={pgRoomsPerFloor}
                         onChange={(e) => {
-                          setPgRoomsPerFloor(e.target.value);
+                          setPgRoomsPerFloor(sanitizeNumericInput(e.target.value));
                           clearFieldError('pgRoomsPerFloor');
                         }}
                         className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
@@ -1470,7 +1493,7 @@ export default function AddPropertyModal() {
                         placeholder="e.g. 12000"
                         value={pgRentPerBed}
                         onChange={(e) => {
-                          setPgRentPerBed(e.target.value);
+                          setPgRentPerBed(sanitizeNumericInput(e.target.value));
                           clearFieldError('pgRentPerBed');
                         }}
                         className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
@@ -1497,7 +1520,7 @@ export default function AddPropertyModal() {
                         placeholder="e.g. 24000"
                         value={pgDepositPerBed}
                         onChange={(e) => {
-                          setPgDepositPerBed(e.target.value);
+                          setPgDepositPerBed(sanitizeNumericInput(e.target.value));
                           clearFieldError('pgDepositPerBed');
                         }}
                         className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
@@ -1638,11 +1661,16 @@ export default function AddPropertyModal() {
                                     </td>
                                     <td className="py-1.5 px-2">
                                       <input
-                                        type="number"
-                                        min={1}
-                                        max={30}
-                                        value={room.floor}
-                                        onChange={(e) => updatePgRoomRow(idx, { floor: Math.max(1, Number(e.target.value) || 1) })}
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={room.floor ? String(room.floor) : ''}
+                                        onChange={(e) => {
+                                          const clean = sanitizeNumericInput(e.target.value);
+                                          updatePgRoomRow(idx, { floor: clean === '' ? 0 : Math.min(30, parseInt(clean, 10) || 1) });
+                                        }}
+                                        onBlur={() => {
+                                          if (!room.floor || room.floor < 1) updatePgRoomRow(idx, { floor: 1 });
+                                        }}
                                         className="w-12 px-1.5 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[#171717] text-[11px]"
                                       />
                                     </td>
@@ -1671,11 +1699,13 @@ export default function AddPropertyModal() {
                                     </td>
                                     <td className="py-1.5 px-2">
                                       <input
-                                        type="number"
-                                        min={500}
-                                        value={room.rentPerBed}
+                                        type="text"
+                                        inputMode="numeric"
+                                        placeholder="e.g. 6500"
+                                        value={room.rentPerBed === 0 ? '' : String(room.rentPerBed)}
                                         onChange={(e) => {
-                                          updatePgRoomRow(idx, { rentPerBed: Math.max(0, Number(e.target.value) || 0) });
+                                          const clean = sanitizeNumericInput(e.target.value);
+                                          updatePgRoomRow(idx, { rentPerBed: clean === '' ? 0 : Math.max(0, Number(clean) || 0) });
                                           clearFieldError('pgRoomsConfig');
                                         }}
                                         className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[#171717] text-[11px]"
@@ -1683,10 +1713,14 @@ export default function AddPropertyModal() {
                                     </td>
                                     <td className="py-1.5 px-2">
                                       <input
-                                        type="number"
-                                        min={0}
-                                        value={room.depositPerBed}
-                                        onChange={(e) => updatePgRoomRow(idx, { depositPerBed: Math.max(0, Number(e.target.value) || 0) })}
+                                        type="text"
+                                        inputMode="numeric"
+                                        placeholder="e.g. 13000"
+                                        value={room.depositPerBed === 0 ? '' : String(room.depositPerBed)}
+                                        onChange={(e) => {
+                                          const clean = sanitizeNumericInput(e.target.value);
+                                          updatePgRoomRow(idx, { depositPerBed: clean === '' ? 0 : Math.max(0, Number(clean) || 0) });
+                                        }}
                                         className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[#171717] text-[11px]"
                                       />
                                     </td>
@@ -2944,8 +2978,9 @@ export default function AddPropertyModal() {
                       onChange={(e) => setPropertyProofType(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs font-bold text-[#171717]"
                     >
-                      <option value="Electricity Bill / Discom Sanction">Electricity Bill / Tariff Sanction</option>
                       <option value="Registered Title Deed / Sale Deed">Registered Title Deed / Sale Deed</option>
+                      <option value="PG Lease Agreement / Leave & License">PG Lease Agreement / Leave &amp; License</option>
+                      <option value="Electricity Bill / Discom Sanction">Electricity Bill / Tariff Sanction</option>
                       <option value="Property Tax Assessment Receipt">Property Tax Assessment Receipt (FY 25-26)</option>
                       <option value="Municipal Building Sanction NOC">Municipal Building Sanction NOC</option>
                       <option value="Commercial / Warehouse Master Lease">Commercial / Warehouse Master Lease</option>
@@ -3019,9 +3054,27 @@ export default function AddPropertyModal() {
                         <span>{city || 'Bengaluru'}</span>
                       </div>
                       <div className="flex items-baseline gap-1">
-                        <span className="text-[10px] text-[#666666] uppercase font-bold">RENT</span>
+                        <span className="text-[10px] text-[#666666] uppercase font-bold">
+                          {(selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel') ? 'RENT / BED' : 'RENT'}
+                        </span>
                         <span className="text-base font-black text-[#171717]">
-                          ₹{(selectedAsset.type === 'PG' ? (Number(pgRentPerBed) || 0) : selectedAsset.type === 'Flat' ? (Number(flatMonthlyRent) || 0) : calculatedMonthlyRent()).toLocaleString('en-IN')}
+                          {(() => {
+                            if ((selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel') && pgRoomsConfig.length > 0) {
+                              const rents = pgRoomsConfig.map(r => Number(r.rentPerBed) || 0).filter(v => v > 0);
+                              if (rents.length === 0) return '₹0';
+                              const minR = Math.min(...rents);
+                              const maxR = Math.max(...rents);
+                              return minR === maxR
+                                ? `₹${minR.toLocaleString('en-IN')}`
+                                : `₹${minR.toLocaleString('en-IN')} – ₹${maxR.toLocaleString('en-IN')}`;
+                            }
+                            const singleVal = selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel'
+                              ? (Number(pgRentPerBed) || 0)
+                              : selectedAsset.type === 'Flat'
+                              ? (Number(flatMonthlyRent) || 0)
+                              : calculatedMonthlyRent();
+                            return `₹${singleVal.toLocaleString('en-IN')}`;
+                          })()}
                         </span>
                         <span className="text-[10px] text-[#666666]">/mo</span>
                       </div>

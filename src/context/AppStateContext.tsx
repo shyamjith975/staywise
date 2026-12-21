@@ -396,6 +396,7 @@ interface AppStateContextType {
   // Tenant Connections & Move-Out Lifecycle
   tenantConnectionRequests: TenantConnectionRequest[];
   createTenantConnectionRequest: (req: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>) => Promise<{ success: boolean; error?: string }>;
+  cancelTenantConnectionRequest: (id: string) => Promise<{ success: boolean; error?: string }>;
   approveTenantConnectionRequest: (id: string) => void;
   rejectTenantConnectionRequest: (id: string) => void;
   requestTenantMoveOut: (requestId: string, details: { moveOutDate: string; moveOutReason: string }) => void;
@@ -1160,7 +1161,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       status: 'VACANT',
       healthScore: 90,
       verificationStatus: 'PENDING',
-      submittedDocs: newPropData.submittedDocs || ['Title_Deed_Ownership_2026.pdf', 'Building_Permit_NOC.pdf', 'Fire_Safety_Certificate.pdf'],
+      submittedDocs: Array.isArray(newPropData.submittedDocs) ? newPropData.submittedDocs : [],
       amenities: newPropData.amenities || ['Parking', 'Security'],
       electricityDiscom: newPropData.electricityDiscom,
       electricityTariffPerUnit: newPropData.electricityTariffPerUnit,
@@ -1259,8 +1260,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: errMsg };
       }
 
-      // Synchronize linked tenant rent & dues if expectedMonthlyRent changes
-      if (updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0) {
+      // Synchronize linked tenant rent & dues ONLY for single-unit non-PG properties
+      // (Never overwrite per-bed PG tenant rents with the whole building's expectedMonthlyRent!)
+      const isPgUpdated = (() => {
+        const l = String(updates.type || previousProperty?.type || '').toLowerCase();
+        return l.includes('pg') || l.includes('hostel') || l.includes('co-living') || l.includes('coliving') || l.includes('dorm');
+      })();
+      if (updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0 && !isPgUpdated && (updates.totalUnits ?? previousProperty?.totalUnits ?? 1) === 1) {
         setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, monthlyRent: updates.expectedMonthlyRent! } : t));
         setInvoices(prev => prev.map(inv => (inv.propertyId === propertyId && inv.status !== 'Paid') ? { 
           ...inv, 
@@ -2010,7 +2016,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        setTenantConnectionRequests(prev => prev.filter(r => r.id !== newReq.id));
+        setTenantConnectionRequests(prev => {
+          const filtered = prev.filter(r => r.id !== newReq.id);
+          try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(filtered)); } catch {}
+          return filtered;
+        });
         const errMsg = data?.error || 'Failed to submit connection request.';
         addNotification('Connection Request Failed', errMsg, 'SYSTEM');
         return { success: false, error: errMsg };
@@ -2028,7 +2038,43 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       return { success: true };
     } catch (e: any) {
       console.warn('[TenantConnection] SQLite sync error:', e);
+      setTenantConnectionRequests(prev => {
+        const filtered = prev.filter(r => r.id !== newReq.id);
+        try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(filtered)); } catch {}
+        return filtered;
+      });
       return { success: false, error: e?.message || 'Network error creating connection request.' };
+    }
+  };
+
+  const cancelTenantConnectionRequest = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    const previousList = tenantConnectionRequests;
+    try {
+      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const res = await fetch(`/api/tenant-connections?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        }
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        const errMsg = data?.error || 'Unable to cancel connection request.';
+        addNotification('Cancel Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
+      setTenantConnectionRequests(prev => {
+        const filtered = prev.filter(r => r.id !== id);
+        try { localStorage.setItem('staywise_tenant_connections', JSON.stringify(filtered)); } catch {}
+        return filtered;
+      });
+      addNotification('Request Cancelled', 'Your connection request has been cancelled and removed.', 'SYSTEM');
+      broadcastSync('CONNECTION_REQUEST_CANCELLED', { id });
+      await loadDatabaseData(undefined, true);
+      return { success: true };
+    } catch (e: any) {
+      setTenantConnectionRequests(previousList);
+      return { success: false, error: e?.message || 'Network error cancelling connection request.' };
     }
   };
 
@@ -2041,14 +2087,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       ? properties 
       : properties.filter(p => p.ownerId === currentUser.id);
 
-    let targetProp = ownerProps.find(p => p.id === req.propertyId) || 
-                     ownerProps.find(p => p.name?.toLowerCase() === req.propertyName?.toLowerCase()) || 
-                     ownerProps[0];
+    let targetProp = (req.propertyId ? ownerProps.find(p => p.id === req.propertyId) : undefined) || 
+                     (req.propertyName && req.propertyName.toLowerCase() !== 'property'
+                       ? ownerProps.find(p => p.name?.toLowerCase() === req.propertyName?.toLowerCase())
+                       : undefined);
 
-    // An owner must have at least one property before approving or onboarding a tenant
+    // Require a valid listed property belonging to this owner before approving
     if (!targetProp) {
-      addNotification('Property Required', 'You must add at least one property to your portfolio before approving a tenant connection.', 'SYSTEM');
-      setIsAddPropertyOpen(true);
+      if (ownerProps.length === 0) {
+        addNotification('Property Required', 'You must add at least one property to your portfolio before approving a tenant connection.', 'SYSTEM');
+        setIsAddPropertyOpen(true);
+      } else {
+        addNotification('Invalid Property', 'This connection request does not reference a valid listed property in your portfolio.', 'SYSTEM');
+      }
       return;
     }
 
@@ -2958,6 +3009,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       toggleInfluencerOfferStatus,
       tenantConnectionRequests,
       createTenantConnectionRequest,
+      cancelTenantConnectionRequest,
       approveTenantConnectionRequest,
       rejectTenantConnectionRequest,
       requestTenantMoveOut,
