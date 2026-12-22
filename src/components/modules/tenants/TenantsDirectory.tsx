@@ -337,9 +337,16 @@ export default function TenantsDirectory() {
               );
               const depAmount = Number(matchedT?.depositPaid ?? req.depositAmount ?? 0);
               const depIsPaid = matchedT?.depositStatus === 'PAID';
+              const unpaidDues = matchedT
+                ? invoices
+                    .filter(i => i.tenantId === matchedT.id && i.status !== 'Paid')
+                    .reduce((s, i) => s + Math.max(0, (Number(i.totalAmount) || 0) - (Number(i.paidAmount) || 0)), 0)
+                : 0;
+              const depositHeld = depIsPaid ? depAmount : 0;
+              const autoNetRefund = Math.max(0, depositHeld - unpaidDues);
               const refundInputVal = moveOutRefundOverrides[req.id] !== undefined
                 ? moveOutRefundOverrides[req.id]
-                : String(depIsPaid ? depAmount : 0);
+                : String(autoNetRefund);
               const refundNumeric = Math.max(0, Number(refundInputVal) || 0);
 
               return (
@@ -354,7 +361,7 @@ export default function TenantsDirectory() {
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : 'bg-rose-50 text-rose-800 border-rose-200'
                   }`}>
-                    {depIsPaid ? `Deposit Paid: ₹${depAmount.toLocaleString('en-IN')}` : `Deposit Unpaid (₹${depAmount.toLocaleString('en-IN')})`}
+                    {depIsPaid ? `Escrow Held: ₹${depAmount.toLocaleString('en-IN')}` : `Deposit Unpaid (₹${depAmount.toLocaleString('en-IN')})`}
                   </span>
                 </div>
 
@@ -362,18 +369,29 @@ export default function TenantsDirectory() {
                   <b>Reason:</b> {req.moveOutReason || 'Tenure completed'}
                 </p>
 
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7]">
-                  <label className="text-[11px] font-bold text-[#171717]">Deposit Refund to Tenant (₹)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={refundInputVal}
-                    onChange={(e) => {
-                      const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
-                      setMoveOutRefundOverrides(prev => ({ ...prev, [req.id]: clean }));
-                    }}
-                    className="w-28 px-2.5 py-1 rounded-lg border border-[#D2DDD7] bg-white text-right font-black text-xs text-[#06110c]"
-                  />
+                {/* Escrow Reconciliation Breakdown */}
+                <div className="p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between text-slate-700">
+                    <span>Deposit Held in Escrow</span>
+                    <span className="font-bold font-tabular">₹{depositHeld.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-rose-700">
+                    <span>Less: Unpaid Rent / Dues</span>
+                    <span className="font-bold font-tabular">− ₹{unpaidDues.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#D2DDD7]">
+                    <label className="font-black text-[#06110c]">Net Refund to Tenant Bank (₹)</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={refundInputVal}
+                      onChange={(e) => {
+                        const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                        setMoveOutRefundOverrides(prev => ({ ...prev, [req.id]: clean }));
+                      }}
+                      className="w-28 px-2.5 py-1 rounded-lg border border-[#D2DDD7] bg-white text-right font-black text-xs text-[#06110c]"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 pt-1">
@@ -592,7 +610,27 @@ export default function TenantsDirectory() {
                           <Phone className="h-3.5 w-3.5" />
                         </button>
                         <button
-                          onClick={() => {
+                          onClick={async () => {
+                            try {
+                              const tok = typeof window !== 'undefined'
+                                ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+                                : null;
+                              const checkRes = await fetch(`/api/tenants/agreement-readiness?tenantId=${encodeURIComponent(t.id)}`, {
+                                cache: 'no-store',
+                                credentials: 'include',
+                                headers: tok ? { Authorization: `Bearer ${tok}` } : {}
+                              });
+                              const checkJson = await checkRes.json();
+                              if (checkRes.ok && checkJson?.success && !checkJson.data?.agreementUnlocked) {
+                                addNotification(
+                                  'Agreement Locked — Verification Required',
+                                  checkJson.data?.blockers?.join(' ') || 'Deposit payment and both bank accounts must be verified before issuing the Lease Agreement.',
+                                  'SYSTEM'
+                                );
+                                return;
+                              }
+                            } catch {}
+
                             const agreementText = `========================================================================
 MODEL TENANCY AGREEMENT (UNDER MODEL TENANCY ACT, 2021)
 ========================================================================
@@ -602,9 +640,10 @@ EMAIL: ${t.email}
 UNIT / ROOM: Unit ${t.unitNumber}
 PROPERTY: ${properties.find(p => p.id === t.propertyId)?.name || 'Staywise Asset'}
 MONTHLY RENT: INR ${t.monthlyRent.toLocaleString('en-IN')}
-SECURITY DEPOSIT: INR ${(t.depositPaid || t.monthlyRent * 2).toLocaleString('en-IN')}
+SECURITY DEPOSIT: INR ${(t.depositPaid || t.monthlyRent * 2).toLocaleString('en-IN')} (${t.depositStatus || 'PENDING'})
 LEASE PERIOD: ${t.leaseStart} to ${t.leaseEnd}
-AADHAAR eSIGN: VERIFIED (VID: ****-****-9102)
+AADHAAR eSIGN: VERIFIED
+ESCROW & BANK GATE: VERIFIED (RENT AUTO-DEBIT & DEPOSIT REFUND ACTIVE)
 DIGITAL STAMP: STAMP-IN-KA-2026-${t.id.slice(-6).toUpperCase()}
 ------------------------------------------------------------------------
 This agreement is legally binding and digitally registered in the Staywise Escrow Ledger.

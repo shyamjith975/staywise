@@ -525,6 +525,48 @@ export default function TenantDashboard() {
   const [depositPaySaving, setDepositPaySaving] = useState(false);
   const [depositPayError, setDepositPayError] = useState('');
 
+  // Authoritative Escrow & Bank Verification Gate for Agreement Unlock (SQLite-backed)
+  const [agreementReadiness, setAgreementReadiness] = useState<{
+    agreementUnlocked: boolean;
+    depositReady: boolean;
+    tenantBankReady: boolean;
+    tenantAutopayReady: boolean;
+    ownerKycReady: boolean;
+    ownerBankReady: boolean;
+    unpaidDuesTotal: number;
+    depositHeld: number;
+    estimatedRefund: number;
+    refundDestination: string;
+    blockers: string[];
+  } | null>(null);
+
+  const loadAgreementReadiness = React.useCallback(async () => {
+    if (!currentTenant?.id) return;
+    try {
+      const candidates = typeof window !== 'undefined'
+        ? [sessionStorage.getItem('staywise_token'), localStorage.getItem('staywise_token')].filter(Boolean) as string[]
+        : [];
+      const token = candidates[0] || null;
+      const res = await fetch(`/api/tenants/agreement-readiness?tenantId=${encodeURIComponent(currentTenant.id)}`, {
+        cache: 'no-store',
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      const json = await res.json();
+      if (res.ok && json?.success && json.data) {
+        setAgreementReadiness(json.data);
+      }
+    } catch {}
+  }, [currentTenant?.id]);
+
+  useEffect(() => {
+    loadAgreementReadiness();
+    if (typeof window === 'undefined') return;
+    const onBankUpdated = () => loadAgreementReadiness();
+    window.addEventListener('staywise:tenant-banking-updated', onBankUpdated);
+    return () => window.removeEventListener('staywise:tenant-banking-updated', onBankUpdated);
+  }, [loadAgreementReadiness, currentTenant?.depositStatus, tenantBankConfirmed, tenantAutopayEnabled]);
+
   const handlePaySecurityDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentTenant) return;
@@ -2333,6 +2375,62 @@ export default function TenantDashboard() {
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
             <h3 className="text-base font-extrabold text-[#171717]">My Tenancy Documents</h3>
             <div className="space-y-2">
+              {agreementReadiness && (
+                <div className={`p-3 rounded-2xl border space-y-2 text-[11px] ${
+                  agreementReadiness.agreementUnlocked
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    : 'bg-amber-50 border-amber-200 text-amber-950'
+                }`}>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-black flex items-center gap-1.5">
+                      {agreementReadiness.agreementUnlocked ? (
+                        <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 text-amber-700" />
+                      )}
+                      <span>
+                        {agreementReadiness.agreementUnlocked
+                          ? 'Escrow Protected • Agreement Unlocked'
+                          : 'Agreement Locked — Complete Deposit & Bank Verification'}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                    <span className={`px-2 py-0.5 rounded-full border ${agreementReadiness.depositReady ? 'bg-white text-emerald-800 border-emerald-300' : 'bg-white text-rose-800 border-rose-300'}`}>
+                      {agreementReadiness.depositReady ? '✓ Deposit Secured' : '✕ Deposit Pending'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full border ${agreementReadiness.tenantBankReady && agreementReadiness.tenantAutopayReady ? 'bg-white text-emerald-800 border-emerald-300' : 'bg-white text-rose-800 border-rose-300'}`}>
+                      {agreementReadiness.tenantBankReady && agreementReadiness.tenantAutopayReady ? '✓ Your Bank & Auto-Debit' : '✕ Your Bank & Auto-Debit'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full border ${agreementReadiness.ownerKycReady && agreementReadiness.ownerBankReady ? 'bg-white text-emerald-800 border-emerald-300' : 'bg-white text-amber-800 border-amber-300'}`}>
+                      {agreementReadiness.ownerKycReady && agreementReadiness.ownerBankReady ? '✓ Owner KYC & Bank' : '✕ Owner KYC & Bank'}
+                    </span>
+                  </div>
+                  {!agreementReadiness.agreementUnlocked && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {!agreementReadiness.depositReady && (
+                        <button
+                          type="button"
+                          onClick={() => setIsDepositPayModalOpen(true)}
+                          className="px-3 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Pay Deposit
+                        </button>
+                      )}
+                      {(!agreementReadiness.tenantBankReady || !agreementReadiness.tenantAutopayReady) && (
+                        <button
+                          type="button"
+                          onClick={() => setIsTenantBankModalOpen(true)}
+                          className="px-3 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Verify Bank &amp; Auto-Debit
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {residentDocs.length === 0 ? (
                 <div className="p-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
                   <FileText className="h-7 w-7 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
@@ -2340,19 +2438,39 @@ export default function TenantDashboard() {
                   <p className="text-[11px] text-[#78909C] mt-0.5">Your signed rental agreement and deposit certificates will appear here once executed.</p>
                 </div>
               ) : (
-                residentDocs.map(doc => (
+                residentDocs.map(doc => {
+                  const isAgreementDoc = doc.type === 'RENTAL_AGREEMENT' || doc.name?.toLowerCase().includes('agreement');
+                  const isLockedAgreement = isAgreementDoc && agreementReadiness !== null && !agreementReadiness.agreementUnlocked;
+                  return (
                   <div key={doc.id} className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <FileText className="h-4 w-4 text-[#06110c] shrink-0" />
                       <div className="min-w-0">
                         <span className="font-bold text-[#171717] truncate block">{doc.name}</span>
-                        {(doc.type === 'RENTAL_AGREEMENT' || doc.name?.toLowerCase().includes('agreement')) && (
-                          <span className="text-[10px] font-bold text-emerald-700">Auto-Generated Digital Agreement</span>
+                        {isAgreementDoc && (
+                          <span className={`text-[10px] font-bold ${isLockedAgreement ? 'text-rose-700' : 'text-emerald-700'}`}>
+                            {isLockedAgreement
+                              ? 'Locked — complete Deposit & Bank Verification to download'
+                              : 'Escrow Verified Digital Agreement'}
+                          </span>
                         )}
                       </div>
                     </div>
                     <button 
                       onClick={() => {
+                        if (isLockedAgreement) {
+                          addNotification(
+                            'Agreement Locked',
+                            agreementReadiness?.blockers?.[0] || 'Complete deposit payment and bank/auto-debit verification to unlock your agreement.',
+                            'SYSTEM'
+                          );
+                          if (!agreementReadiness?.depositReady) {
+                            setIsDepositPayModalOpen(true);
+                          } else if (!agreementReadiness?.tenantBankReady || !agreementReadiness?.tenantAutopayReady) {
+                            setIsTenantBankModalOpen(true);
+                          }
+                          return;
+                        }
                         const docText = doc.content || `STAYWISE OFFICIAL RESIDENT DOCUMENT
 DOCUMENT: ${doc.name}
 TENANT: ${currentTenant?.name || currentUser?.name || 'Resident'}
@@ -2373,12 +2491,22 @@ Official copy registered in the Staywise Tenancy Portal.`;
                         URL.revokeObjectURL(url);
                         addNotification('Document Downloaded', `Downloaded ${doc.name}`, 'SYSTEM');
                       }}
-                      className="p-1.5 rounded-full hover:bg-[#DCE8E1] text-[#546E7A] hover:text-[#171717] transition cursor-pointer shrink-0"
+                      className={`p-1.5 rounded-full transition cursor-pointer shrink-0 ${
+                        isLockedAgreement
+                          ? 'bg-rose-100 text-rose-700 hover:bg-rose-200'
+                          : 'hover:bg-[#DCE8E1] text-[#546E7A] hover:text-[#171717]'
+                      }`}
+                      title={isLockedAgreement ? 'Locked until Deposit & Bank Verification completed' : 'Download document'}
                     >
-                      <Download className="h-3.5 w-3.5 text-[#06110c]" />
+                      {isLockedAgreement ? (
+                        <AlertCircle className="h-3.5 w-3.5 text-rose-700" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5 text-[#06110c]" />
+                      )}
                     </button>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
