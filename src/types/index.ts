@@ -401,9 +401,11 @@ export interface Roommate {
   email: string;
   splitPercentage: number;
   rentShare: number;
+  maintenanceShare?: number;
   utilityShare: number;
   totalPayable: number;
   status: 'Paid' | 'Pending';
+  inviteStatus?: 'Pending' | 'Active';
   isPrimary: boolean;
 }
 

@@ -134,11 +134,30 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const primarySharePct = Number(primaryTenant.rentSharePercentage) || 100;
     const baseUnitRent =
-      (primaryTenant.rentSharePercentage && primaryTenant.rentSharePercentage < 100 && primaryTenant.monthlyRent > 0)
-        ? Math.round((primaryTenant.monthlyRent * 100) / primaryTenant.rentSharePercentage)
+      primarySharePct < 100 && primaryTenant.monthlyRent > 0
+        ? Math.round((primaryTenant.monthlyRent * 100) / primarySharePct)
         : Number(primaryTenant.monthlyRent) || 15000;
+
+    // Fetch exact full unit monthly maintenance from unpaid invoice (scaled if already split) or property.maintenanceFee
+    const allInvoices = await db.invoices.findMany();
+    const primaryUnpaidInv = allInvoices.find(
+      i => i.tenantId === primaryTenant.id && i.status !== 'Paid'
+    );
+    const baseUnitMaintenance = (() => {
+      if (primaryUnpaidInv && primaryUnpaidInv.camCharges !== undefined && primaryUnpaidInv.camCharges > 0) {
+        return primarySharePct < 100
+          ? Math.round((Number(primaryUnpaidInv.camCharges) * 100) / primarySharePct)
+          : Number(primaryUnpaidInv.camCharges);
+      }
+      return Math.max(0, Number(targetProperty?.maintenanceFee || 0));
+    })();
+
     const roommateRent = Math.round((baseUnitRent * splitPct) / 100);
+    const roommateMaintenance = Math.round((baseUnitMaintenance * splitPct) / 100);
+    const primaryNewRent = Math.max(0, baseUnitRent - roommateRent);
+    const primaryNewMaintenance = Math.max(0, baseUnitMaintenance - roommateMaintenance);
     const roommateId = `t-rm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const ownerUser = targetProperty?.ownerId ? await db.users.findById(targetProperty.ownerId) : null;
@@ -154,6 +173,7 @@ export async function POST(req: NextRequest) {
       propertyCity: targetProperty?.city,
       unitNumber: primaryTenant.unitNumber,
       tenancyType: primaryTenant.tenancyType,
+      camCharges: roommateMaintenance,
       monthlyRent: roommateRent,
       depositAmount: 0,
       depositScheme: 'STANDARD_ADVANCE',
@@ -163,6 +183,7 @@ export async function POST(req: NextRequest) {
       includeFoodPlan: primaryTenant.hasFood
     });
 
+    // Save roommate as PENDING until they explicitly verify & accept the split!
     const roommateTenant = await db.tenants.create({
       id: roommateId,
       userId: roommateUser.id,
@@ -178,7 +199,7 @@ export async function POST(req: NextRequest) {
       leaseStart: primaryTenant.leaseStart,
       leaseEnd: primaryTenant.leaseEnd,
       rentDueDate: primaryTenant.rentDueDate || 5,
-      autopayActive: true,
+      autopayActive: false,
       reliabilityScore: 100,
       kycVerified: Boolean(roommateUser.ekycVerified),
       rewardsBalance: 500,
@@ -192,19 +213,18 @@ export async function POST(req: NextRequest) {
       coTenantEmail: primaryTenant.email,
       rentSharePercentage: splitPct,
       documents: [agreementDoc],
-      status: 'Active'
+      status: 'Pending'
     });
 
-    // Update primary tenant link so both sides persist in SQLite
+    // Store pending roommate link on primary tenant (do NOT split primary invoice until roommate confirms!)
     await db.tenants.update(primaryTenant.id, {
-      roomSharing: '2_Sharing',
       coTenantId: roommateTenant.id,
       coTenantName: roommateTenant.name,
       coTenantPhone: roommateTenant.phone,
       coTenantEmail: roommateTenant.email
     });
 
-    // Record connection record for tracking & owner visibility
+    // Record PENDING connection request awaiting roommate verification & confirmation
     await db.tenantConnections.create({
       id: `conn-rm-${Date.now()}`,
       tenantUserId: roommateUser.id,
@@ -219,7 +239,7 @@ export async function POST(req: NextRequest) {
       monthlyRent: roommateRent,
       depositAmount: 0,
       leaseStartDate: primaryTenant.leaseStart || new Date().toISOString().split('T')[0],
-      status: 'APPROVED',
+      status: 'PENDING_APPROVAL',
       createdAt: new Date().toISOString(),
       tenancyType: primaryTenant.tenancyType || 'Residential',
       depositScheme: 'STANDARD_ADVANCE',
@@ -234,15 +254,26 @@ export async function POST(req: NextRequest) {
     invalidateBootstrapCache();
 
     const origin = req.headers.get('origin') || req.nextUrl.origin;
-    const inviteLink = `${origin}/invite?propertyId=${encodeURIComponent(primaryTenant.propertyId)}&propertyName=${encodeURIComponent(primaryTenant.propertyName)}&unitNumber=${encodeURIComponent(primaryTenant.unitNumber)}&rent=${roommateRent}&deposit=0&name=${encodeURIComponent(rawName)}&email=${encodeURIComponent(rawEmail)}&phone=${encodeURIComponent(rawPhone)}&ownerId=${encodeURIComponent(targetProperty?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(primaryTenant.tenancyType || 'Residential')}&isCoTenant=true`;
+    const inviteLink = `${origin}/invite?propertyId=${encodeURIComponent(primaryTenant.propertyId)}&propertyName=${encodeURIComponent(primaryTenant.propertyName)}&unitNumber=${encodeURIComponent(primaryTenant.unitNumber)}&rent=${roommateRent}&maintenance=${roommateMaintenance}&deposit=0&name=${encodeURIComponent(rawName)}&email=${encodeURIComponent(rawEmail)}&phone=${encodeURIComponent(rawPhone)}&ownerId=${encodeURIComponent(targetProperty?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(primaryTenant.tenancyType || 'Residential')}&isCoTenant=true&roommateTenantId=${encodeURIComponent(roommateTenant.id)}`;
 
     return NextResponse.json(
       {
         success: true,
-        message: `${rawName} saved as roommate in Unit ${primaryTenant.unitNumber}. Share the invite link so they can set their password & complete eKYC.`,
+        message: `Invite sent to ${rawName}. Split (Rent ₹${roommateRent.toLocaleString('en-IN')} + Maint. ₹${roommateMaintenance.toLocaleString('en-IN')}) will activate after ${rawName} confirms.`,
         data: {
           roommate: roommateTenant,
-          inviteLink
+          inviteLink,
+          splitPreview: {
+            unitTotalRent: baseUnitRent,
+            unitTotalMaintenance: baseUnitMaintenance,
+            splitPercentage: splitPct,
+            roommateRent,
+            roommateMaintenance,
+            roommateTotal: roommateRent + roommateMaintenance,
+            primaryNewRent,
+            primaryNewMaintenance,
+            primaryNewTotal: primaryNewRent + primaryNewMaintenance
+          }
         }
       },
       { status: 201 }

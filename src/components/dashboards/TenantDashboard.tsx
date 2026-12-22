@@ -408,20 +408,33 @@ export default function TenantDashboard() {
         t.propertyId === currentTenant.propertyId && 
         String(t.unitNumber || '').trim().toLowerCase() === String(currentTenant.unitNumber || '').trim().toLowerCase()
       );
+      const mySharePct = Number(currentTenant.rentSharePercentage) || 100;
+      const myPendingInvForUnit = invoices.find(i => i.tenantId === currentTenant.id && i.status !== 'Paid');
+      const fullUnitMaintForDisplay = myPendingInvForUnit && Number(myPendingInvForUnit.camCharges) > 0
+        ? (mySharePct < 100 ? Math.round((Number(myPendingInvForUnit.camCharges) * 100) / mySharePct) : Number(myPendingInvForUnit.camCharges))
+        : Math.max(0, Number(matchedProp?.maintenanceFee || 0));
+
       for (const urm of unitRoommates) {
         const rShare = Math.round(urm.monthlyRent || 0);
+        const rmSplitPct = Number(urm.rentSharePercentage) || 50;
+        const rmInv = invoices.find(i => i.tenantId === urm.id && i.status !== 'Paid');
+        const mShare = rmInv && rmInv.camCharges !== undefined
+          ? Math.round(Number(rmInv.camCharges) || 0)
+          : Math.round((fullUnitMaintForDisplay * rmSplitPct) / 100);
         const ownerUser = matchedProp?.ownerId ? users.find(u => u.id === matchedProp.ownerId) : undefined;
-        const inviteUrl = `${origin}/invite?propertyId=${encodeURIComponent(urm.propertyId)}&propertyName=${encodeURIComponent(urm.propertyName || matchedProp?.name || '')}&unitNumber=${encodeURIComponent(urm.unitNumber)}&rent=${rShare}&deposit=0&name=${encodeURIComponent(urm.name)}&email=${encodeURIComponent(urm.email)}&phone=${encodeURIComponent(urm.phone || '')}&ownerId=${encodeURIComponent(matchedProp?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(urm.tenancyType || 'Residential')}&isCoTenant=true`;
+        const inviteUrl = `${origin}/invite?propertyId=${encodeURIComponent(urm.propertyId)}&propertyName=${encodeURIComponent(urm.propertyName || matchedProp?.name || '')}&unitNumber=${encodeURIComponent(urm.unitNumber)}&rent=${rShare}&maintenance=${mShare}&deposit=0&name=${encodeURIComponent(urm.name)}&email=${encodeURIComponent(urm.email)}&phone=${encodeURIComponent(urm.phone || '')}&ownerId=${encodeURIComponent(matchedProp?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(urm.tenancyType || 'Residential')}&isCoTenant=true&roommateTenantId=${encodeURIComponent(urm.id)}`;
         matchedRoommates.push({
           id: urm.id,
           name: urm.name,
           phone: urm.phone,
           email: urm.email,
-          splitPercentage: urm.rentSharePercentage || 50,
+          splitPercentage: rmSplitPct,
           rentShare: rShare,
+          maintenanceShare: mShare,
           utilityShare: 0,
-          totalPayable: rShare,
-          status: urm.kycVerified ? 'Paid' : 'Pending',
+          totalPayable: rShare + mShare,
+          status: urm.status === 'Pending' ? 'Pending' : (urm.kycVerified ? 'Paid' : 'Pending'),
+          inviteStatus: urm.status === 'Pending' ? 'Pending' : 'Active',
           kycVerified: Boolean(urm.kycVerified),
           inviteLink: inviteUrl,
           isPrimary: false
@@ -438,6 +451,7 @@ export default function TenantDashboard() {
         if (!alreadyIncluded) {
           const splitPct = currentTenant.rentSharePercentage ? Math.max(10, 100 - currentTenant.rentSharePercentage) : 50;
           const rShare = Math.round(((currentTenant.monthlyRent || 20000) * splitPct) / 100);
+          const mShare = Math.round((fullUnitMaintForDisplay * splitPct) / 100);
           matchedRoommates.push({
             id: currentTenant.coTenantId || 'rm-cotenant',
             name: currentTenant.coTenantName,
@@ -445,9 +459,11 @@ export default function TenantDashboard() {
             email: currentTenant.coTenantEmail || '',
             splitPercentage: splitPct,
             rentShare: rShare,
+            maintenanceShare: mShare,
             utilityShare: 0,
-            totalPayable: rShare,
+            totalPayable: rShare + mShare,
             status: 'Pending',
+            inviteStatus: 'Pending',
             kycVerified: false,
             isPrimary: false
           });
@@ -2059,7 +2075,11 @@ export default function TenantDashboard() {
     (currentTenant?.propertyId && p.id === currentTenant.propertyId) ||
     (currentTenant?.propertyName && p.name.toLowerCase() === currentTenant.propertyName.toLowerCase())
   );
-  const effectiveMaintenance = Number(pendingInvoice?.camCharges ?? tenantProperty?.maintenanceFee ?? 0) || 0;
+  const tenantSharePct = Number(currentTenant.rentSharePercentage) || 100;
+  const fullPropMaintenance = Math.max(0, Number(tenantProperty?.maintenanceFee || 0));
+  const effectiveMaintenance = pendingInvoice && pendingInvoice.camCharges !== undefined
+    ? Math.max(0, Number(pendingInvoice.camCharges) || 0)
+    : Math.round((fullPropMaintenance * tenantSharePct) / 100);
   const effectiveBaseRent = Number(pendingInvoice?.baseRent ?? currentTenant.monthlyRent ?? 0) || 0;
   const rentAmount = pendingInvoice
     ? (Number(pendingInvoice.totalAmount) || (effectiveBaseRent + effectiveMaintenance))
@@ -2167,6 +2187,78 @@ export default function TenantDashboard() {
           </button>
         </div>
       </div>
+
+      {/* Pending Roommate Confirmation Banner (for invited roommate to explicitly verify & accept or decline) */}
+      {currentTenant?.status === 'Pending' && (() => {
+        const mySharePctConfirm = Number(currentTenant.rentSharePercentage) || 50;
+        const unitFullMaint = Math.max(0, Number(tenantProperty?.maintenanceFee || 0));
+        const myMaintShareConfirm = pendingInvoice && pendingInvoice.camCharges !== undefined
+          ? Number(pendingInvoice.camCharges)
+          : Math.round((unitFullMaint * mySharePctConfirm) / 100);
+        const myRentShareConfirm = Number(currentTenant.monthlyRent) || 0;
+        const handleRoommateDecision = async (action: 'ACCEPT' | 'DECLINE') => {
+          try {
+            const token = typeof window !== 'undefined'
+              ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+              : null;
+            const res = await fetch('/api/tenants/roommates/confirm', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {})
+              },
+              body: JSON.stringify({ roommateTenantId: currentTenant.id, action })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.success) {
+              addNotification('Action Failed', data?.error || 'Could not process roommate confirmation.', 'SYSTEM');
+              return;
+            }
+            addNotification(
+              action === 'ACCEPT' ? 'Roommate Split Confirmed!' : 'Invitation Declined',
+              data.message || (action === 'ACCEPT' ? 'Your split rent & maintenance are now active.' : 'Invitation declined.'),
+              'SYSTEM'
+            );
+            await refreshData();
+          } catch {
+            addNotification('Network Error', 'Could not reach server to confirm invitation.', 'SYSTEM');
+          }
+        };
+        return (
+          <div className="rounded-3xl bg-indigo-50 border-2 border-indigo-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="space-y-1">
+              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                Verification Required
+              </span>
+              <h3 className="text-sm font-black text-indigo-950">
+                {currentTenant.coTenantName || 'A resident'} invited you as a roommate in {currentTenant.propertyName} • Unit {currentTenant.unitNumber}
+              </h3>
+              <p className="text-xs text-indigo-900">
+                Proposed <b>{mySharePctConfirm}% Split</b>: Rent <b>₹{myRentShareConfirm.toLocaleString('en-IN')}</b>
+                {myMaintShareConfirm > 0 && <> + Maintenance <b>₹{myMaintShareConfirm.toLocaleString('en-IN')}</b></>}
+                {' '}= <b>₹{(myRentShareConfirm + myMaintShareConfirm).toLocaleString('en-IN')}/mo</b>.
+                Splitting takes effect only after you verify and accept.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleRoommateDecision('ACCEPT')}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition cursor-pointer"
+              >
+                ✓ Verify &amp; Accept
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRoommateDecision('DECLINE')}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-bold transition cursor-pointer"
+              >
+                Decline
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Mandatory Security Deposit Payment Banner (Hidden if owner marked Advance Already Paid or refunded) */}
       {currentTenant && (currentTenant.depositPaid || 0) > 0 && currentTenant.depositStatus !== 'PAID' && currentTenant.depositStatus !== 'REFUNDED' && (
@@ -2463,7 +2555,9 @@ export default function TenantDashboard() {
                           </span>
                         </div>
                         <div className="text-[11px] text-[#546E7A]">
-                          Rent Share: ₹{rm.rentShare.toLocaleString('en-IN')}/mo{rm.email ? ` • ${rm.email}` : ''}
+                          Rent: ₹{rm.rentShare.toLocaleString('en-IN')}
+                          {(rm.maintenanceShare || 0) > 0 && <> + Maint.: ₹{(rm.maintenanceShare || 0).toLocaleString('en-IN')}</>}
+                          /mo{rm.email ? ` • ${rm.email}` : ''}
                         </div>
                       </div>
                     </div>
@@ -2473,9 +2567,17 @@ export default function TenantDashboard() {
                         ₹{rm.totalPayable.toLocaleString('en-IN')}
                       </span>
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        rm.kycVerified ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-[#fbebeb] text-[#7a1413] border border-[#f5c2c2]'
+                        rm.inviteStatus === 'Pending'
+                          ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                          : rm.kycVerified
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                          : 'bg-[#fbebeb] text-[#7a1413] border border-[#f5c2c2]'
                       }`}>
-                        {rm.kycVerified ? 'eKYC Verified' : 'eKYC Invite Pending'}
+                        {rm.inviteStatus === 'Pending'
+                          ? 'Pending Confirmation'
+                          : rm.kycVerified
+                          ? 'Confirmed & Verified'
+                          : 'eKYC Pending'}
                       </span>
                       {rm.inviteLink && !rm.kycVerified && (
                         <button
@@ -3179,8 +3281,11 @@ Official copy registered in the Staywise Tenancy Portal.`;
                       return;
                     }
                     const rm = data.data?.roommate;
+                    const splitPreview = data.data?.splitPreview;
                     const inviteLink = data.data?.inviteLink || '';
                     if (rm) {
+                      const previewMaint = splitPreview?.roommateMaintenance ?? 0;
+                      const previewRent = splitPreview?.roommateRent ?? rm.monthlyRent;
                       setRoommates(prev => [
                         ...prev,
                         {
@@ -3189,10 +3294,12 @@ Official copy registered in the Staywise Tenancy Portal.`;
                           phone: rm.phone,
                           email: rm.email,
                           splitPercentage: rm.rentSharePercentage || newRoommate.splitPercentage,
-                          rentShare: rm.monthlyRent,
+                          rentShare: previewRent,
+                          maintenanceShare: previewMaint,
                           utilityShare: 0,
-                          totalPayable: rm.monthlyRent,
+                          totalPayable: previewRent + previewMaint,
                           status: 'Pending',
+                          inviteStatus: 'Pending',
                           kycVerified: Boolean(rm.kycVerified),
                           inviteLink,
                           isPrimary: false
@@ -3201,7 +3308,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     }
                     setRoommateInviteResult({ name: newRoommate.name.trim(), inviteLink });
                     setNewRoommate({ name: '', phone: '', email: '', splitPercentage: 50 });
-                    addNotification('Roommate Added', `${rm?.name || 'Roommate'} saved to unit in SQLite. Send their invite link for eKYC.`, 'SYSTEM');
+                    addNotification('Confirmation Invite Sent', `Waiting for ${rm?.name || 'roommate'} to verify & accept the rent + maintenance split.`, 'SYSTEM');
                     await refreshData();
                   } catch {
                     setRoommateError('Network error while saving roommate.');
@@ -3255,13 +3362,43 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     onChange={e => setNewRoommate({ ...newRoommate, splitPercentage: Number(e.target.value) })}
                     className="w-full accent-[#06110c]"
                   />
+                  {(() => {
+                    const basePct = Number(currentTenant?.rentSharePercentage) || 100;
+                    const unitRent = basePct < 100 ? Math.round((effectiveBaseRent * 100) / basePct) : effectiveBaseRent;
+                    const unitMaint = basePct < 100 ? Math.round((effectiveMaintenance * 100) / basePct) : effectiveMaintenance;
+                    const rmRent = Math.round((unitRent * newRoommate.splitPercentage) / 100);
+                    const rmMaint = Math.round((unitMaint * newRoommate.splitPercentage) / 100);
+                    const myRent = Math.max(0, unitRent - rmRent);
+                    const myMaint = Math.max(0, unitMaint - rmMaint);
+                    return (
+                      <div className="mt-2 p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[10px] space-y-1">
+                        <div className="flex justify-between font-bold text-[#171717]">
+                          <span>Roommate ({newRoommate.splitPercentage}%):</span>
+                          <span>
+                            ₹{(rmRent + rmMaint).toLocaleString('en-IN')}/mo
+                            {unitMaint > 0 && ` (₹${rmRent.toLocaleString('en-IN')} + ₹${rmMaint.toLocaleString('en-IN')} maint.)`}
+                          </span>
+                        </div>
+                        <div className="flex justify-between font-bold text-[#171717]">
+                          <span>You ({100 - newRoommate.splitPercentage}%):</span>
+                          <span>
+                            ₹{(myRent + myMaint).toLocaleString('en-IN')}/mo
+                            {unitMaint > 0 && ` (₹${myRent.toLocaleString('en-IN')} + ₹${myMaint.toLocaleString('en-IN')} maint.)`}
+                          </span>
+                        </div>
+                        <p className="text-[9px] text-[#546E7A] pt-0.5">
+                          Requires roommate verification — split applies only after they accept.
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <button
                   type="submit"
                   disabled={roommateSaving}
                   className="w-full py-2.5 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] disabled:opacity-50 transition cursor-pointer"
                 >
-                  {roommateSaving ? 'Saving Roommate...' : 'Save Roommate & Generate Invite Link'}
+                  {roommateSaving ? 'Sending Invite...' : 'Send Roommate Invite for Confirmation'}
                 </button>
               </form>
             )}
