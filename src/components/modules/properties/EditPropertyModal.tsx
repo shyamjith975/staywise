@@ -249,8 +249,13 @@ export default function EditPropertyModal() {
     handleClose();
   };
 
-  const handleDelete = () => {
-    deleteProperty(propertyToEdit.id);
+  const handleDelete = async () => {
+    setSaveError(null);
+    const result = await deleteProperty(propertyToEdit.id);
+    if (!result?.success) {
+      setSaveError(result?.error || 'Failed to remove property.');
+      return;
+    }
     handleClose();
   };
 

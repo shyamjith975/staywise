@@ -474,6 +474,20 @@ const AppStateContext = createContext<AppStateContextType | undefined>(undefined
 
 // Tab-scoped Session Storage Helpers
 // sessionStorage provides strict tab isolation (Tab 1 cannot overwrite Tab 2)
+function extractTokenUserId(tok: string | null): string | null {
+  if (!tok || !tok.startsWith('sw_')) return null;
+  try {
+    const b64 = tok.slice(3).split('.')[0];
+    if (!b64) return null;
+    const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+    const decoded = atob(padded);
+    return decoded.split(':')[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 function getTabSessionItem(key: string): string | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -538,7 +552,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (savedUser) {
         try {
           const parsed = JSON.parse(savedUser);
-          if (parsed && parsed.email) setCurrentUser(parsed);
+          if (parsed && parsed.email) {
+            setCurrentUser(parsed);
+            const sessTok = sessionStorage.getItem('staywise_token');
+            const locTok = localStorage.getItem('staywise_token');
+            const matched =
+              sessTok && extractTokenUserId(sessTok) === parsed.id
+                ? sessTok
+                : locTok && extractTokenUserId(locTok) === parsed.id
+                ? locTok
+                : null;
+            if (matched) setSessionToken(matched);
+          }
         } catch (e) {}
       }
       if (savedPortfolio) {
@@ -1003,6 +1028,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const lastEtagRef = React.useRef<string>('');
   const lastLoadTimeRef = React.useRef<number>(0);
 
+  const getMatchedAuthToken = (targetUserId?: string): string | null => {
+    const uid = targetUserId || currentUser?.id;
+    const rawSessTok = typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') : null;
+    const rawLocalTok = typeof window !== 'undefined' ? localStorage.getItem('staywise_token') : null;
+    const matches = (tok: string | null) => Boolean(tok && (!uid || extractTokenUserId(tok) === uid));
+
+    if (matches(rawSessTok)) return rawSessTok;
+    if (matches(sessionToken)) return sessionToken;
+    if (matches(rawLocalTok)) return rawLocalTok;
+    return null;
+  };
+
   // Authoritative data loading function directly from persistent SQLite via /api/bootstrap
   const loadDatabaseData = async (userParam?: DemoCredential, force = false): Promise<void> => {
     // 0. Optimization: Do NOT fire unauthenticated bootstrap queries on landing page
@@ -1111,16 +1148,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (json.success && json.data) {
           const d = json.data;
           if (Array.isArray(d.properties)) {
-            setProperties(prev => {
-              const serverMap = new Map(d.properties.map((p: any) => [p.id, p]));
-              const merged = [...d.properties];
-              for (const p of prev) {
-                if (!serverMap.has(p.id)) {
-                  merged.push(p);
-                }
-              }
-              return merged;
-            });
+            setProperties(d.properties);
           }
           if (Array.isArray(d.tenants)) setTenants(d.tenants);
           if (Array.isArray(d.invoices)) setInvoices(d.invoices);
@@ -1289,10 +1317,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     // Persist to database via API
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(assignedOwnerId);
       const res = await fetch('/api/properties', {
         method: 'POST',
-        credentials: 'include',
+        credentials: effectiveToken ? 'include' : 'omit',
         headers: { 
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -1329,9 +1357,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     // Persist to database via API
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
       await fetch(`/api/properties/${propertyId}/verify`, {
         method: 'POST',
+        credentials: effectiveToken ? 'include' : 'omit',
         headers: { 
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -1352,12 +1381,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     // Persist to database via API
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      if (!effectiveToken) {
+        if (previousProperty) {
+          setProperties(prev => prev.map(p => p.id === propertyId ? previousProperty : p));
+        }
+        const errMsg = 'Your login session for this account expired or changed in another tab. Please sign in again to edit this property.';
+        addNotification('Session Mismatch', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
       const res = await fetch(`/api/properties/${propertyId}`, {
         method: 'PUT',
+        credentials: 'include',
         headers: { 
           'Content-Type': 'application/json',
-          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+          'Authorization': `Bearer ${effectiveToken}`
         },
         body: JSON.stringify(updates)
       });
@@ -1418,12 +1456,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     // Persist to database via API
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      if (!effectiveToken) {
+        // Never send a different tab's cookie (e.g. a tenant logged in on another tab)
+        setProperties(prevProperties);
+        setPgRooms(prevPgRooms);
+        setPgBeds(prevPgBeds);
+        const errMsg = 'Your session switched to another account in another tab (e.g. Tenant). Please sign in again as Owner to remove this property.';
+        addNotification('Property Remove Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
       const res = await fetch(`/api/properties/${propertyId}`, {
         method: 'DELETE',
         credentials: 'include',
         headers: {
-          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+          'Authorization': `Bearer ${effectiveToken}`
         }
       });
       const data = await res.json().catch(() => ({}));

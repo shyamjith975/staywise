@@ -33,6 +33,7 @@ export default function PropertyList() {
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Strict multi-tenant data isolation:
   // Owners only see properties added by or mapped to their user ID (ownerId).
@@ -259,10 +260,15 @@ export default function PropertyList() {
                         disabled={deletingId === prop.id}
                         onClick={async () => {
                           setDeletingId(prop.id);
-                          await deleteProperty(prop.id);
+                          setDeleteError(null);
+                          const res = await deleteProperty(prop.id);
                           setDeletingId(null);
-                          setConfirmDeleteId(null);
-                          if (selectedProperty?.id === prop.id) setSelectedProperty(null);
+                          if (!res?.success) {
+                            setDeleteError(res?.error || `Failed to remove "${prop.name}".`);
+                          } else {
+                            setConfirmDeleteId(null);
+                            if (selectedProperty?.id === prop.id) setSelectedProperty(null);
+                          }
                         }}
                         className="flex-1 py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition cursor-pointer disabled:opacity-50"
                       >
@@ -270,7 +276,7 @@ export default function PropertyList() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteId(null)}
+                        onClick={() => { setConfirmDeleteId(null); setDeleteError(null); }}
                         className="py-2 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition cursor-pointer"
                       >
                         Cancel
@@ -279,7 +285,7 @@ export default function PropertyList() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(prop.id)}
+                      onClick={() => { setConfirmDeleteId(prop.id); setDeleteError(null); }}
                       className="py-2 px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -287,6 +293,12 @@ export default function PropertyList() {
                     </button>
                   )}
                 </div>
+
+                {deleteError && confirmDeleteId === prop.id && (
+                  <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700">
+                    {deleteError}
+                  </div>
+                )}
 
                 <button
                   onClick={() => setSelectedProperty(selectedProperty?.id === prop.id ? null : prop)}
