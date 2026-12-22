@@ -65,6 +65,28 @@ export async function POST(req: NextRequest) {
       primaryTenant.userId === auth.user.id ||
       primaryTenant.email?.toLowerCase() === auth.user.email.toLowerCase();
 
+    // PG / Co-Living bed-space residents cannot add roommates (beds are assigned by the property owner)
+    const propTypeLower = String(targetProperty?.type || '').toLowerCase();
+    const tenancyTypeLower = String(primaryTenant.tenancyType || '').toLowerCase();
+    const isPgUnit =
+      tenancyTypeLower.includes('pg') ||
+      tenancyTypeLower.includes('hostel') ||
+      tenancyTypeLower.includes('co-living') ||
+      propTypeLower.includes('pg') ||
+      propTypeLower.includes('hostel') ||
+      propTypeLower.includes('co-living') ||
+      propTypeLower.includes('dorm');
+    if (isPgUnit && !isOwner && !isAdmin) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'PG_ROOMMATE_DISABLED',
+          error: 'PG / bed-space residents cannot add roommates. Room and bed allocation is managed directly by the property owner.'
+        },
+        { status: 403 }
+      );
+    }
+
     if (!isAdmin && !isOwner && !isCallerPrimary) {
       return NextResponse.json(
         { success: false, error: 'FORBIDDEN: You can only add roommates to your own unit.' },

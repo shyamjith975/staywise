@@ -38,6 +38,7 @@ function InviteContent() {
   const companyName = searchParams.get('companyName') || '';
   const isCoTenant = searchParams.get('isCoTenant') === 'true';
   const includeFoodPlan = tenancyType === 'PG' && searchParams.get('includeFoodPlan') === 'true';
+  const isDepositAlreadyPaid = searchParams.get('depositPaid') === 'true';
 
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
@@ -103,6 +104,7 @@ function InviteContent() {
           unitNumber,
           monthlyRent,
           deposit,
+          depositStatus: isDepositAlreadyPaid ? 'PAID' : 'PENDING',
           password,
           confirmPassword,
           aadhaarNumber,
@@ -239,7 +241,9 @@ function InviteContent() {
                 {deposit > 0 ? `₹${deposit.toLocaleString('en-IN')}` : (isCoTenant ? 'Shared w/ Primary' : '₹0')}
               </span>
               <span className="text-[9px] text-slate-400 block">
-                {deposit > 0 ? 'Standard Refundable Escrow' : 'Standard Shared Lease'}
+                {isDepositAlreadyPaid
+                  ? 'Marked as Already Paid by Owner ✓'
+                  : (deposit > 0 ? 'Mandatory Payment on Onboarding' : 'Standard Shared Lease')}
               </span>
             </div>
           </div>

@@ -290,6 +290,7 @@ export default function ExistingTenantWizardModal() {
     rentDueDate: 5,
     tenancyType: 'PG' as TenancyType,
     includeFood: false,
+    depositAlreadyPaid: false,
     companyName: '',
     gstin: '',
     camCharges: '' as string | number,
@@ -527,6 +528,7 @@ export default function ExistingTenantWizardModal() {
       rentDueDate: 5,
       tenancyType: cfg.key as TenancyType,
       includeFood: cfg.defaultFood,
+      depositAlreadyPaid: false,
       companyName: '',
       gstin: '',
       camCharges: '',
@@ -739,6 +741,7 @@ export default function ExistingTenantWizardModal() {
       unitNumber: formData.unitNumber.trim() || '101',
       monthlyRent: Number(formData.monthlyRent) || 25000,
       deposit: Number(formData.deposit) || 50000,
+      depositStatus: formData.depositAlreadyPaid ? 'PAID' : 'PENDING',
       leaseStart: formData.leaseStart,
       leaseEnd: formData.leaseEnd,
       rentDueDate: Number(formData.rentDueDate) || 5,
@@ -784,6 +787,7 @@ export default function ExistingTenantWizardModal() {
     `&type=${encodeURIComponent(formData.tenancyType)}` +
     `&sharing=${encodeURIComponent(roomSharingCode)}` +
     `&includeFoodPlan=${activeConfig.showFoodOption && formData.includeFood ? 'true' : 'false'}` +
+    `&depositPaid=${formData.depositAlreadyPaid ? 'true' : 'false'}` +
     (p.bedCode ? `&bedCode=${encodeURIComponent(p.bedCode)}` : '') +
     (formData.companyName ? `&companyName=${encodeURIComponent(formData.companyName)}` : '') +
     (p.isCo ? '&isCoTenant=true' : '');
@@ -1423,6 +1427,24 @@ export default function ExistingTenantWizardModal() {
                   </div>
                 )}
               </div>
+
+              {/* Owner Toggle: Advance / Security Deposit Already Paid */}
+              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] cursor-pointer hover:bg-[#E8F0EC]/60 transition">
+                <input
+                  type="checkbox"
+                  checked={formData.depositAlreadyPaid}
+                  onChange={(e) => setFormData({ ...formData, depositAlreadyPaid: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 rounded accent-[#06110c] cursor-pointer shrink-0"
+                />
+                <div>
+                  <span className="text-xs font-bold text-[#171717] block">
+                    Advance / Security Deposit Already Paid
+                  </span>
+                  <span className="text-[10px] text-[#666666] block leading-snug">
+                    Tick if the tenant has already paid the advance deposit directly to you. If unticked, paying the deposit will be mandatory for the tenant upon onboarding.
+                  </span>
+                </div>
+              </label>
 
               {/* 8. Live Agreement & Rent Split Summary Table */}
               <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2">

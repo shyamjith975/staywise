@@ -2583,11 +2583,11 @@ class DatabaseEngine {
       const insert = this.sqlite.prepare(`
         INSERT OR REPLACE INTO tenants (
           id, user_id, name, email, phone, property_id, property_name, unit_number,
-          monthly_rent, deposit_paid, lease_start, lease_end, rent_due_date, salary_date,
+          monthly_rent, deposit_paid, deposit_status, deposit_paid_at, lease_start, lease_end, rent_due_date, salary_date,
           autopay_active, reliability_score, kyc_verified, rewards_balance, emergency_contact,
           tenancy_type, has_food, room_sharing, co_tenant_id, co_tenant_name, co_tenant_phone,
           co_tenant_email, rent_share_percentage, aadhaar_number, pan_number, company_name, gstin, status, vacated_at, deposit_scheme, documents_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       insert.run(
@@ -2601,6 +2601,8 @@ class DatabaseEngine {
         tenant.unitNumber,
         tenant.monthlyRent,
         tenant.depositPaid,
+        tenant.depositStatus || 'PENDING',
+        sb(tenant.depositPaidAt, null),
         tenant.leaseStart,
         tenant.leaseEnd,
         tenant.rentDueDate,
@@ -2650,6 +2652,7 @@ class DatabaseEngine {
       unitNumber: string;
       monthlyRent: number;
       deposit: number;
+      depositStatus?: 'PENDING' | 'PAID' | 'REFUNDED';
       leaseStart: string;
       leaseEnd: string;
       rentDueDate: number;
@@ -2797,6 +2800,8 @@ class DatabaseEngine {
         unitNumber: data.unitNumber,
         monthlyRent: primaryMonthlyRent,
         depositPaid: primaryDeposit,
+        depositStatus: data.depositStatus || 'PENDING',
+        depositPaidAt: data.depositStatus === 'PAID' ? new Date().toISOString() : undefined,
         leaseStart: data.leaseStart,
         leaseEnd: data.leaseEnd,
         rentDueDate: data.rentDueDate || 5,
@@ -2847,6 +2852,8 @@ class DatabaseEngine {
           unitNumber: data.unitNumber,
           monthlyRent: ctRent,
           depositPaid: ctDeposit,
+          depositStatus: data.depositStatus || 'PENDING',
+          depositPaidAt: data.depositStatus === 'PAID' ? new Date().toISOString() : undefined,
           leaseStart: data.leaseStart,
           leaseEnd: data.leaseEnd,
           rentDueDate: data.rentDueDate || 5,
@@ -4767,7 +4774,9 @@ class DatabaseEngine {
 
       const touchedPropIds = new Set<string>();
       for (const t of matchedTenants) {
-        this.sqlite.prepare("UPDATE tenants SET status = 'Moved Out', vacated_at = ? WHERE id = ?").run(moveOutDate, t.id);
+        this.sqlite.prepare(
+          "UPDATE tenants SET status = 'Moved Out', vacated_at = ?, deposit_status = CASE WHEN deposit_status = 'PAID' AND ? > 0 THEN 'REFUNDED' ELSE deposit_status END WHERE id = ?"
+        ).run(moveOutDate, settledAmt, t.id);
         if (t.property_id) {
           touchedPropIds.add(t.property_id);
           // 3. Free PG bed if occupied by this tenant
@@ -4779,6 +4788,22 @@ class DatabaseEngine {
             "UPDATE property_units SET status = 'VACANT', current_tenant_id = NULL, current_tenant_name = NULL, lease_end = NULL WHERE property_id = ? AND (current_tenant_id = ? OR LOWER(unit_number) = LOWER(?))"
           ).run(t.property_id, t.id, t.unit_number || '');
         }
+      }
+
+      // 4b. Record authoritative double-entry deposit refund transaction in ledger when refund amount > 0
+      if (Number(settledAmt) > 0) {
+        const ledgerId = `led-ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        this.sqlite.prepare(`
+          INSERT INTO ledger_entries (
+            id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status
+          ) VALUES (?, ?, ?, 'DEBIT', ?, '2100-SECURITY-DEPOSIT-ESCROW', 'SECURITY_DEPOSIT', ?, 'CLEARED')
+        `).run(
+          ledgerId,
+          new Date().toISOString(),
+          `Security Deposit refunded to ${row.tenant_name || 'Tenant'} (Unit ${row.unit_number || ''}) on Move-Out approval`,
+          Number(settledAmt),
+          id
+        );
       }
 
       // Also free any property_unit/bed referenced directly by the connection request

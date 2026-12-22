@@ -2089,8 +2089,8 @@ export default function TenantDashboard() {
         </div>
       </div>
 
-      {/* Mandatory Security Deposit Payment Banner */}
-      {currentTenant && (currentTenant.depositPaid || 0) > 0 && currentTenant.depositStatus !== 'PAID' && (
+      {/* Mandatory Security Deposit Payment Banner (Hidden if owner marked Advance Already Paid or refunded) */}
+      {currentTenant && (currentTenant.depositPaid || 0) > 0 && currentTenant.depositStatus !== 'PAID' && currentTenant.depositStatus !== 'REFUNDED' && (
         <div className="rounded-3xl bg-rose-50 border-2 border-rose-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
           <div className="flex items-start gap-3">
             <div className="h-10 w-10 rounded-2xl bg-rose-100 text-rose-800 border border-rose-300 flex items-center justify-center shrink-0">
@@ -2231,36 +2231,52 @@ export default function TenantDashboard() {
           
           {/* Roommates & Split Rent Card */}
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-3">
+            <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-3 gap-2">
               <div>
-                <h3 className="text-base font-extrabold text-[#171717]">Roommates &amp; Split Rent</h3>
+                <h3 className="text-base font-extrabold text-[#171717]">
+                  {normalizedCategory === 'PG' ? 'Room / Bed Allocation' : 'Roommates & Split Rent'}
+                </h3>
                 <p className="text-xs text-[#666666]">
-                  {roommates.length > 0 
-                    ? `Split unit rent & utilities with verified flatmates`
+                  {normalizedCategory === 'PG'
+                    ? 'PG bed-space assignments are managed directly by your property owner'
+                    : roommates.length > 0
+                    ? 'Split unit rent & utilities with verified flatmates'
                     : 'Add co-tenants or flatmates to split monthly rent & utility bills'}
                 </p>
               </div>
-              <button
-                onClick={() => {
-                  setRoommateError('');
-                  setRoommateInviteResult(null);
-                  setIsAddRoommateModalOpen(true);
-                }}
-                className="px-3 sm:px-3.5 py-1.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer shrink-0"
-                title="Add Roommate"
-              >
-                <UserPlus className="h-3.5 w-3.5 text-[#a31c1b] shrink-0" />
-                <span className="hidden sm:inline">Add Roommate</span>
-                <span className="sm:hidden text-[11px]">+ Add</span>
-              </button>
+              {normalizedCategory === 'PG' ? (
+                <span className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-bold shrink-0">
+                  Owner-Managed Bed
+                </span>
+              ) : (
+                <button
+                  onClick={() => {
+                    setRoommateError('');
+                    setRoommateInviteResult(null);
+                    setIsAddRoommateModalOpen(true);
+                  }}
+                  className="px-3 sm:px-3.5 py-1.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer shrink-0"
+                  title="Add Roommate"
+                >
+                  <UserPlus className="h-3.5 w-3.5 text-[#a31c1b] shrink-0" />
+                  <span className="hidden sm:inline">Add Roommate</span>
+                  <span className="sm:hidden text-[11px]">+ Add</span>
+                </button>
+              )}
             </div>
 
             <div className="space-y-2.5">
               {roommates.length === 0 ? (
                 <div className="p-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
                   <Users className="h-7 w-7 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
-                  <p className="text-xs font-bold text-[#546E7A]">No roommates registered</p>
-                  <p className="text-[11px] text-[#78909C] mt-0.5">Click &ldquo;Add Roommate&rdquo; above to split rent payments seamlessly via WhatsApp UPI links.</p>
+                  <p className="text-xs font-bold text-[#546E7A]">
+                    {normalizedCategory === 'PG' ? 'Individual Bed-Space Tenancy' : 'No roommates registered'}
+                  </p>
+                  <p className="text-[11px] text-[#78909C] mt-0.5">
+                    {normalizedCategory === 'PG'
+                      ? 'Adding roommates is disabled for PG / bed-space bookings. Contact your property owner for bed or room changes.'
+                      : 'Click "Add Roommate" above to split rent payments seamlessly via WhatsApp UPI links.'}
+                  </p>
                 </div>
               ) : (
                 roommates.map((rm) => (

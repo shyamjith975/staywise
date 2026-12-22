@@ -53,6 +53,7 @@ export default function TenantsDirectory() {
   const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
   const [disconnectReason, setDisconnectReason] = useState('Tenure completed / Move out requested');
   const [moveOutDeductions, setMoveOutDeductions] = useState<number | string>(0);
+  const [moveOutRefundOverrides, setMoveOutRefundOverrides] = useState<Record<string, string>>({});
 
   // Role-scoped tenants: Owners only see residents in their properties or approved by them.
   // Admin has statutory surveillance to see all platform tenants.
@@ -328,15 +329,32 @@ export default function TenantsDirectory() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {pendingMoveOutRequests.map(req => (
+            {pendingMoveOutRequests.map(req => {
+              const matchedT = tenants.find(
+                t =>
+                  (req.tenantUserId && t.userId === req.tenantUserId) ||
+                  (req.tenantEmail && t.email?.toLowerCase() === req.tenantEmail.toLowerCase())
+              );
+              const depAmount = Number(matchedT?.depositPaid ?? req.depositAmount ?? 0);
+              const depIsPaid = matchedT?.depositStatus === 'PAID';
+              const refundInputVal = moveOutRefundOverrides[req.id] !== undefined
+                ? moveOutRefundOverrides[req.id]
+                : String(depIsPaid ? depAmount : 0);
+              const refundNumeric = Math.max(0, Number(refundInputVal) || 0);
+
+              return (
               <div key={req.id} className="p-4 rounded-2xl bg-white border border-amber-200 space-y-2.5">
-                <div className="flex items-start justify-between">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <h4 className="font-extrabold text-sm text-[#171717]">{req.tenantName}</h4>
                     <p className="text-[11px] text-[#546E7A]">Unit {req.unitNumber} • Move-Out: {req.moveOutDate}</p>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200">
-                    Settlement Pending
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                    depIsPaid
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}>
+                    {depIsPaid ? `Deposit Paid: ₹${depAmount.toLocaleString('en-IN')}` : `Deposit Unpaid (₹${depAmount.toLocaleString('en-IN')})`}
                   </span>
                 </div>
 
@@ -344,17 +362,31 @@ export default function TenantsDirectory() {
                   <b>Reason:</b> {req.moveOutReason || 'Tenure completed'}
                 </p>
 
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7]">
+                  <label className="text-[11px] font-bold text-[#171717]">Deposit Refund to Tenant (₹)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={refundInputVal}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                      setMoveOutRefundOverrides(prev => ({ ...prev, [req.id]: clean }));
+                    }}
+                    className="w-28 px-2.5 py-1 rounded-lg border border-[#D2DDD7] bg-white text-right font-black text-xs text-[#06110c]"
+                  />
+                </div>
+
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={async () => {
                       await verifyAndSettleMoveOut(req.id, {
-                        inspectionNotes: 'MoveFlow handover inspection passed. All damages cleared.',
-                        depositSettledAmount: req.depositAmount
+                        inspectionNotes: `MoveFlow handover inspection approved. Security deposit refund of ₹${refundNumeric.toLocaleString('en-IN')} recorded in escrow ledger.`,
+                        depositSettledAmount: refundNumeric
                       });
                     }}
                     className="flex-1 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer text-center"
                   >
-                    Approve Move-Out &amp; Settle (₹{req.depositAmount?.toLocaleString('en-IN')})
+                    Approve Move-Out &amp; Refund ₹{refundNumeric.toLocaleString('en-IN')}
                   </button>
                   <button
                     onClick={async () => {
@@ -366,7 +398,8 @@ export default function TenantsDirectory() {
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -490,12 +523,16 @@ export default function TenantsDirectory() {
                       <div className={`text-[10px] font-bold ${
                         t.depositStatus === 'PAID'
                           ? 'text-emerald-700'
+                          : t.depositStatus === 'REFUNDED'
+                          ? 'text-indigo-700'
                           : (t.depositPaid || 0) > 0
                           ? 'text-rose-700'
                           : 'text-[#666666]'
                       }`}>
                         {t.depositStatus === 'PAID'
                           ? 'Deposit Paid ✓'
+                          : t.depositStatus === 'REFUNDED'
+                          ? 'Deposit Refunded ↩'
                           : (t.depositPaid || 0) > 0
                           ? 'Deposit Unpaid'
                           : 'No Deposit'}

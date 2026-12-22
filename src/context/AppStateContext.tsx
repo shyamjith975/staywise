@@ -339,6 +339,7 @@ interface AppStateContextType {
     unitNumber: string;
     monthlyRent: number;
     deposit: number;
+    depositStatus?: 'PENDING' | 'PAID';
     leaseStart: string;
     leaseEnd: string;
     rentDueDate: number;
@@ -1431,6 +1432,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     unitNumber: string;
     monthlyRent: number;
     deposit: number;
+    depositStatus?: 'PENDING' | 'PAID';
     leaseStart: string;
     leaseEnd: string;
     rentDueDate: number;
@@ -1505,6 +1507,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       unitNumber: data.unitNumber,
       monthlyRent: primaryMonthlyRent,
       depositPaid: primaryDeposit,
+      depositStatus: data.depositStatus || 'PENDING',
+      depositPaidAt: data.depositStatus === 'PAID' ? new Date().toISOString() : undefined,
       leaseStart: data.leaseStart,
       leaseEnd: data.leaseEnd,
       rentDueDate: data.rentDueDate,
@@ -1552,6 +1556,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         unitNumber: data.unitNumber,
         monthlyRent: rAmt,
         depositPaid: dAmt,
+        depositStatus: data.depositStatus || 'PENDING',
+        depositPaidAt: data.depositStatus === 'PAID' ? new Date().toISOString() : undefined,
         leaseStart: data.leaseStart,
         leaseEnd: data.leaseEnd,
         rentDueDate: data.rentDueDate,
@@ -1649,12 +1655,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     // Record Security Deposit in double-entry ledger with collision-free ID
     const allNamesLabel = isSharing ? [data.name, ...coList.map(c => c.name)].join(', ') : data.name;
+    const shouldRecordDepositLedger = data.depositStatus === 'PAID' && Number(data.deposit) > 0;
     const ledgerEntry: LedgerEntry = {
       id: generateLedgerId(),
       timestamp: 'Just now',
       description: isSharing
-        ? `Security Deposit Onboarded (${partyCount}-Party ${data.tenancyType || 'Shared'}) - Unit ${data.unitNumber} (${allNamesLabel})`
-        : `Security Deposit Onboarded - Unit ${data.unitNumber} (${data.name})`,
+        ? `Security Deposit Paid (${partyCount}-Party ${data.tenancyType || 'Shared'}) - Unit ${data.unitNumber} (${allNamesLabel})`
+        : `Security Deposit Paid - Unit ${data.unitNumber} (${data.name})`,
       type: 'CREDIT',
       amount: data.deposit,
       account: 'Statutory Tenant Deposit Trust',
@@ -1662,7 +1669,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       referenceId: newInvoice.invoiceNumber,
       settlementStatus: 'CLEARED'
     };
-    setLedger(prev => [ledgerEntry, ...prev]);
+    if (shouldRecordDepositLedger) {
+      setLedger(prev => [ledgerEntry, ...prev]);
+    }
 
     const notifyMsg = isSharing
       ? `${allNamesLabel} have been onboarded into Unit ${data.unitNumber} (${data.roomSharing?.replace('_', ' ') || `${partyCount} Sharing`}).`

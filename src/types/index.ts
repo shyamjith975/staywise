@@ -193,7 +193,7 @@ export interface Tenant {
   unitNumber: string;
   monthlyRent: number;
   depositPaid: number;
-  depositStatus?: 'PENDING' | 'PAID';
+  depositStatus?: 'PENDING' | 'PAID' | 'REFUNDED';
   depositPaidAt?: string;
   leaseStart: string;
   leaseEnd: string;

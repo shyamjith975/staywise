@@ -80,6 +80,7 @@ export async function POST(req: NextRequest) {
       unitNumber: body.unitNumber,
       monthlyRent: Number(body.monthlyRent) || 25000,
       deposit: Number(body.deposit) || 50000,
+      depositStatus: body.depositStatus === 'PAID' ? 'PAID' : 'PENDING',
       leaseStart: body.leaseStart || new Date().toISOString().split('T')[0],
       leaseEnd: body.leaseEnd || '2027-09-30',
       rentDueDate: Number(body.rentDueDate) || 5,
