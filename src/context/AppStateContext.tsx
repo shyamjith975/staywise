@@ -427,9 +427,11 @@ interface AppStateContextType {
   cancelTenantConnectionRequest: (id: string) => Promise<{ success: boolean; error?: string }>;
   approveTenantConnectionRequest: (id: string) => void;
   rejectTenantConnectionRequest: (id: string) => Promise<{ success: boolean; error?: string }>;
-  requestTenantMoveOut: (requestId: string, details: { moveOutDate: string; moveOutReason: string }) => Promise<{ success: boolean; error?: string }>;
-  verifyAndSettleMoveOut: (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number }) => Promise<{ success: boolean; error?: string }>;
+  requestTenantMoveOut: (requestId: string, details: { moveOutDate: string; moveOutReason: string; refundDestination?: string }) => Promise<{ success: boolean; error?: string }>;
+  verifyAndSettleMoveOut: (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number; refundDestination?: string }) => Promise<{ success: boolean; error?: string; settlementReceipt?: any }>;
   declineMoveOutRequest: (requestId: string) => Promise<{ success: boolean; error?: string }>;
+  escalateMoveOutRequest: (requestId: string, reason?: string) => Promise<{ success: boolean; error?: string }>;
+  autoSettleOverdueMoveOuts: () => Promise<{ success: boolean; settledCount?: number; error?: string }>;
   disconnectTenant: (tenantId: string, reason?: string, settlementDetails?: { depositHeld: number; lastMonthRentDeducted: number; refundAmount: number; deductionNotes?: string }) => Promise<void>;
 
   // Authorized Delegates (Manager & CA with strict withdrawal restrictions)
@@ -2496,12 +2498,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const requestTenantMoveOut = async (requestId: string, details: { moveOutDate: string; moveOutReason: string }): Promise<{ success: boolean; error?: string }> => {
+  const requestTenantMoveOut = async (requestId: string, details: { moveOutDate: string; moveOutReason: string; refundDestination?: string }): Promise<{ success: boolean; error?: string }> => {
     const previousList = tenantConnectionRequests;
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
       const res = await fetch('/api/tenant-connections', {
         method: 'PATCH',
+        credentials: effectiveToken ? 'omit' : 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -2510,7 +2513,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           id: requestId,
           status: 'MOVE_OUT_PENDING',
           moveOutDate: details.moveOutDate,
-          moveOutReason: details.moveOutReason
+          moveOutReason: details.moveOutReason,
+          refundDestination: details.refundDestination
         })
       });
       const data = await res.json();
@@ -2526,7 +2530,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           return updated;
         });
       }
-      addNotification('Move-Out Requested', 'Move-out inspection & deposit settlement requested. Awaiting owner approval.', 'RENT');
+      addNotification('Move-Out Requested', '7-day owner inspection SLA started. If unanswered, escalate to Admin for guaranteed escrow refund & connect to a new owner anytime.', 'RENT');
       broadcastSync('MOVE_OUT_REQUESTED', { requestId: data.data?.id || requestId });
       await loadDatabaseData(undefined, true);
       return { success: true };
@@ -2538,7 +2542,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const verifyAndSettleMoveOut = async (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number }): Promise<{ success: boolean; error?: string }> => {
+  const verifyAndSettleMoveOut = async (requestId: string, details: { inspectionNotes?: string; depositSettledAmount?: number; refundDestination?: string }): Promise<{ success: boolean; error?: string; settlementReceipt?: any }> => {
     const req = tenantConnectionRequests.find(r => r.id === requestId);
     if (!req) return { success: false, error: 'Move-out request not found.' };
 
@@ -2562,7 +2566,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const updated = prev.map(r => r.id === requestId ? {
         ...r,
         status: 'MOVED_OUT' as const,
-        inspectionNotes: details.inspectionNotes || 'MoveFlow inspection completed. Deposit balance settled.',
+        inspectionNotes: details.inspectionNotes || 'MoveFlow inspection completed. Deposit balance settled instantly.',
         depositSettledAmount: details.depositSettledAmount ?? req.depositAmount,
         moveOutDate: today
       } : r);
@@ -2571,9 +2575,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
 
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
       const res = await fetch('/api/tenant-connections', {
         method: 'PATCH',
+        credentials: effectiveToken ? 'omit' : 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -2583,7 +2588,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           status: 'MOVED_OUT',
           moveOutDate: today,
           inspectionNotes: details.inspectionNotes,
-          depositSettledAmount: details.depositSettledAmount ?? req.depositAmount
+          depositSettledAmount: details.depositSettledAmount ?? req.depositAmount,
+          refundDestination: details.refundDestination
         })
       });
       const data = await res.json();
@@ -2596,10 +2602,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: errMsg };
       }
 
-      addNotification('Move-Out Verified', `Move-out verified for ${req.tenantName}. Tenant moved to Past Residents and bed/unit freed.`, 'RENT');
+      const rcp = data.settlementReceipt;
+      addNotification(
+        'Instant Escrow Settlement Complete',
+        rcp
+          ? `${req.tenantName} settled immediately • Refund ₹${Number(rcp.netRefundAmount || 0).toLocaleString('en-IN')} (${rcp.refundTxnRef}) • Bed/unit freed.`
+          : `Move-out verified for ${req.tenantName}. Tenant moved to Past Residents and bed/unit freed.`,
+        'RENT'
+      );
       broadcastSync('TENANT_VACATED', { requestId, propertyId: req.propertyId });
       await loadDatabaseData(undefined, true);
-      return { success: true };
+      return { success: true, settlementReceipt: rcp };
     } catch (e: any) {
       setTenants(previousTenants);
       setTenantConnectionRequests(previousList);
@@ -2611,9 +2624,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const declineMoveOutRequest = async (requestId: string): Promise<{ success: boolean; error?: string }> => {
     const previousList = tenantConnectionRequests;
     try {
-      const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
       const res = await fetch('/api/tenant-connections', {
         method: 'PATCH',
+        credentials: effectiveToken ? 'omit' : 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -2643,6 +2657,58 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) {
       setTenantConnectionRequests(previousList);
       return { success: false, error: e?.message || 'Network error declining move-out.' };
+    }
+  };
+
+  const escalateMoveOutRequest = async (requestId: string, reason?: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/tenant-connections/escalate-moveout', {
+        method: 'POST',
+        credentials: effectiveToken ? 'omit' : 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({ id: requestId, reason })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        const errMsg = data?.error || 'Failed to escalate move-out request.';
+        addNotification('Escalation Failed', errMsg, 'RENT');
+        return { success: false, error: errMsg };
+      }
+      addNotification('Escalated to Staywise Admin', data.message || 'Your escrow refund claim is now under Admin review.', 'RENT');
+      broadcastSync('MOVE_OUT_ESCALATED', { requestId });
+      await loadDatabaseData(undefined, true);
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Network error escalating move-out.' };
+    }
+  };
+
+  const autoSettleOverdueMoveOuts = async (): Promise<{ success: boolean; settledCount?: number; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/tenant-connections/moveout-auto-settle', {
+        method: 'POST',
+        credentials: effectiveToken ? 'omit' : 'include',
+        headers: {
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        }
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        const errMsg = data?.error || 'Failed to run Auto-SLA settlement.';
+        addNotification('Auto-SLA Settlement Failed', errMsg, 'RENT');
+        return { success: false, error: errMsg };
+      }
+      addNotification('Auto-SLA Escrow Settlement', data.message || 'Overdue move-out requests processed.', 'RENT');
+      broadcastSync('MOVE_OUT_AUTO_SETTLED', { count: data.settledCount });
+      await loadDatabaseData(undefined, true);
+      return { success: true, settledCount: data.settledCount };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Network error running Auto-SLA settlement.' };
     }
   };
 
@@ -3315,6 +3381,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       requestTenantMoveOut,
       verifyAndSettleMoveOut,
       declineMoveOutRequest,
+      escalateMoveOutRequest,
+      autoSettleOverdueMoveOuts,
       disconnectTenant,
       delegates,
       addDelegate,

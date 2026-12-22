@@ -1164,6 +1164,13 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_paid_at TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_scheme TEXT DEFAULT "ZERO_DEPOSIT_PROTECT";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN deposit_scheme TEXT DEFAULT "ZERO_DEPOSIT_PROTECT";'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN move_out_requested_at TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN move_out_deadline_at TEXT;'); } catch (e) {}
+    try { this.sqlite.exec("ALTER TABLE tenant_connection_requests ADD COLUMN move_out_dispute_status TEXT DEFAULT 'NONE';"); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN refund_txn_ref TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN refund_settled_at TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN refund_destination TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN settled_by TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN two_factor_enabled INTEGER DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN ekyc_verified INTEGER DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE users ADD COLUMN aadhaar_number TEXT;'); } catch (e) {}
@@ -3184,8 +3191,9 @@ class DatabaseEngine {
           this.sqlite.prepare(`
             UPDATE invoices SET
               status = 'Paid',
+              paid_amount = total_amount,
               payment_method = 'Security Deposit Deduction',
-              paid_at = ?
+              paid_date = ?
             WHERE tenant_id = ? AND status != 'Paid'
           `).run(today, id);
 
@@ -3512,6 +3520,35 @@ class DatabaseEngine {
         tenantNotes: r.tenant_notes || undefined,
         status: r.status
       }));
+    },
+    create: async (dispute: Omit<DepositSettlementDispute, 'id'> & { id?: string }): Promise<DepositSettlementDispute> => {
+      const id = dispute.id || `disp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      this.sqlite.prepare(`
+        INSERT INTO deposit_disputes (
+          id, property_id, property_name, unit_or_bed, tenant_name,
+          deposit_paid, deductions_json, proposed_refund, disputed_amount,
+          tenant_notes, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        sb(dispute.propertyId, null),
+        sb(dispute.propertyName, null),
+        dispute.unitOrBed,
+        dispute.tenantName,
+        Number(dispute.depositPaid) || 0,
+        JSON.stringify(dispute.deductions || []),
+        Number(dispute.proposedRefund) || 0,
+        Number(dispute.disputedAmount) || 0,
+        sb(dispute.tenantNotes, ''),
+        dispute.status || 'Disputed',
+        new Date().toISOString()
+      );
+      this.syncRootDb();
+      return {
+        ...dispute,
+        id,
+        status: dispute.status || 'Disputed'
+      };
     },
     update: async (id: string, updates: Partial<DepositSettlementDispute>): Promise<DepositSettlementDispute | null> => {
       const existing = this.sqlite.prepare('SELECT * FROM deposit_disputes WHERE id = ?').get(id);
@@ -4657,8 +4694,15 @@ class DatabaseEngine {
         createdAt: r.created_at,
         moveOutDate: r.move_out_date || undefined,
         moveOutReason: r.move_out_reason || undefined,
+        moveOutRequestedAt: r.move_out_requested_at || undefined,
+        moveOutDeadlineAt: r.move_out_deadline_at || undefined,
+        moveOutDisputeStatus: (r.move_out_dispute_status as any) || 'NONE',
+        refundTxnRef: r.refund_txn_ref || undefined,
+        refundSettledAt: r.refund_settled_at || undefined,
+        refundDestination: r.refund_destination || undefined,
+        settledBy: (r.settled_by as any) || undefined,
         inspectionNotes: r.inspection_notes || undefined,
-        depositSettledAmount: r.deposit_settled_amount || undefined,
+        depositSettledAmount: r.deposit_settled_amount !== null && r.deposit_settled_amount !== undefined ? Number(r.deposit_settled_amount) : undefined,
         tenancyType: (r.tenancy_type as any) || 'PG',
         includeFoodPlan: Boolean(r.include_food_plan),
         aadhaarNumber: r.aadhaar_number || undefined,
@@ -4719,9 +4763,33 @@ class DatabaseEngine {
       if (extra?.clearMoveOut) {
         this.sqlite.prepare(`
           UPDATE tenant_connection_requests SET
-            status = ?, move_out_date = NULL, move_out_reason = NULL, inspection_notes = COALESCE(?, inspection_notes)
+            status = ?, move_out_date = NULL, move_out_reason = NULL,
+            move_out_requested_at = NULL, move_out_deadline_at = NULL, move_out_dispute_status = 'NONE',
+            inspection_notes = COALESCE(?, inspection_notes)
           WHERE id = ?
         `).run(status, extra.inspectionNotes ?? null, id);
+      } else if (status === 'MOVE_OUT_PENDING') {
+        const nowIso = extra?.moveOutRequestedAt || new Date().toISOString();
+        const deadlineIso = extra?.moveOutDeadlineAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        this.sqlite.prepare(`
+          UPDATE tenant_connection_requests SET
+            status = ?,
+            move_out_date = COALESCE(?, move_out_date),
+            move_out_reason = COALESCE(?, move_out_reason),
+            move_out_requested_at = COALESCE(move_out_requested_at, ?),
+            move_out_deadline_at = COALESCE(move_out_deadline_at, ?),
+            refund_destination = COALESCE(?, refund_destination),
+            move_out_dispute_status = COALESCE(NULLIF(move_out_dispute_status, ''), 'NONE')
+          WHERE id = ?
+        `).run(
+          status,
+          extra?.moveOutDate ?? null,
+          extra?.moveOutReason ?? null,
+          nowIso,
+          deadlineIso,
+          extra?.refundDestination || null,
+          id
+        );
       } else if (extra?.moveOutDate && extra?.depositSettledAmount !== undefined) {
         this.sqlite.prepare(`
           UPDATE tenant_connection_requests SET
@@ -4761,14 +4829,42 @@ class DatabaseEngine {
       return true;
     },
 
-    completeMoveOut: async (id: string, extra?: { moveOutDate?: string; inspectionNotes?: string; depositSettledAmount?: number }): Promise<boolean> => {
+    completeMoveOut: async (
+      id: string,
+      extra?: {
+        moveOutDate?: string;
+        inspectionNotes?: string;
+        depositSettledAmount?: number;
+        refundDestination?: string;
+        settledBy?: 'OWNER_INSTANT' | 'ADMIN_ESCROW_RESOLUTION' | 'AUTO_SLA_EXPIRY';
+      }
+    ): Promise<{
+      settled: boolean;
+      receipt?: {
+        requestId: string;
+        tenantName: string;
+        propertyName: string;
+        unitNumber: string;
+        depositHeld: number;
+        unpaidDues: number;
+        deductedAmount: number;
+        netRefundAmount: number;
+        refundTxnRef: string;
+        refundDestination: string;
+        settledAt: string;
+        settledBy: 'OWNER_INSTANT' | 'ADMIN_ESCROW_RESOLUTION' | 'AUTO_SLA_EXPIRY';
+        invoicesClearedCount: number;
+      };
+    }> => {
       const row = this.sqlite.prepare('SELECT * FROM tenant_connection_requests WHERE id = ?').get(id) as any;
-      if (!row) return false;
+      if (!row) return { settled: false };
       const moveOutDate = extra?.moveOutDate || row.move_out_date || new Date().toISOString().split('T')[0];
+      const settledAt = new Date().toISOString();
+      const settledBy = extra?.settledBy || 'OWNER_INSTANT';
 
       // 1. Find matching active tenant row(s) first so we can compute exact dues & held deposit
       const matchedTenants = this.sqlite.prepare(`
-        SELECT id, property_id, unit_number, name, deposit_paid, deposit_status FROM tenants
+        SELECT id, user_id, property_id, unit_number, name, deposit_paid, deposit_status FROM tenants
         WHERE status != 'Moved Out' AND (
           (user_id IS NOT NULL AND user_id = ?) OR
           (LOWER(email) = LOWER(?)) OR
@@ -4792,26 +4888,50 @@ class DatabaseEngine {
         }
       }
 
+      // Resolve verified bank/UPI refund destination from platform_settings
+      const tenantUserIdForBank = row.tenant_user_id || matchedTenants[0]?.user_id || '';
+      const bankRow = tenantUserIdForBank
+        ? (this.sqlite.prepare('SELECT bank_name, bank_account, ifsc, upi_id FROM platform_settings WHERE user_id = ?').get(tenantUserIdForBank) as any)
+        : null;
+      const derivedBankDest = bankRow?.bank_account
+        ? `${bankRow.bank_name || 'Bank'} ••${String(bankRow.bank_account).slice(-4)}${bankRow.ifsc ? ` (${bankRow.ifsc})` : ''}`
+        : (bankRow?.upi_id ? `UPI: ${bankRow.upi_id}` : '');
+      const refundDestination = String(
+        extra?.refundDestination || row.refund_destination || derivedBankDest || 'Verified Resident Bank / UPI on file'
+      ).trim();
+
       const defaultRefund = Math.max(0, totalDepositHeld - totalUnpaidDues);
       const settledAmt = extra?.depositSettledAmount !== undefined ? Math.max(0, Number(extra.depositSettledAmount)) : defaultRefund;
       const totalDeductedFromDeposit = Math.max(0, totalDepositHeld - settledAmt);
+      const refundTxnRef = `SW-REF-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const settlerLabel =
+        settledBy === 'ADMIN_ESCROW_RESOLUTION'
+          ? 'Admin Escrow Resolution'
+          : settledBy === 'AUTO_SLA_EXPIRY'
+          ? 'Auto-SLA Escrow Release'
+          : 'Owner Instant Approval';
       const notes = extra?.inspectionNotes ||
-        `Escrow Settlement: Held ₹${totalDepositHeld.toLocaleString('en-IN')} − Dues ₹${totalUnpaidDues.toLocaleString('en-IN')} = Net Refund ₹${settledAmt.toLocaleString('en-IN')}.`;
+        `[${settlerLabel} • ${refundTxnRef}] Held ₹${totalDepositHeld.toLocaleString('en-IN')} − Dues ₹${totalUnpaidDues.toLocaleString('en-IN')} = Net Instant Refund ₹${settledAmt.toLocaleString('en-IN')} to ${refundDestination}.`;
 
-      // 2. Update connection request status & settlement breakdown
+      // 2. Update connection request status & instant settlement receipt fields
       this.sqlite.prepare(`
         UPDATE tenant_connection_requests SET
           status = 'MOVED_OUT',
           move_out_date = ?,
           inspection_notes = ?,
-          deposit_settled_amount = ?
+          deposit_settled_amount = ?,
+          move_out_dispute_status = 'RESOLVED',
+          refund_txn_ref = ?,
+          refund_settled_at = ?,
+          refund_destination = ?,
+          settled_by = ?
         WHERE id = ?
-      `).run(moveOutDate, notes, settledAmt, id);
+      `).run(moveOutDate, notes, settledAmt, refundTxnRef, settledAt, refundDestination, settledBy, id);
 
       // 3. Mark unpaid invoices settled via deposit deduction (dues-free closure for owner)
       for (const inv of unpaidInvoices) {
         this.sqlite.prepare(
-          "UPDATE invoices SET status = 'Paid', paid_amount = total_amount, payment_method = 'Security Deposit Deduction', paid_at = ? WHERE id = ?"
+          "UPDATE invoices SET status = 'Paid', paid_amount = total_amount, payment_method = 'Security Deposit Deduction', paid_date = ? WHERE id = ?"
         ).run(moveOutDate, inv.id);
       }
 
@@ -4833,36 +4953,46 @@ class DatabaseEngine {
         }
       }
 
-      // 5b. Record authoritative double-entry ledger entries for dues deduction & net deposit refund
+      // 5b. Record authoritative double-entry rows into the REAL `ledger` table
       if (totalDeductedFromDeposit > 0) {
         const dedId = `led-ded-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         this.sqlite.prepare(`
-          INSERT INTO ledger_entries (
-            id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status
-          ) VALUES (?, ?, ?, 'DEBIT', ?, '2100-SECURITY-DEPOSIT-ESCROW', 'SECURITY_DEPOSIT', ?, 'CLEARED')
+          INSERT INTO ledger (
+            id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status, created_at
+          ) VALUES (?, ?, ?, 'DEBIT', ?, '2100-SECURITY-DEPOSIT-ESCROW', 'SECURITY_DEPOSIT', ?, 'CLEARED', ?)
         `).run(
           dedId,
-          new Date().toISOString(),
-          `Deposit deduction settled to owner for dues/handover (${row.tenant_name || 'Tenant'}, Unit ${row.unit_number || ''})`,
+          settledAt,
+          `[${refundTxnRef}] Deposit deduction settled for dues/handover (${row.tenant_name || 'Tenant'}, Unit ${row.unit_number || ''})`,
           Number(totalDeductedFromDeposit),
-          id
+          id,
+          settledAt
         );
       }
 
       if (Number(settledAmt) > 0) {
         const ledgerId = `led-ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         this.sqlite.prepare(`
-          INSERT INTO ledger_entries (
-            id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status
-          ) VALUES (?, ?, ?, 'DEBIT', ?, '2100-SECURITY-DEPOSIT-ESCROW', 'SECURITY_DEPOSIT', ?, 'CLEARED')
+          INSERT INTO ledger (
+            id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status, created_at
+          ) VALUES (?, ?, ?, 'DEBIT', ?, '2100-SECURITY-DEPOSIT-ESCROW', 'SECURITY_DEPOSIT', ?, 'CLEARED', ?)
         `).run(
           ledgerId,
-          new Date().toISOString(),
-          `Net Security Deposit refunded to ${row.tenant_name || 'Tenant'} (Unit ${row.unit_number || ''}) on Move-Out approval`,
+          settledAt,
+          `[${refundTxnRef}] Instant deposit refund (${settlerLabel}) to ${row.tenant_name || 'Tenant'} → ${refundDestination}`,
           Number(settledAmt),
-          id
+          id,
+          settledAt
         );
       }
+
+      // 5c. Auto-resolve any open deposit disputes for this tenant/property
+      try {
+        this.sqlite.prepare(`
+          UPDATE deposit_disputes SET status = 'Refund Processed', proposed_refund = ?
+          WHERE LOWER(tenant_name) = LOWER(?) AND (property_id = ? OR LOWER(unit_or_bed) = LOWER(?)) AND status != 'Refund Processed'
+        `).run(Number(settledAmt), row.tenant_name || '', row.property_id || '', row.unit_number || '');
+      } catch (e) {}
 
       // Also free any property_unit/bed referenced directly by the connection request
       if (row.property_id) {
@@ -4879,7 +5009,84 @@ class DatabaseEngine {
       }
 
       this.syncRootDb();
-      return true;
+      return {
+        settled: true,
+        receipt: {
+          requestId: id,
+          tenantName: row.tenant_name || 'Resident',
+          propertyName: row.property_name || 'Staywise Property',
+          unitNumber: row.unit_number || '',
+          depositHeld: totalDepositHeld,
+          unpaidDues: totalUnpaidDues,
+          deductedAmount: totalDeductedFromDeposit,
+          netRefundAmount: settledAmt,
+          refundTxnRef,
+          refundDestination,
+          settledAt,
+          settledBy,
+          invoicesClearedCount: unpaidInvoices.length
+        }
+      };
+    },
+
+    escalateMoveOut: async (id: string, reasonNote?: string): Promise<{ disputeId?: string; alreadyEscalated?: boolean } | null> => {
+      const row = this.sqlite.prepare('SELECT * FROM tenant_connection_requests WHERE id = ?').get(id) as any;
+      if (!row) return null;
+      if (row.move_out_dispute_status === 'ESCALATED') {
+        return { alreadyEscalated: true };
+      }
+
+      const matchedTenants = this.sqlite.prepare(`
+        SELECT id, deposit_paid, deposit_status FROM tenants
+        WHERE status != 'Moved Out' AND (
+          (user_id IS NOT NULL AND user_id = ?) OR
+          (LOWER(email) = LOWER(?)) OR
+          (property_id = ? AND LOWER(unit_number) = LOWER(?))
+        )
+      `).all(row.tenant_user_id || '', row.tenant_email || '', row.property_id || '', row.unit_number || '') as any[];
+
+      const depositHeld = matchedTenants
+        .filter(t => t.deposit_status === 'PAID')
+        .reduce((s, t) => s + Number(t.deposit_paid || 0), 0);
+
+      let unpaidDues = 0;
+      for (const t of matchedTenants) {
+        const invs = this.sqlite.prepare("SELECT total_amount, paid_amount FROM invoices WHERE tenant_id = ? AND status != 'Paid'").all(t.id) as any[];
+        for (const inv of invs) {
+          unpaidDues += Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0));
+        }
+      }
+
+      const proposedRefund = Math.max(0, depositHeld - unpaidDues);
+      const disputeId = `disp-mo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const note = (reasonNote || '').trim() || `Owner did not accept move-out request (Move-out date: ${row.move_out_date || 'N/A'}). Requesting Staywise Admin escrow release of ₹${proposedRefund.toLocaleString('en-IN')}.`;
+
+      this.sqlite.prepare(`
+        UPDATE tenant_connection_requests SET move_out_dispute_status = 'ESCALATED' WHERE id = ?
+      `).run(id);
+
+      this.sqlite.prepare(`
+        INSERT INTO deposit_disputes (
+          id, property_id, property_name, unit_or_bed, tenant_name,
+          deposit_paid, deductions_json, proposed_refund, disputed_amount,
+          tenant_notes, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Disputed', ?)
+      `).run(
+        disputeId,
+        sb(row.property_id, null),
+        sb(row.property_name, 'Staywise Property'),
+        row.unit_number || 'Unit',
+        row.tenant_name || 'Resident',
+        depositHeld,
+        JSON.stringify(unpaidDues > 0 ? [{ id: 'dues', item: 'Verified Unpaid Rent / Dues', amount: unpaidDues, timestamp: new Date().toISOString() }] : []),
+        proposedRefund,
+        depositHeld,
+        note,
+        new Date().toISOString()
+      );
+
+      this.syncRootDb();
+      return { disputeId };
     },
 
     delete: async (id: string): Promise<boolean> => {

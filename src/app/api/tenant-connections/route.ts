@@ -313,7 +313,11 @@ export async function PATCH(req: NextRequest) {
           ekycVerified: Boolean(matchedTenant.kycVerified),
           documents: matchedTenant.documents || [],
           moveOutDate: body.moveOutDate || new Date().toISOString().split('T')[0],
-          moveOutReason: body.moveOutReason || 'Tenure completed'
+          moveOutReason: body.moveOutReason || 'Tenure completed',
+          moveOutRequestedAt: new Date().toISOString(),
+          moveOutDeadlineAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          moveOutDisputeStatus: 'NONE',
+          refundDestination: body.refundDestination || undefined
         });
         body.id = targetReq.id;
       }
@@ -360,6 +364,7 @@ export async function PATCH(req: NextRequest) {
     let generatedAgreementDoc: ReturnType<typeof generateLeaseAgreementDocument> | undefined;
     let agreementUrl: string | undefined;
 
+    let settlementReceipt: any = undefined;
     if (body.status === 'APPROVED') {
       if (body.clearMoveOut) {
         await db.tenantConnections.updateStatus(body.id, 'APPROVED', {
@@ -415,15 +420,19 @@ export async function PATCH(req: NextRequest) {
         await db.tenantConnections.updateStatus(body.id, body.status);
       }
     } else if (body.status === 'MOVED_OUT') {
-      await db.tenantConnections.completeMoveOut(body.id, {
+      const outcome = await db.tenantConnections.completeMoveOut(body.id, {
         moveOutDate: body.moveOutDate,
         inspectionNotes: body.inspectionNotes,
-        depositSettledAmount: body.depositSettledAmount
+        depositSettledAmount: body.depositSettledAmount,
+        refundDestination: body.refundDestination,
+        settledBy: auth.user.role === 'admin' ? 'ADMIN_ESCROW_RESOLUTION' : 'OWNER_INSTANT'
       });
+      settlementReceipt = outcome.receipt;
     } else {
       await db.tenantConnections.updateStatus(body.id, body.status, {
         moveOutDate: body.moveOutDate,
         moveOutReason: body.moveOutReason,
+        refundDestination: body.refundDestination,
         inspectionNotes: body.inspectionNotes,
         depositSettledAmount: body.depositSettledAmount
       });
@@ -437,6 +446,7 @@ export async function PATCH(req: NextRequest) {
       success: true,
       message: `Connection request ${body.id} updated to ${body.status}`,
       data: updatedRow,
+      settlementReceipt,
       agreementUrl,
       agreementDocument: generatedAgreementDoc
     });

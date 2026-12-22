@@ -54,6 +54,7 @@ export default function TenantsDirectory() {
   const [disconnectReason, setDisconnectReason] = useState('Tenure completed / Move out requested');
   const [moveOutDeductions, setMoveOutDeductions] = useState<number | string>(0);
   const [moveOutRefundOverrides, setMoveOutRefundOverrides] = useState<Record<string, string>>({});
+  const [lastSettlementReceipt, setLastSettlementReceipt] = useState<any | null>(null);
 
   // Role-scoped tenants: Owners only see residents in their properties or approved by them.
   // Admin has statutory surveillance to see all platform tenants.
@@ -315,6 +316,46 @@ export default function TenantsDirectory() {
         </div>
       )}
 
+      {/* Instant Move-Out Settlement Receipt Banner */}
+      {lastSettlementReceipt && (
+        <div className="rounded-3xl bg-emerald-50 border-2 border-emerald-300 p-4 sm:p-5 space-y-2.5 shadow-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white">
+                ✓ Settled Instantly
+              </span>
+              <h3 className="text-sm font-black text-emerald-950 mt-1">
+                {lastSettlementReceipt.tenantName} — Unit {lastSettlementReceipt.unitNumber} Closed &amp; Freed
+              </h3>
+              <p className="text-[11px] text-emerald-900">
+                Txn Ref: <b className="font-mono">{lastSettlementReceipt.refundTxnRef}</b> • Sent to <b>{lastSettlementReceipt.refundDestination}</b>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastSettlementReceipt(null)}
+              className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="p-2 rounded-xl bg-white border border-emerald-200">
+              <div className="text-[10px] text-slate-500">Deposit Held</div>
+              <div className="font-black text-slate-900 font-tabular">₹{Number(lastSettlementReceipt.depositHeld || 0).toLocaleString('en-IN')}</div>
+            </div>
+            <div className="p-2 rounded-xl bg-white border border-emerald-200">
+              <div className="text-[10px] text-slate-500">Dues Deducted</div>
+              <div className="font-black text-rose-700 font-tabular">− ₹{Number(lastSettlementReceipt.deductedAmount || 0).toLocaleString('en-IN')}</div>
+            </div>
+            <div className="p-2 rounded-xl bg-white border border-emerald-200">
+              <div className="text-[10px] text-slate-500">Net Instant Refund</div>
+              <div className="font-black text-emerald-800 font-tabular">₹{Number(lastSettlementReceipt.netRefundAmount || 0).toLocaleString('en-IN')}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Pending Move-Out Inspection Verifications */}
       {pendingMoveOutRequests.length > 0 && (
         <div className="rounded-3xl bg-amber-50/80 border border-amber-200 p-5 space-y-3 shadow-xs">
@@ -355,6 +396,22 @@ export default function TenantsDirectory() {
                   <div>
                     <h4 className="font-extrabold text-sm text-[#171717]">{req.tenantName}</h4>
                     <p className="text-[11px] text-[#546E7A]">Unit {req.unitNumber} • Move-Out: {req.moveOutDate}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                      {req.moveOutDisputeStatus === 'ESCALATED' && (
+                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300">
+                          Escalated to Admin
+                        </span>
+                      )}
+                      {req.moveOutDeadlineAt && (
+                        <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
+                          Date.parse(req.moveOutDeadlineAt) <= Date.now()
+                            ? 'bg-rose-50 text-rose-800 border-rose-200'
+                            : 'bg-amber-50 text-amber-900 border-amber-200'
+                        }`}>
+                          SLA Deadline: {new Date(req.moveOutDeadlineAt).toLocaleDateString('en-IN')}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
                     depIsPaid
@@ -397,14 +454,17 @@ export default function TenantsDirectory() {
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={async () => {
-                      await verifyAndSettleMoveOut(req.id, {
-                        inspectionNotes: `MoveFlow handover inspection approved. Security deposit refund of ₹${refundNumeric.toLocaleString('en-IN')} recorded in escrow ledger.`,
+                      const res = await verifyAndSettleMoveOut(req.id, {
+                        inspectionNotes: `MoveFlow handover inspection approved. Instant security deposit refund of ₹${refundNumeric.toLocaleString('en-IN')} dispatched.`,
                         depositSettledAmount: refundNumeric
                       });
+                      if (res?.success && res.settlementReceipt) {
+                        setLastSettlementReceipt(res.settlementReceipt);
+                      }
                     }}
                     className="flex-1 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer text-center"
                   >
-                    Approve Move-Out &amp; Refund ₹{refundNumeric.toLocaleString('en-IN')}
+                    Approve &amp; Settle Now (₹{refundNumeric.toLocaleString('en-IN')})
                   </button>
                   <button
                     onClick={async () => {

@@ -64,6 +64,9 @@ export default function AdminDashboard() {
     tickets,
     depositDisputes, 
     resolveDepositDispute,
+    tenantConnectionRequests,
+    verifyAndSettleMoveOut,
+    autoSettleOverdueMoveOuts,
     referrals,
     approveProperty, 
     deleteProperty, 
@@ -791,6 +794,102 @@ export default function AdminDashboard() {
               </button>
             </div>
           </div>
+
+          {/* Section 0: Pending / Overdue / Escalated Move-Out Escrow Queue */}
+          {(() => {
+            const pendingMoveOuts = tenantConnectionRequests.filter(r => r.status === 'MOVE_OUT_PENDING');
+            const overdueCount = pendingMoveOuts.filter(r => r.moveOutDeadlineAt && Date.parse(r.moveOutDeadlineAt) <= Date.now()).length;
+            return (
+              <div className="bg-white p-5 rounded-3xl border border-amber-200 space-y-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-black text-amber-950 flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 text-amber-600" />
+                      <span>Unanswered &amp; Escalated Move-Out Requests ({pendingMoveOuts.length})</span>
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Force-settle move-out refunds when owners ignore requests so tenants get their deposit back immediately and units are freed.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={overdueCount === 0}
+                    onClick={async () => {
+                      await autoSettleOverdueMoveOuts();
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-black text-xs transition cursor-pointer shrink-0"
+                  >
+                    Auto-Settle Overdue ({overdueCount})
+                  </button>
+                </div>
+
+                {pendingMoveOuts.length === 0 ? (
+                  <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] text-xs text-slate-600 text-center">
+                    All tenant move-out requests are settled. Zero residents awaiting owner response.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingMoveOuts.map(req => {
+                      const matchedT = tenants.find(
+                        t =>
+                          (req.tenantUserId && t.userId === req.tenantUserId) ||
+                          (req.tenantEmail && t.email?.toLowerCase() === req.tenantEmail.toLowerCase())
+                      );
+                      const depHeld = matchedT?.depositStatus === 'PAID' ? Number(matchedT.depositPaid || req.depositAmount || 0) : 0;
+                      const dues = matchedT
+                        ? invoices
+                            .filter(i => i.tenantId === matchedT.id && i.status !== 'Paid')
+                            .reduce((s, i) => s + Math.max(0, (Number(i.totalAmount) || 0) - (Number(i.paidAmount) || 0)), 0)
+                        : 0;
+                      const netRefund = Math.max(0, depHeld - dues);
+                      const isOverdue = Boolean(req.moveOutDeadlineAt && Date.parse(req.moveOutDeadlineAt) <= Date.now());
+                      const isEscalated = req.moveOutDisputeStatus === 'ESCALATED';
+
+                      return (
+                        <div key={req.id} className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-extrabold text-sm text-slate-900">{req.tenantName}</span>
+                              <span className="text-[10px] font-bold text-slate-600">{req.propertyName} • Unit {req.unitNumber}</span>
+                              {isEscalated && (
+                                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300">
+                                  Escalated
+                                </span>
+                              )}
+                              {isOverdue && (
+                                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 border border-amber-400">
+                                  SLA Overdue
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-600">
+                              Owner: <b>{req.ownerEmail || 'Unknown'}</b> • Move-Out Date: <b>{req.moveOutDate || 'N/A'}</b>
+                              {req.moveOutDeadlineAt && <> • SLA: <b>{new Date(req.moveOutDeadlineAt).toLocaleDateString('en-IN')}</b></>}
+                            </div>
+                            <div className="text-xs text-slate-700">
+                              Escrow Held: <b>₹{depHeld.toLocaleString('en-IN')}</b> • Unpaid Dues: <b className="text-rose-700">₹{dues.toLocaleString('en-IN')}</b> • Net Release: <b className="text-emerald-800">₹{netRefund.toLocaleString('en-IN')}</b>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await verifyAndSettleMoveOut(req.id, {
+                                depositSettledAmount: netRefund,
+                                inspectionNotes: `Admin Escrow Resolution: Owner unresponsive. Released ₹${netRefund.toLocaleString('en-IN')} directly to resident bank/UPI.`
+                              });
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition shadow-sm cursor-pointer shrink-0"
+                          >
+                            Force-Settle &amp; Refund ₹{netRefund.toLocaleString('en-IN')} Now
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Section 1: Security Deposit & Escrow Disputes */}
           <div className="bg-white p-5 rounded-3xl border border-[#D2DDD7] space-y-4 shadow-sm">

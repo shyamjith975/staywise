@@ -65,6 +65,7 @@ export default function TenantDashboard() {
     createTenantConnectionRequest,
     cancelTenantConnectionRequest,
     requestTenantMoveOut,
+    escalateMoveOutRequest,
     addNotification,
     rewardsAccount,
     protectionContracts,
@@ -147,6 +148,11 @@ export default function TenantDashboard() {
         depositSettledAmount: rawUserConnection.depositSettledAmount ?? (pastTenant.depositPaid ? Math.max(0, pastTenant.depositPaid - pastTenant.monthlyRent) : 10000)
       }
     : rawUserConnection;
+
+  // Keep track of any older unanswered/escalated move-out request even after tenant switches to a new Staywise owner!
+  const activeEscrowMoveOutClaim = userMatchingConnections.find(
+    r => r.status === 'MOVE_OUT_PENDING' && r.id !== userConnection?.id
+  ) || (userConnection?.status === 'MOVE_OUT_PENDING' ? userConnection : null);
 
   const pendingInvoice = currentTenant 
     ? invoices.find(i => (i.tenantId === currentTenant.id || (currentTenant.name && i.tenantName?.toLowerCase().includes(currentTenant.name.toLowerCase()))) && (i.status === 'Due' || i.status === 'Overdue'))
@@ -1806,6 +1812,30 @@ export default function TenantDashboard() {
                     <span>Outstanding Rent Balance:</span>
                     <span className="text-emerald-700 font-black">₹0.00 (All dues cleared — No rent payable)</span>
                   </div>
+                  {userConnection?.refundTxnRef && (
+                    <div className="pt-2 border-t border-dashed border-[#D2DDD7] grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                      <div className="text-slate-600">
+                        Transaction Ref: <b className="font-mono text-slate-900">{userConnection.refundTxnRef}</b>
+                      </div>
+                      <div className="text-slate-600 sm:text-right">
+                        Method: <b className="text-emerald-800">
+                          {userConnection.settledBy === 'ADMIN_ESCROW_RESOLUTION'
+                            ? 'Admin Escrow Resolution'
+                            : userConnection.settledBy === 'AUTO_SLA_EXPIRY'
+                            ? 'Auto-SLA Escrow Release'
+                            : 'Owner Instant Settlement'}
+                        </b>
+                      </div>
+                      {userConnection.refundDestination && (
+                        <div className="text-slate-600 sm:col-span-2">
+                          Dispatched To: <b className="text-slate-900">{userConnection.refundDestination}</b>
+                          {userConnection.refundSettledAt && (
+                            <span className="text-slate-500"> • {new Date(userConnection.refundSettledAt).toLocaleString('en-IN')}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -2194,6 +2224,89 @@ export default function TenantDashboard() {
           </button>
         </div>
       )}
+
+      {/* Move-Out Escrow SLA Protection & New-Owner Freedom Banner */}
+      {activeEscrowMoveOutClaim && (() => {
+        const deadlineMs = activeEscrowMoveOutClaim.moveOutDeadlineAt
+          ? Date.parse(activeEscrowMoveOutClaim.moveOutDeadlineAt)
+          : (activeEscrowMoveOutClaim.moveOutRequestedAt
+              ? Date.parse(activeEscrowMoveOutClaim.moveOutRequestedAt) + 7 * 24 * 60 * 60 * 1000
+              : Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const msLeft = deadlineMs - Date.now();
+        const isOverdue = msLeft <= 0;
+        const daysLeft = Math.max(0, Math.floor(msLeft / (24 * 60 * 60 * 1000)));
+        const hrsLeft = Math.max(0, Math.floor((msLeft % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000)));
+        const isEscalated = activeEscrowMoveOutClaim.moveOutDisputeStatus === 'ESCALATED';
+        const depHeld = currentTenant?.depositStatus === 'PAID'
+          ? Number(currentTenant.depositPaid || activeEscrowMoveOutClaim.depositAmount || 0)
+          : 0;
+        const estUnpaid = currentTenant
+          ? invoices
+              .filter(i => i.tenantId === currentTenant.id && i.status !== 'Paid')
+              .reduce((s, i) => s + Math.max(0, (Number(i.totalAmount) || 0) - (Number(i.paidAmount) || 0)), 0)
+          : 0;
+        const estRefund = Math.max(0, depHeld - estUnpaid);
+
+        return (
+          <div className="rounded-3xl bg-amber-50 border-2 border-amber-300 p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 border border-amber-400">
+                    {isEscalated ? 'Escalated — Admin Escrow Active' : isOverdue ? 'SLA Overdue — Eligible for Release' : `Owner SLA: ${daysLeft}d ${hrsLeft}h left`}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-600">
+                    {activeEscrowMoveOutClaim.propertyName} • Unit {activeEscrowMoveOutClaim.unitNumber}
+                  </span>
+                </div>
+                <h3 className="text-sm font-black text-[#171717]">
+                  Move-Out Protected by Staywise Escrow Guarantee
+                </h3>
+                <p className="text-xs text-amber-950/85 leading-relaxed">
+                  Your owner has until <b>{new Date(deadlineMs).toLocaleDateString('en-IN')}</b> to inspect and release your deposit instantly.
+                  If they don&apos;t respond, Staywise Admin releases your refund from escrow automatically — and you are <b>NOT locked in</b>: you can connect to a new Staywise owner anytime.
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white border border-amber-200 text-right shrink-0">
+                <div className="text-[10px] text-slate-500 font-semibold">Protected Net Refund</div>
+                <div className="text-base font-black text-emerald-800 font-tabular">₹{estRefund.toLocaleString('en-IN')}</div>
+                <div className="text-[9px] text-slate-500">Held ₹{depHeld.toLocaleString('en-IN')} − Dues ₹{estUnpaid.toLocaleString('en-IN')}</div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {isEscalated ? (
+                <span className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Dispute Ticket Open — Admin Reviewing Refund</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await escalateMoveOutRequest(
+                      activeEscrowMoveOutClaim.id,
+                      `Owner has not accepted move-out request (${activeEscrowMoveOutClaim.moveOutDate || 'N/A'}). Requesting Staywise Admin escrow release of ₹${estRefund.toLocaleString('en-IN')}.`
+                    );
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  <span>Escalate to Admin &amp; Claim Refund</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsConnectModalOpen(true)}
+                className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Home className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Connect to New Staywise Owner</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Top 3 Metric Cards Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -3601,7 +3714,8 @@ Official copy registered in the Staywise Tenancy Portal.`;
               if (!targetReqId) return;
               const res = await requestTenantMoveOut(targetReqId, {
                 moveOutDate: moveOutForm.moveOutDate,
-                moveOutReason: moveOutForm.moveOutReason
+                moveOutReason: moveOutForm.moveOutReason,
+                refundDestination: moveOutForm.forwardingUpi ? `UPI: ${moveOutForm.forwardingUpi}` : undefined
               });
               if (res?.success) {
                 setIsMoveOutModalOpen(false);
@@ -3645,7 +3759,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
               </div>
 
               <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] text-[11px] text-[#171717] leading-relaxed">
-                <b>MoveFlow Settlement:</b> Your landlord will perform the move-out inspection and counter-sign the escrow release to transfer your deposit directly to your verified bank account.
+                <b>7-Day Escrow Guarantee:</b> When your owner approves, your deposit is settled <b>instantly</b> minus any unpaid dues. If your owner doesn&apos;t respond within 7 days, you can escalate to Staywise Admin for forced escrow release — and connect to a new Staywise owner anytime with zero lock-in.
               </div>
 
               <button

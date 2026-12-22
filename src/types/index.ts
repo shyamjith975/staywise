@@ -757,6 +757,13 @@ export interface TenantConnectionRequest {
   createdAt: string;
   moveOutDate?: string;
   moveOutReason?: string;
+  moveOutRequestedAt?: string;
+  moveOutDeadlineAt?: string;
+  moveOutDisputeStatus?: 'NONE' | 'ESCALATED' | 'RESOLVED';
+  refundTxnRef?: string;
+  refundSettledAt?: string;
+  refundDestination?: string;
+  settledBy?: 'OWNER_INSTANT' | 'ADMIN_ESCROW_RESOLUTION' | 'AUTO_SLA_EXPIRY';
   inspectionNotes?: string;
   depositSettledAmount?: number;
   tenancyType?: TenancyType;
