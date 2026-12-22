@@ -48,6 +48,17 @@ function InviteContent() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [aadhaarNumber, setAadhaarNumber] = useState('');
   const [panNumber, setPanNumber] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [bankAccount, setBankAccount] = useState('');
+  const [ifsc, setIfsc] = useState('');
+  const [upiId, setUpiId] = useState('');
+  const [autopayMethod, setAutopayMethod] = useState<'UPI_AUTOPAY' | 'CARD' | 'BANK_MANDATE'>('UPI_AUTOPAY');
+  const [autopayDetails, setAutopayDetails] = useState('');
+  const [autopayConsent, setAutopayConsent] = useState(false);
+  const [rentProtectionOpted, setRentProtectionOpted] = useState(false);
+  const [verifyingBank, setVerifyingBank] = useState(false);
+  const [pennyDropRef, setPennyDropRef] = useState('');
+  const [bankVerifyError, setBankVerifyError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -84,6 +95,10 @@ function InviteContent() {
       setError('Password and Confirm Password do not match.');
       return;
     }
+    if (!pennyDropRef || !autopayConsent) {
+      setError('Mandatory: Please connect your bank account, complete the ₹1 verification test, and enable Auto-Debit.');
+      return;
+    }
 
     setLoading(true);
 
@@ -109,6 +124,15 @@ function InviteContent() {
           confirmPassword,
           aadhaarNumber,
           panNumber: rawPan,
+          bankName: bankName.trim(),
+          bankAccount: bankAccount.replace(/\s/g, '').trim(),
+          ifsc: ifsc.trim().toUpperCase(),
+          upiId: upiId.trim(),
+          autopayMethod,
+          autopayDetails: autopayMethod === 'UPI_AUTOPAY' ? upiId.trim() : autopayDetails.trim(),
+          autopayEnabled: true,
+          pennyDropRef,
+          rentProtectionOpted,
           tenancyType,
           leaseStart: new Date().toISOString().split('T')[0],
           leaseEnd: '2027-09-30',
@@ -392,6 +416,190 @@ function InviteContent() {
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* Mandatory Bank Account, ₹1 Test Verification & Auto-Debit */}
+              <div className="p-3.5 rounded-2xl bg-[#0b1b18] border border-[#23534B] space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+                    <CreditCard className="h-4 w-4" />
+                    <span>Mandatory Bank &amp; Auto-Debit Setup</span>
+                  </div>
+                  <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                    pennyDropRef
+                      ? 'bg-emerald-950 text-emerald-300 border-emerald-600'
+                      : 'bg-amber-950 text-amber-300 border-amber-700/60'
+                  }`}>
+                    {pennyDropRef ? 'Verified ₹1 ✓' : '₹1 Test Required'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Bank Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={bankName}
+                      onChange={(e) => { setBankName(e.target.value); setPennyDropRef(''); }}
+                      placeholder="e.g. HDFC Bank / SBI"
+                      className="w-full bg-transparent text-xs font-bold text-white outline-none"
+                    />
+                  </div>
+                  <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">IFSC Code *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={11}
+                      value={ifsc}
+                      onChange={(e) => { setIfsc(e.target.value.toUpperCase().trim()); setPennyDropRef(''); }}
+                      placeholder="HDFC0001234"
+                      className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Bank Account Number (9–18 Digits) *</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={bankAccount}
+                    onChange={(e) => { setBankAccount(e.target.value.replace(/\D/g, '').slice(0, 18)); setPennyDropRef(''); }}
+                    placeholder="Enter bank account number"
+                    className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'UPI_AUTOPAY', label: 'UPI AutoPay' },
+                    { id: 'CARD', label: 'Card' },
+                    { id: 'BANK_MANDATE', label: 'eNACH Bank' }
+                  ] as const).map(m => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => { setAutopayMethod(m.id); setPennyDropRef(''); }}
+                      className={`py-1.5 px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        autopayMethod === m.id
+                          ? 'bg-emerald-600 text-white border-emerald-500'
+                          : 'bg-[#112421] text-slate-300 border-[#1D3D37]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                {autopayMethod === 'UPI_AUTOPAY' ? (
+                  <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">UPI ID for Auto-Debit *</label>
+                    <input
+                      type="text"
+                      required
+                      value={upiId}
+                      onChange={(e) => { setUpiId(e.target.value.trim()); setPennyDropRef(''); }}
+                      placeholder="name@okhdfcbank"
+                      className="w-full bg-transparent text-xs font-bold text-white outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-[#112421] border border-[#1D3D37] p-2.5">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">
+                      {autopayMethod === 'CARD' ? 'Card Last 4 Digits *' : 'eNACH Mandate Reference *'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={autopayDetails}
+                      onChange={(e) => { setAutopayDetails(e.target.value); setPennyDropRef(''); }}
+                      placeholder={autopayMethod === 'CARD' ? '4242' : 'ENACH-2026-001'}
+                      className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono"
+                    />
+                  </div>
+                )}
+
+                <label className="flex items-start gap-2 text-[10px] text-slate-200 cursor-pointer pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={autopayConsent}
+                    onChange={(e) => setAutopayConsent(e.target.checked)}
+                    className="mt-0.5 accent-emerald-500"
+                  />
+                  <span>
+                    I authorize mandatory <b>Auto-Debit</b> so security deposit &amp; monthly rent can be collected automatically (refunds return to this bank).
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-[10px] text-emerald-200 p-2 rounded-xl bg-emerald-950/40 border border-emerald-800/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rentProtectionOpted}
+                    onChange={(e) => setRentProtectionOpted(e.target.checked)}
+                    className="mt-0.5 accent-emerald-400"
+                  />
+                  <span>
+                    <b>Optional: Enable Rent &amp; Deposit Protection</b> — opt in to Staywise Rent Protect coverage for this lease.
+                  </span>
+                </label>
+
+                {bankVerifyError && (
+                  <div className="p-2 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-[10px]">
+                    {bankVerifyError}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={verifyingBank || Boolean(pennyDropRef)}
+                  onClick={async () => {
+                    setBankVerifyError(null);
+                    setVerifyingBank(true);
+                    try {
+                      const vRes = await fetch('/api/tenants/verify-bank', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          bankName,
+                          bankAccount,
+                          ifsc,
+                          upiId,
+                          autopayMethod,
+                          autopayDetails,
+                          autopayConsent,
+                          rentProtectionOpted
+                        })
+                      });
+                      const vData = await vRes.json();
+                      if (!vRes.ok || !vData?.success) {
+                        setBankVerifyError(vData?.error || 'Bank verification failed.');
+                        return;
+                      }
+                      setPennyDropRef(vData.data.verificationRef);
+                    } catch {
+                      setBankVerifyError('Network error during ₹1 verification test.');
+                    } finally {
+                      setVerifyingBank(false);
+                    }
+                  }}
+                  className={`w-full py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                    pennyDropRef
+                      ? 'bg-emerald-900/70 text-emerald-200 border border-emerald-500/50 cursor-default'
+                      : 'bg-amber-400 hover:bg-amber-300 text-[#06110c]'
+                  }`}
+                >
+                  {verifyingBank
+                    ? 'Running ₹1 Verification Test...'
+                    : pennyDropRef
+                    ? `✓ Bank Verified via ₹1 Test (${pennyDropRef}) • Auto-Debit ON`
+                    : 'Verify Bank Account (₹1 Test - Sandbox) & Enable Auto-Debit'}
+                </button>
+                <p className="text-[9px] text-slate-400 leading-tight">
+                  Sandbox note: ₹1 test verification simulates a penny-drop check locally — no real bank debit occurs.
+                </p>
               </div>
             </div>
 

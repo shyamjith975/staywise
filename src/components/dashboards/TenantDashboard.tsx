@@ -513,7 +513,8 @@ export default function TenantDashboard() {
     upiId: '',
     autopayMethod: 'UPI_AUTOPAY' as 'UPI_AUTOPAY' | 'CARD' | 'BANK_MANDATE',
     autopayDetails: '',
-    consent: false
+    consent: false,
+    rentProtectionOpted: false
   });
   const [tenantBankError, setTenantBankError] = useState('');
   const [tenantBankSaving, setTenantBankSaving] = useState(false);
@@ -633,7 +634,8 @@ export default function TenantDashboard() {
           upiId: s.upiId || '',
           autopayMethod: s.preferences?.autopayMethod || 'UPI_AUTOPAY',
           autopayDetails: s.preferences?.autopayDetails || '',
-          consent: hasAutopay
+          consent: hasAutopay,
+          rentProtectionOpted: Boolean(s.preferences?.rentProtectionOpted)
         }));
       }
     } catch {}
@@ -673,39 +675,40 @@ export default function TenantDashboard() {
     }
     setTenantBankSaving(true);
     try {
-      const res = await fetch('/api/settings', {
+      const res = await fetch('/api/tenants/verify-bank', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: currentUser.id,
-          ownerName: currentUser.name,
+          accountHolderName: currentUser.name,
           bankName: tenantBankForm.bankName.trim(),
           bankAccount: tenantBankForm.bankAccount.trim(),
           ifsc: tenantBankForm.ifsc.trim().toUpperCase(),
           upiId: tenantBankForm.upiId.trim(),
-          preferences: {
-            autopayEnabled: true,
-            autopayMethod: tenantBankForm.autopayMethod,
-            autopayDetails: tenantBankForm.autopayMethod === 'UPI_AUTOPAY' ? tenantBankForm.upiId.trim() : tenantBankForm.autopayDetails.trim(),
-            bankVerified: true,
-            bankConfirmedAt: new Date().toISOString()
-          }
+          autopayMethod: tenantBankForm.autopayMethod,
+          autopayDetails: tenantBankForm.autopayMethod === 'UPI_AUTOPAY' ? tenantBankForm.upiId.trim() : tenantBankForm.autopayDetails.trim(),
+          autopayConsent: tenantBankForm.consent,
+          rentProtectionOpted: tenantBankForm.rentProtectionOpted
         })
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        setTenantBankError(data?.error || 'Failed to save bank account & auto-debit.');
+        setTenantBankError(data?.error || 'Failed to verify bank account & auto-debit.');
         return;
       }
       setTenantBankConfirmed(true);
       setTenantAutopayEnabled(true);
       setIsTenantBankModalOpen(false);
-      addNotification('Bank & Auto-Debit Confirmed', 'Your bank account and mandatory auto-debit mandate are now active.', 'SYSTEM');
+      addNotification(
+        'Bank Verified (₹1 Test) & Auto-Debit Active',
+        `Ref ${data.data?.verificationRef || 'VERIFIED'} • Mandatory auto-debit enabled${tenantBankForm.rentProtectionOpted ? ' • Rent Protection opted in' : ''}.`,
+        'SYSTEM'
+      );
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('staywise:tenant-banking-updated'));
       }
     } catch {
-      setTenantBankError('Network error while saving bank account & auto-debit.');
+      setTenantBankError('Network error while verifying bank account & auto-debit.');
     } finally {
       setTenantBankSaving(false);
     }
@@ -3540,16 +3543,32 @@ Official copy registered in the Staywise Tenancy Portal.`;
                   className="mt-0.5 accent-[#06110c]"
                 />
                 <span className="text-[11px] font-semibold text-[#171717] leading-snug">
-                  I confirm this bank account and authorize mandatory rent auto-debit mandate activation.
+                  I confirm this bank account and authorize mandatory rent &amp; deposit auto-debit mandate activation.
                 </span>
               </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tenantBankForm.rentProtectionOpted}
+                  onChange={e => setTenantBankForm(prev => ({ ...prev, rentProtectionOpted: e.target.checked }))}
+                  className="mt-0.5 accent-emerald-700"
+                />
+                <span className="text-[11px] font-semibold text-emerald-950 leading-snug">
+                  Optional: Enable <b>Rent &amp; Deposit Protection</b> add-on for this lease.
+                </span>
+              </label>
+
+              <p className="text-[10px] text-[#546E7A] leading-tight">
+                Sandbox note: clicking below runs a simulated ₹1 penny-drop test — no real bank debit occurs.
+              </p>
 
               <button
                 type="submit"
                 disabled={tenantBankSaving}
                 className="w-full py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition cursor-pointer"
               >
-                {tenantBankSaving ? 'Saving & Activating...' : 'Confirm Bank & Activate Auto-Debit'}
+                {tenantBankSaving ? 'Running ₹1 Test & Activating...' : 'Verify Bank (₹1 Test - Sandbox) & Activate Auto-Debit'}
               </button>
             </form>
           </div>

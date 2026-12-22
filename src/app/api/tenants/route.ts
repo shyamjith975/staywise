@@ -102,6 +102,29 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+      const bankName = String(body.bankName || '').trim();
+      const bankAccount = String(body.bankAccount || '').replace(/\s/g, '').trim();
+      const ifsc = String(body.ifsc || '').trim().toUpperCase();
+      if (body.requireBank !== false && (!bankName || !/^\d{9,18}$/.test(bankAccount) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc))) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'BANK_VERIFICATION_REQUIRED',
+            error: 'Mandatory: Please connect a valid bank account (Bank Name, 9–18 digit Account #, IFSC) and complete the ₹1 verification test.'
+          },
+          { status: 400 }
+        );
+      }
+      if (body.requireBank !== false && !body.pennyDropRef) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'PENNY_DROP_REQUIRED',
+            error: 'Mandatory: Please complete the ₹1 bank verification test and activate Auto-Debit before continuing.'
+          },
+          { status: 400 }
+        );
+      }
     }
 
     // Prevent duplicate active tenants (same email, phone, or same name in same property/unit)
@@ -154,6 +177,30 @@ export async function POST(req: NextRequest) {
         panNumber: cleanPan,
         ekycVerified: true
       });
+
+      if (body.bankAccount && body.ifsc) {
+        const existingSet = await db.settings.getForUser(user.id);
+        await db.settings.save({
+          userId: user.id,
+          ownerName: body.name || existingSet?.ownerName || '',
+          bankName: String(body.bankName || '').trim(),
+          bankAccount: String(body.bankAccount || '').replace(/\s/g, '').trim(),
+          ifsc: String(body.ifsc || '').trim().toUpperCase(),
+          upiId: String(body.upiId || '').trim(),
+          preferences: {
+            ...(existingSet?.preferences || {}),
+            autopayEnabled: true,
+            autopayMethod: body.autopayMethod || 'UPI_AUTOPAY',
+            autopayDetails: String(body.autopayDetails || body.upiId || '').trim(),
+            bankVerified: true,
+            pennyDropVerified: Boolean(body.pennyDropRef),
+            pennyDropAmount: 1,
+            pennyDropRef: String(body.pennyDropRef || ''),
+            bankConfirmedAt: new Date().toISOString(),
+            rentProtectionOpted: Boolean(body.rentProtectionOpted)
+          }
+        });
+      }
 
       const existingDocs = Array.isArray(existingSameUnitByEmail.documents) ? existingSameUnitByEmail.documents : [];
       const hasAgreement = existingDocs.some((d: any) => d?.type === 'RENTAL_AGREEMENT');

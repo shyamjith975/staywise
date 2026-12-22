@@ -67,6 +67,9 @@ export async function GET(req: NextRequest) {
       tenantSettings?.ifsc
     );
     const tenantAutopayReady = Boolean(tenantSettings?.preferences?.autopayEnabled);
+    const pennyDropVerified = Boolean(tenantSettings?.preferences?.pennyDropVerified);
+    const pennyDropRef = tenantSettings?.preferences?.pennyDropRef || '';
+    const rentProtectionOpted = Boolean(tenantSettings?.preferences?.rentProtectionOpted);
     const refundDestination = tenantBankReady
       ? `${tenantSettings.bankName} ••${String(tenantSettings.bankAccount).slice(-4)} (${tenantSettings.ifsc})${tenantSettings.upiId ? ` / ${tenantSettings.upiId}` : ''}`
       : (tenantSettings?.upiId || '');
@@ -119,6 +122,9 @@ export async function GET(req: NextRequest) {
         depositReady,
         tenantBankReady,
         tenantAutopayReady,
+        pennyDropVerified,
+        pennyDropRef,
+        rentProtectionOpted,
         ownerKycReady,
         ownerBankReady,
         unpaidDuesTotal,
