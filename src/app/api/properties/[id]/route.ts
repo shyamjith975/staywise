@@ -41,13 +41,21 @@ export async function PUT(
       return NextResponse.json({ success: false, error: 'Property not found' }, { status: 404 });
     }
 
-    // Multi-tenant isolation check: verify owner authorization (P0.3)
+    // Multi-tenant isolation check: require valid owner/admin session
     const auth = await getAuthenticatedUser(req);
-    if (auth) {
-      const isolation = enforceTenantIsolation(auth, existing.ownerId, 'Property');
-      if (!isolation.allowed) {
-        return isolation.errorResponse!;
-      }
+    if (!auth) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'SESSION_EXPIRED',
+          error: 'UNAUTHORIZED: Your session expired or was revoked. Please sign in again as the property owner.'
+        },
+        { status: 401 }
+      );
+    }
+    const isolation = enforceTenantIsolation(auth, existing.ownerId, 'Property');
+    if (!isolation.allowed) {
+      return isolation.errorResponse!;
     }
 
     const body = await req.json();
@@ -100,13 +108,21 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: 'Property not found' }, { status: 404 });
     }
 
-    // Multi-tenant isolation check: verify owner authorization (P0.3)
+    // Multi-tenant isolation check: require valid owner/admin session
     const auth = await getAuthenticatedUser(req);
-    if (auth) {
-      const isolation = enforceTenantIsolation(auth, existing.ownerId, 'Property');
-      if (!isolation.allowed) {
-        return isolation.errorResponse!;
-      }
+    if (!auth) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'SESSION_EXPIRED',
+          error: 'UNAUTHORIZED: Your session expired or was revoked. Please sign in again as the property owner.'
+        },
+        { status: 401 }
+      );
+    }
+    const isolation = enforceTenantIsolation(auth, existing.ownerId, 'Property');
+    if (!isolation.allowed) {
+      return isolation.errorResponse!;
     }
 
     const deleted = await db.properties.delete(id);

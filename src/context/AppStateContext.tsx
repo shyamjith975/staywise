@@ -1110,7 +1110,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           headers['Authorization'] = `Bearer ${effectiveToken}`;
         }
 
-        const res = await fetch(url, { headers, cache: 'no-store', credentials: 'include' });
+        const res = await fetch(url, {
+          headers,
+          cache: 'no-store',
+          credentials: effectiveToken ? 'omit' : 'include'
+        });
         lastLoadTimeRef.current = Date.now();
 
         // HTTP 304 Not Modified: Data is identical, retain existing state with ZERO re-render overhead!
@@ -1320,7 +1324,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const effectiveToken = getMatchedAuthToken(assignedOwnerId);
       const res = await fetch('/api/properties', {
         method: 'POST',
-        credentials: effectiveToken ? 'include' : 'omit',
+        credentials: effectiveToken ? 'omit' : 'include',
         headers: { 
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -1360,7 +1364,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const effectiveToken = getMatchedAuthToken(currentUser?.id);
       await fetch(`/api/properties/${propertyId}/verify`, {
         method: 'POST',
-        credentials: effectiveToken ? 'include' : 'omit',
+        credentials: effectiveToken ? 'omit' : 'include',
         headers: { 
           'Content-Type': 'application/json',
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
@@ -1392,7 +1396,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       const res = await fetch(`/api/properties/${propertyId}`, {
         method: 'PUT',
-        credentials: 'include',
+        credentials: 'omit',
         headers: { 
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${effectiveToken}`
@@ -1468,12 +1472,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       const res = await fetch(`/api/properties/${propertyId}`, {
         method: 'DELETE',
-        credentials: 'include',
+        credentials: 'omit',
         headers: {
           'Authorization': `Bearer ${effectiveToken}`
         }
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        setProperties(prevProperties);
+        setPgRooms(prevPgRooms);
+        setPgBeds(prevPgBeds);
+        setSessionToken(null);
+        try { sessionStorage.removeItem('staywise_token'); } catch {}
+        const errMsg = 'Your Owner login session expired or was revoked. Please sign out and sign in again as Owner, then retry removing this property.';
+        addNotification('Session Expired', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
       if (!res.ok || data?.success === false) {
         // Roll back optimistic state on failure
         setProperties(prevProperties);

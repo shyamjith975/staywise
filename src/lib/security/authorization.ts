@@ -30,18 +30,33 @@ export interface AuthContext {
  */
 export async function getAuthenticatedUser(req: NextRequest): Promise<AuthContext | null> {
   const candidates: string[] = [];
+  let explicitBearerUserId: string | null = null;
 
   // 1. Check Authorization header first
   const authHeader = req.headers.get('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.substring(7).trim();
-    if (bearer) candidates.push(bearer);
+    if (bearer) {
+      candidates.push(bearer);
+      const bearerPayload = verifySessionToken(bearer);
+      if (bearerPayload?.userId) {
+        explicitBearerUserId = bearerPayload.userId;
+      }
+    }
   }
 
-  // 2. Also consider Cookie fallback (important if client holds a stale/revoked Bearer token across tabs)
+  // 2. Only consider Cookie fallback when there is NO explicit Bearer header OR the cookie belongs to the SAME user!
+  //    (Prevents cross-tab impersonation when Tab 1 holds a revoked Owner Bearer token and Tab 2 set a Tenant cookie.)
   const cookieToken = req.cookies.get('staywise_token')?.value || null;
   if (cookieToken && !candidates.includes(cookieToken)) {
-    candidates.push(cookieToken);
+    if (!explicitBearerUserId) {
+      candidates.push(cookieToken);
+    } else {
+      const cookiePayload = verifySessionToken(cookieToken);
+      if (cookiePayload?.userId === explicitBearerUserId) {
+        candidates.push(cookieToken);
+      }
+    }
   }
 
   if (candidates.length === 0) return null;
