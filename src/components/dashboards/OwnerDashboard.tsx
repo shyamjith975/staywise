@@ -2048,7 +2048,14 @@ export default function OwnerDashboard() {
                     </div>
                     <div>
                       <span className="text-[10px] text-[#666666]">Monthly Rent</span>
-                      <div className="font-bold text-[#171717]">₹{prop.expectedMonthlyRent.toLocaleString('en-IN')}</div>
+                      <div className="font-bold text-[#171717]">
+                        ₹{((prop.expectedMonthlyRent || 0) + (prop.maintenanceFee || 0)).toLocaleString('en-IN')}
+                      </div>
+                      {(prop.maintenanceFee || 0) > 0 && (
+                        <span className="text-[9px] font-bold text-emerald-700 block">
+                          ₹{(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')} + ₹{(prop.maintenanceFee || 0).toLocaleString('en-IN')} maint.
+                        </span>
+                      )}
                     </div>
                   </div>
 

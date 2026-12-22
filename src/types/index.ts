@@ -165,6 +165,7 @@ export interface Property {
   totalUnits: number;
   occupiedUnits: number;
   expectedMonthlyRent: number;
+  maintenanceFee?: number;
   collectedRent: number;
   pendingRent: number;
   imageUrl: string;

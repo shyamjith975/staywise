@@ -220,7 +220,16 @@ export default function PropertyList() {
                   </div>
                   <div className="flex justify-between items-center text-[#666666]">
                     <span>Expected Monthly Rent</span>
-                    <span className="font-black text-[#171717] font-tabular">₹{(prop.expectedMonthlyRent / 1000).toFixed(0)}K</span>
+                    <div className="text-right">
+                      <span className="font-black text-[#171717] font-tabular">
+                        ₹{((prop.expectedMonthlyRent || 0) + (prop.maintenanceFee || 0)).toLocaleString('en-IN')}
+                      </span>
+                      {(prop.maintenanceFee || 0) > 0 && (
+                        <span className="block text-[9px] font-bold text-emerald-700">
+                          ₹{(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')} + ₹{(prop.maintenanceFee || 0).toLocaleString('en-IN')} maint.
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Amenities Chips */}

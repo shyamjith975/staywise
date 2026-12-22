@@ -1299,6 +1299,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       totalUnits: Math.max(1, Number(newPropData.totalUnits) || 1),
       occupiedUnits: Math.max(0, Number(newPropData.occupiedUnits) || 0),
       expectedMonthlyRent: Math.max(1000, Number(newPropData.expectedMonthlyRent) || 25000),
+      maintenanceFee: Math.max(0, Number(newPropData.maintenanceFee) || 0),
       collectedRent: 0,
       pendingRent: 0,
       imageUrl: newPropData.imageUrl || '/images/properties/beach-road.jpg',
@@ -1421,13 +1422,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         const l = String(updates.type || previousProperty?.type || '').toLowerCase();
         return l.includes('pg') || l.includes('hostel') || l.includes('co-living') || l.includes('coliving') || l.includes('dorm');
       })();
-      if (updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0 && !isPgUpdated && (updates.totalUnits ?? previousProperty?.totalUnits ?? 1) === 1) {
-        setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, monthlyRent: updates.expectedMonthlyRent! } : t));
-        setInvoices(prev => prev.map(inv => (inv.propertyId === propertyId && inv.status !== 'Paid') ? { 
-          ...inv, 
-          baseRent: updates.expectedMonthlyRent!, 
-          totalAmount: updates.expectedMonthlyRent! + (inv.camCharges || 0) + (inv.utilityCharges || 0) 
-        } : inv));
+      if ((updates.expectedMonthlyRent !== undefined || updates.maintenanceFee !== undefined) && !isPgUpdated && (updates.totalUnits ?? previousProperty?.totalUnits ?? 1) === 1) {
+        const nextRent = updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0 ? updates.expectedMonthlyRent : (previousProperty?.expectedMonthlyRent || 0);
+        const nextMaint = updates.maintenanceFee !== undefined ? Math.max(0, Number(updates.maintenanceFee) || 0) : undefined;
+        if (updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0) {
+          setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, monthlyRent: nextRent } : t));
+        }
+        setInvoices(prev => prev.map(inv => {
+          if (inv.propertyId !== propertyId || inv.status === 'Paid') return inv;
+          const bRent = updates.expectedMonthlyRent && updates.expectedMonthlyRent > 0 ? nextRent : inv.baseRent;
+          const cMaint = nextMaint !== undefined ? nextMaint : (inv.camCharges || 0);
+          return {
+            ...inv,
+            baseRent: bRent,
+            camCharges: cMaint,
+            totalAmount: bRent + cMaint + (inv.utilityCharges || 0) + (inv.lateFee || 0)
+          };
+        }));
       }
       if (updates.name) {
         setTenants(prev => prev.map(t => t.propertyId === propertyId ? { ...t, propertyName: updates.name! } : t));

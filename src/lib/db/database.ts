@@ -1181,6 +1181,7 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN electricity_billing_mode TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN dg_backup_rate_per_unit REAL;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN consumer_number TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN maintenance_fee REAL DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE platform_settings ADD COLUMN registered_address TEXT;'); } catch (e) {}
 
     // High-performance secondary indexes for sub-millisecond query execution
@@ -1925,6 +1926,7 @@ class DatabaseEngine {
           totalUnits: r.total_units,
           occupiedUnits: dynamicOccupied,
           expectedMonthlyRent: r.expected_monthly_rent,
+          maintenanceFee: Number(r.maintenance_fee || 0),
           collectedRent: finalCollected,
           pendingRent: finalPending,
           imageUrl: r.image_url,
@@ -1983,6 +1985,7 @@ class DatabaseEngine {
         totalUnits: row.total_units,
         occupiedUnits: row.occupied_units,
         expectedMonthlyRent: row.expected_monthly_rent,
+        maintenanceFee: Number(row.maintenance_fee || 0),
         collectedRent: row.collected_rent,
         pendingRent: row.pending_rent,
         imageUrl: row.image_url,
@@ -2035,15 +2038,16 @@ class DatabaseEngine {
       const finalExpectedRent = createRoomConfigs && derivedPgTotalRent > 0
         ? derivedPgTotalRent
         : Number(sb(payload.expectedMonthlyRent, 25000)) || 25000;
+      const finalMaintenanceFee = Math.max(0, Number(sb((payload as any).maintenanceFee, 0)) || 0);
 
       const insert = this.sqlite.prepare(`
         INSERT OR REPLACE INTO properties (
           id, owner_id, name, type, portfolio, address, city, state, pincode,
-          total_units, occupied_units, expected_monthly_rent, collected_rent, pending_rent,
+          total_units, occupied_units, expected_monthly_rent, maintenance_fee, collected_rent, pending_rent,
           image_url, status, health_score, verification_status, submitted_docs, amenities,
           electricity_discom, electricity_tariff_per_unit, electricity_billing_mode, dg_backup_rate_per_unit, consumer_number,
           created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       insert.run(
@@ -2059,6 +2063,7 @@ class DatabaseEngine {
         finalTotalUnits,
         sb(payload.occupiedUnits, 0),
         finalExpectedRent,
+        finalMaintenanceFee,
         sb(payload.collectedRent, 0),
         sb(payload.pendingRent, finalExpectedRent || 0),
         payload.imageUrl || '/images/properties/beach-road.jpg',
@@ -2371,13 +2376,14 @@ class DatabaseEngine {
         ...existing,
         ...updates,
         totalUnits: computedTotalUnits,
-        expectedMonthlyRent: computedExpectedRent
+        expectedMonthlyRent: computedExpectedRent,
+        maintenanceFee: updates.maintenanceFee !== undefined ? Math.max(0, Number(updates.maintenanceFee) || 0) : (existing.maintenanceFee || 0)
       };
       const updateStmt = this.sqlite.prepare(`
         UPDATE properties SET
           owner_id = COALESCE(?, owner_id),
           name = ?, type = ?, portfolio = ?, address = ?, city = ?, state = ?, pincode = ?,
-          total_units = ?, occupied_units = ?, expected_monthly_rent = ?, collected_rent = ?, pending_rent = ?,
+          total_units = ?, occupied_units = ?, expected_monthly_rent = ?, maintenance_fee = ?, collected_rent = ?, pending_rent = ?,
           image_url = ?, status = ?, health_score = ?, verification_status = ?,
           submitted_docs = ?, amenities = ?
         WHERE id = ?
@@ -2395,6 +2401,7 @@ class DatabaseEngine {
         merged.totalUnits,
         merged.occupiedUnits,
         merged.expectedMonthlyRent,
+        merged.maintenanceFee,
         merged.collectedRent,
         merged.pendingRent,
         merged.imageUrl,
@@ -2405,6 +2412,17 @@ class DatabaseEngine {
         JSON.stringify(merged.amenities || []),
         id
       );
+
+      // Keep unpaid invoices in sync when maintenance fee is updated on a single-unit non-PG property
+      if (!isPgProp && merged.totalUnits === 1 && updates.maintenanceFee !== undefined) {
+        const nextMaint = Math.max(0, Number(merged.maintenanceFee) || 0);
+        this.sqlite.prepare(`
+          UPDATE invoices SET
+            cam_charges = ?,
+            total_amount = base_rent + ? + COALESCE(utility_charges, 0) + COALESCE(late_fee, 0)
+          WHERE property_id = ? AND status != 'Paid'
+        `).run(nextMaint, nextMaint, id);
+      }
 
       this.syncRootDb();
       return this.properties.findById(id);
@@ -2685,6 +2703,7 @@ class DatabaseEngine {
       roomSharing?: string;
       companyName?: string;
       gstin?: string;
+      camCharges?: number;
       bedCode?: string;
       coTenant?: {
         name: string;
@@ -3007,6 +3026,15 @@ class DatabaseEngine {
         }
       }
 
+      // Monthly maintenance / CAM charges: use explicit input when passed, else inherit property.maintenanceFee
+      const totalMaintenance = Math.max(
+        0,
+        Number(data.camCharges !== undefined ? data.camCharges : (prop?.maintenanceFee || 0)) || 0
+      );
+      const primaryMaintenance = isSharing
+        ? Math.round((totalMaintenance * primaryRentSharePct) / 100)
+        : totalMaintenance;
+
       // 4. Generate Initial Rent Invoice for Primary Tenant
       const newInvoice: RentInvoice = {
         id: generateInvoiceId(),
@@ -3018,7 +3046,8 @@ class DatabaseEngine {
         unitNumber: data.unitNumber,
         period: 'October 2026',
         baseRent: primaryMonthlyRent,
-        totalAmount: primaryMonthlyRent,
+        camCharges: primaryMaintenance,
+        totalAmount: primaryMonthlyRent + primaryMaintenance,
         paidAmount: 0,
         dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
         status: 'Due'
@@ -3028,6 +3057,7 @@ class DatabaseEngine {
       // 4b. Generate Initial Rent Invoices for ALL Co-Tenants / Partners / Roommates
       const coInvoices: RentInvoice[] = [];
       for (const ct of newCoTenants) {
+        const ctMaint = Math.round((totalMaintenance * (Number(ct.rentSharePercentage) || 0)) / 100);
         const ci: RentInvoice = {
           id: generateInvoiceId(),
           invoiceNumber: generateInvoiceNumber(),
@@ -3038,7 +3068,8 @@ class DatabaseEngine {
           unitNumber: data.unitNumber,
           period: 'October 2026',
           baseRent: ct.monthlyRent,
-          totalAmount: ct.monthlyRent,
+          camCharges: ctMaint,
+          totalAmount: ct.monthlyRent + ctMaint,
           paidAmount: 0,
           dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
           status: 'Due'

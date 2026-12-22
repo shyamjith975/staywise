@@ -503,7 +503,7 @@ export default function ExistingTenantWizardModal() {
       deposit: unitDep > 0 ? unitDep : '',
       companyName: cat.showBusinessFields ? prev.companyName : '',
       gstin: cat.showBusinessFields ? prev.gstin : '',
-      camCharges: cat.showBusinessFields ? prev.camCharges : ''
+      camCharges: matchingProp && (matchingProp.maintenanceFee || 0) > 0 ? matchingProp.maintenanceFee! : (cat.showBusinessFields ? prev.camCharges : '')
     }));
     setAutoPriceSource(unitRent > 0 && matchingProp ? `Auto-fetched from ${matchingProp.name}` : null);
     setPrimaryBedCode('');
@@ -529,7 +529,8 @@ export default function ExistingTenantWizardModal() {
       includeFood: cfg.defaultFood,
       unitNumber: '',
       monthlyRent: unitRent > 0 ? unitRent : '',
-      deposit: unitDep > 0 ? unitDep : ''
+      deposit: unitDep > 0 ? unitDep : '',
+      camCharges: chosen && (chosen.maintenanceFee || 0) > 0 ? chosen.maintenanceFee! : ''
     }));
     setAutoPriceSource(unitRent > 0 && chosen ? `Auto-fetched from ${chosen.name}` : null);
     setPrimaryBedCode('');
@@ -820,7 +821,7 @@ export default function ExistingTenantWizardModal() {
       roomSharing: roomSharingCode,
       companyName: activeConfig.showBusinessFields ? (formData.companyName.trim() || undefined) : undefined,
       gstin: activeConfig.showBusinessFields ? (formData.gstin.trim().toUpperCase() || undefined) : undefined,
-      camCharges: activeConfig.showBusinessFields ? (Number(formData.camCharges) || 0) : 0,
+      camCharges: Number(formData.camCharges) || 0,
       lockInMonths: activeConfig.showBusinessFields ? (Number(formData.lockInMonths) || 0) : 0,
       bedCode: activeConfig.showBedSelector ? (primaryBedCode || undefined) : undefined,
       coTenant: normalizedCoTenants[0],
@@ -1480,22 +1481,28 @@ export default function ExistingTenantWizardModal() {
                   />
                 </div>
 
-                {activeConfig.showBusinessFields && (
-                  <div className="min-w-0">
-                    <label className="block text-[#171717] font-semibold mb-1.5">Monthly CAM Charges (₹)</label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="e.g. 15000"
-                      value={formData.camCharges}
-                      onChange={(e) => {
-                        const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
-                        setFormData({ ...formData, camCharges: clean });
-                      }}
-                      className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-teal-50/60 border border-teal-200 text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-teal-600 font-tabular"
-                    />
-                  </div>
-                )}
+                <div className="min-w-0">
+                  <label className="block text-[#171717] font-semibold mb-1.5">
+                    {activeConfig.showBusinessFields ? 'Monthly CAM Charges (₹)' : 'Monthly Maintenance (₹)'}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder={activeConfig.showBusinessFields ? 'e.g. 15000' : 'e.g. 1000'}
+                    value={formData.camCharges}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+                      setFormData({ ...formData, camCharges: clean });
+                    }}
+                    className="w-full min-w-0 h-10 px-3.5 rounded-xl bg-teal-50/60 border border-teal-200 text-[#171717] text-xs placeholder-[#888888] focus:outline-none focus:border-teal-600 font-tabular"
+                  />
+                  {(Number(formData.camCharges) || 0) > 0 && (Number(formData.monthlyRent) || 0) > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-700 mt-1 block">
+                      Total Payable: ₹{((Number(formData.monthlyRent) || 0) + (Number(formData.camCharges) || 0)).toLocaleString('en-IN')}/mo
+                      (₹{(Number(formData.monthlyRent) || 0).toLocaleString('en-IN')} + ₹{(Number(formData.camCharges) || 0).toLocaleString('en-IN')})
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Owner Toggle: Advance / Security Deposit Already Paid */}

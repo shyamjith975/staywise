@@ -800,6 +800,11 @@ export default function AddPropertyModal() {
       pincode: pincode.trim() || '560001',
       totalUnits,
       expectedMonthlyRent: expectedRent,
+      maintenanceFee: (selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment')
+        ? Math.max(0, Number(flatMaintenanceFee) || 0)
+        : (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office')
+        ? Math.max(0, Math.round((Number(commCarpetSqFt) || 0) * (Number(commCamSqFt) || 0)))
+        : 0,
       amenities: amenitiesMap[selectedAsset.type] || ['24/7 Security', 'Elevator', 'Power Backup'],
       submittedDocs: submittedDocsPayload,
       imageUrl: selectedAsset.type === 'PG' || selectedAsset.type === 'Hostel'
@@ -1924,10 +1929,11 @@ export default function AddPropertyModal() {
                     <div className="space-y-1">
                       <label className="text-[11px] font-bold text-[#171717]">Society Maintenance (₹/mo)</label>
                       <input
-                        type="number"
-                        placeholder="e.g. 4500"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 1000"
                         value={flatMaintenanceFee}
-                        onChange={(e) => setFlatMaintenanceFee(e.target.value)}
+                        onChange={(e) => setFlatMaintenanceFee(sanitizeNumericInput(e.target.value))}
                         className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
                       />
                     </div>
@@ -3104,8 +3110,13 @@ export default function AddPropertyModal() {
                     <div className="text-right">
                       <span className="text-[9px] uppercase tracking-wider text-[#666666] block font-bold">AUM / MONTH</span>
                       <span className="text-base font-black text-[#171717]">
-                        ₹{calculatedMonthlyRent().toLocaleString('en-IN')}
+                        ₹{(calculatedMonthlyRent() + ((selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment') ? (Number(flatMaintenanceFee) || 0) : 0)).toLocaleString('en-IN')}
                       </span>
+                      {(selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment') && (Number(flatMaintenanceFee) || 0) > 0 && (
+                        <span className="text-[9px] font-bold text-emerald-700 block">
+                          ₹{calculatedMonthlyRent().toLocaleString('en-IN')} + ₹{(Number(flatMaintenanceFee) || 0).toLocaleString('en-IN')} maint.
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

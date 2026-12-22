@@ -398,6 +398,7 @@ export async function POST(req: NextRequest) {
         emergencyContact: body.emergencyContact ? String(body.emergencyContact).trim() : undefined,
         companyName: body.companyName,
         gstin: body.gstin,
+        camCharges: body.camCharges !== undefined && body.camCharges !== '' ? Number(body.camCharges) || 0 : undefined,
         bedCode: body.bedCode,
         coTenant: body.coTenant,
         coTenants: body.coTenants,

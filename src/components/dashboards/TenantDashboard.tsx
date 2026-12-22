@@ -2054,13 +2054,16 @@ export default function TenantDashboard() {
   }
 
   // Active / Assigned Tenant View
-  const rentAmount = pendingInvoice ? pendingInvoice.totalAmount : (currentTenant.monthlyRent || 0);
-
   // Tenancy Category fetched from Database (tenants.tenancy_type or connection request or property)
   const tenantProperty = properties.find(p => 
     (currentTenant?.propertyId && p.id === currentTenant.propertyId) ||
     (currentTenant?.propertyName && p.name.toLowerCase() === currentTenant.propertyName.toLowerCase())
   );
+  const effectiveMaintenance = Number(pendingInvoice?.camCharges ?? tenantProperty?.maintenanceFee ?? 0) || 0;
+  const effectiveBaseRent = Number(pendingInvoice?.baseRent ?? currentTenant.monthlyRent ?? 0) || 0;
+  const rentAmount = pendingInvoice
+    ? (Number(pendingInvoice.totalAmount) || (effectiveBaseRent + effectiveMaintenance))
+    : (effectiveBaseRent + effectiveMaintenance);
 
   const dbTenancyType = (
     currentTenant?.tenancyType ||
@@ -2317,6 +2320,11 @@ export default function TenantDashboard() {
             <div className="text-xl font-black text-[#171717] mt-0.5 font-tabular">
               ₹{rentAmount.toLocaleString('en-IN')}
             </div>
+            {effectiveMaintenance > 0 && (
+              <span className="text-[10px] font-bold text-emerald-800 block mt-0.5">
+                Rent ₹{effectiveBaseRent.toLocaleString('en-IN')} + Maint. ₹{effectiveMaintenance.toLocaleString('en-IN')}
+              </span>
+            )}
             <span className={`text-[10px] font-bold flex items-center gap-1 mt-1 ${
               pendingInvoice ? 'text-amber-800' : 'text-emerald-800'
             }`}>

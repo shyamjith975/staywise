@@ -95,6 +95,7 @@ export default function EditPropertyModal() {
         totalUnits: propertyToEdit.totalUnits,
         occupiedUnits: realOccupiedUnits,
         expectedMonthlyRent: propertyToEdit.expectedMonthlyRent,
+        maintenanceFee: propertyToEdit.maintenanceFee || 0,
         status: propertyToEdit.status,
         healthScore: propertyToEdit.healthScore,
         imageUrl: propertyToEdit.imageUrl || '/images/properties/beach-road.jpg'
@@ -232,6 +233,7 @@ export default function EditPropertyModal() {
       totalUnits: safeTotalUnits,
       occupiedUnits: autoOccupiedUnits,
       expectedMonthlyRent: safeExpectedRent,
+      maintenanceFee: Math.max(0, Number(formData.maintenanceFee) || 0),
       healthScore: Number(formData.healthScore) || 90,
       imageUrl: formData.imageUrl || propertyToEdit.imageUrl,
       ...(usePgRooms
@@ -673,7 +675,7 @@ export default function EditPropertyModal() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 mb-1">
                     Expected Monthly Rent (₹)
@@ -688,10 +690,35 @@ export default function EditPropertyModal() {
                         const clean = stripLeadingZeros(e.target.value);
                         setFormData({ ...formData, expectedMonthlyRent: clean === '' ? 0 : Number(clean) });
                       }}
-                      placeholder="e.g. 25000"
+                      placeholder="e.g. 30000"
                       className="w-full pl-7 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-black focus:outline-none focus:border-[#171717] bg-white"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                    Monthly Maintenance (₹)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">₹</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={!formData.maintenanceFee ? '' : String(formData.maintenanceFee)}
+                      onChange={(e) => {
+                        const clean = stripLeadingZeros(e.target.value);
+                        setFormData({ ...formData, maintenanceFee: clean === '' ? 0 : Number(clean) });
+                      }}
+                      placeholder="e.g. 1000"
+                      className="w-full pl-7 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-[#171717] bg-white"
+                    />
+                  </div>
+                  {(Number(formData.maintenanceFee) || 0) > 0 && (
+                    <span className="text-[9px] font-bold text-emerald-700 mt-0.5 block">
+                      Total: ₹{((Number(formData.expectedMonthlyRent) || 0) + (Number(formData.maintenanceFee) || 0)).toLocaleString('en-IN')}/mo
+                    </span>
+                  )}
                 </div>
 
                 <div>
