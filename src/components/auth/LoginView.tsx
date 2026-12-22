@@ -83,6 +83,22 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
   const [signupCity, setSignupCity] = useState('Bangalore');
   const [signupAddress, setSignupAddress] = useState('');
 
+  // Tenant 3-Step Registration: eKYC + Bank ₹1 Test + Auto-Debit + optional Rent Protection
+  const [tenantAadhaar, setTenantAadhaar] = useState('');
+  const [tenantPan, setTenantPan] = useState('');
+  const [tenantKycChecking, setTenantKycChecking] = useState(false);
+  const [tenantKycVerifiedUnique, setTenantKycVerifiedUnique] = useState(false);
+  const [tenantBankName, setTenantBankName] = useState('');
+  const [tenantBankAccount, setTenantBankAccount] = useState('');
+  const [tenantIfsc, setTenantIfsc] = useState('');
+  const [tenantUpiId, setTenantUpiId] = useState('');
+  const [tenantAutopayMethod, setTenantAutopayMethod] = useState<'UPI_AUTOPAY' | 'CARD' | 'BANK_MANDATE'>('UPI_AUTOPAY');
+  const [tenantAutopayDetails, setTenantAutopayDetails] = useState('');
+  const [tenantAutopayConsent, setTenantAutopayConsent] = useState(false);
+  const [tenantRentProtectionOpted, setTenantRentProtectionOpted] = useState(false);
+  const [tenantVerifyingBank, setTenantVerifyingBank] = useState(false);
+  const [tenantPennyDropRef, setTenantPennyDropRef] = useState('');
+
   // Subscription Plan Selection
   const [signupSubscriptionPlan, setSignupSubscriptionPlan] = useState<'trial' | 'starter' | 'growth_pro' | 'enterprise'>('trial');
   const [signupBillingCycle, setSignupBillingCycle] = useState<'monthly' | 'annual'>('monthly');
@@ -536,17 +552,76 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
     setSignupStep(3);
   };
 
+  const handleNextTenantKyc = async (e?: React.MouseEvent | React.FormEvent) => {
+    if (e) e.preventDefault();
+    const isValid = await validateStep1();
+    if (isValid) {
+      setSignupError(null);
+      setSignupStep(2);
+    }
+  };
+
+  const handleNextTenantBank = async (e?: React.MouseEvent | React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSignupError(null);
+    const cleanAadhaar = tenantAadhaar.replace(/\D/g, '');
+    const cleanPan = tenantPan.trim().toUpperCase();
+    if (!/^\d{12}$/.test(cleanAadhaar)) {
+      setSignupError('Mandatory eKYC: Please enter a valid 12-digit Aadhaar number.');
+      return;
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      setSignupError('Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).');
+      return;
+    }
+    setTenantKycChecking(true);
+    try {
+      const checkRes = await fetch('/api/auth/check-kyc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aadhaarNumber: cleanAadhaar,
+          panNumber: cleanPan,
+          email: signupEmail.trim().toLowerCase()
+        })
+      });
+      const checkData = await checkRes.json();
+      if (!checkRes.ok || !checkData?.success) {
+        setSignupError(checkData?.error || 'This Aadhaar or PAN is already registered in the database.');
+        return;
+      }
+      setTenantKycVerifiedUnique(true);
+      setSignupStep(3);
+    } catch {
+      setSignupError('Network error while cross-checking Aadhaar & PAN with the database.');
+    } finally {
+      setTenantKycChecking(false);
+    }
+  };
+
   const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupError(null);
 
-    // If owner/estate is submitting on step 1 or 2, route to next step
+    // Multi-step routing for Owner/Estate AND Tenant
     if ((signupRole === 'owner' || signupRole === 'estate_manager') && signupStep === 1) {
       await handleNextToEntity(e);
       return;
     }
     if ((signupRole === 'owner' || signupRole === 'estate_manager') && signupStep === 2) {
       handleNextToSubscription(e);
+      return;
+    }
+    if (signupRole === 'tenant' && signupStep === 1) {
+      await handleNextTenantKyc(e);
+      return;
+    }
+    if (signupRole === 'tenant' && signupStep === 2) {
+      await handleNextTenantBank(e);
+      return;
+    }
+    if (signupRole === 'tenant' && signupStep === 3 && (!tenantPennyDropRef || !tenantAutopayConsent)) {
+      setSignupError('Mandatory: Please complete the ₹1 bank verification test and authorize Auto-Debit before creating your account.');
       return;
     }
 
@@ -595,9 +670,22 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
       billingCycle: signupBillingCycle,
       entityName: signupEntityName.trim() || undefined,
       ownerName: signupOwnerName.trim() || fullName,
-      panNumber: signupPanNumber.trim().toUpperCase() || undefined,
+      panNumber: signupRole === 'tenant' ? tenantPan.trim().toUpperCase() : (signupPanNumber.trim().toUpperCase() || undefined),
       gstin: signupGstin.trim().toUpperCase() || undefined,
-      registeredAddress: signupAddress.trim() || undefined
+      registeredAddress: signupAddress.trim() || undefined,
+      ...(signupRole === 'tenant'
+        ? {
+            aadhaarNumber: tenantAadhaar.replace(/\D/g, ''),
+            bankName: tenantBankName.trim(),
+            bankAccount: tenantBankAccount.replace(/\D/g, ''),
+            ifsc: tenantIfsc.trim().toUpperCase(),
+            upiId: tenantUpiId.trim(),
+            autopayMethod: tenantAutopayMethod,
+            autopayDetails: tenantAutopayMethod === 'UPI_AUTOPAY' ? tenantUpiId.trim() : tenantAutopayDetails.trim(),
+            pennyDropRef: tenantPennyDropRef,
+            rentProtectionOpted: tenantRentProtectionOpted
+          }
+        : {})
     });
 
     setSignupLoading(false);
@@ -836,43 +924,41 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
           {authMode === 'SIGNUP' && (
             <form onSubmit={handleSignupSubmit} className="space-y-3.5">
               
-              {/* Multi-Step Onboarding Progress Indicator for Owners/Estates */}
-              {(signupRole === 'owner' || signupRole === 'estate_manager') && (
-                <div className="p-2.5 rounded-2xl bg-[#0a1f18] border border-[#1D3D37] mb-2">
-                  <div className="flex items-center justify-between text-[11px] font-bold">
-                    <div className="flex items-center gap-1.5">
-                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 1 ? 'bg-[#a31c1b] text-white' : signupStep > 1 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
-                        {signupStep > 1 ? '✓' : '1'}
-                      </span>
-                      <span className={signupStep === 1 ? 'text-white font-black' : 'text-slate-400'}>
-                        Account
-                      </span>
-                    </div>
+              {/* Multi-Step Onboarding Progress Indicator for Owners/Estates & Tenants */}
+              <div className="p-2.5 rounded-2xl bg-[#0a1f18] border border-[#1D3D37] mb-2">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 1 ? 'bg-[#a31c1b] text-white' : signupStep > 1 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                      {signupStep > 1 ? '✓' : '1'}
+                    </span>
+                    <span className={signupStep === 1 ? 'text-white font-black' : 'text-slate-400'}>
+                      Account
+                    </span>
+                  </div>
 
-                    <div className="h-0.5 w-6 bg-[#23534B]" />
+                  <div className="h-0.5 w-6 bg-[#23534B]" />
 
-                    <div className="flex items-center gap-1.5">
-                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 2 ? 'bg-[#a31c1b] text-white' : signupStep > 2 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
-                        {signupStep > 2 ? '✓' : '2'}
-                      </span>
-                      <span className={signupStep === 2 ? 'text-white font-black' : 'text-slate-400'}>
-                        Legal Entity
-                      </span>
-                    </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 2 ? 'bg-[#a31c1b] text-white' : signupStep > 2 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                      {signupStep > 2 ? '✓' : '2'}
+                    </span>
+                    <span className={signupStep === 2 ? 'text-white font-black' : 'text-slate-400'}>
+                      {signupRole === 'tenant' ? 'eKYC' : 'Legal Entity'}
+                    </span>
+                  </div>
 
-                    <div className="h-0.5 w-6 bg-[#23534B]" />
+                  <div className="h-0.5 w-6 bg-[#23534B]" />
 
-                    <div className="flex items-center gap-1.5">
-                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 3 ? 'bg-[#a31c1b] text-white' : 'bg-slate-700 text-slate-300'}`}>
-                        3
-                      </span>
-                      <span className={signupStep === 3 ? 'text-white font-black' : 'text-slate-400'}>
-                        Subscription
-                      </span>
-                    </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 3 ? 'bg-[#a31c1b] text-white' : 'bg-slate-700 text-slate-300'}`}>
+                      3
+                    </span>
+                    <span className={signupStep === 3 ? 'text-white font-black' : 'text-slate-400'}>
+                      {signupRole === 'tenant' ? 'Bank & Auto-Debit' : 'Subscription'}
+                    </span>
                   </div>
                 </div>
-              )}
+              </div>
 
               {/* STEP 1: ACCOUNT CREDENTIALS */}
               {signupStep === 1 && (
@@ -1182,11 +1268,12 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
 
                     {signupRole === 'tenant' ? (
                       <button
-                        type="submit"
-                        disabled={signupLoading}
-                        className="flex-1 py-3 px-6 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-black border border-[#23534B] shadow-lg shadow-[#06110c]/50 transition cursor-pointer disabled:opacity-50 text-center"
+                        type="button"
+                        onClick={handleNextTenantKyc}
+                        className="flex-1 py-3 px-6 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black border border-emerald-400 shadow-lg shadow-emerald-950/50 transition cursor-pointer text-center flex items-center justify-center gap-2"
                       >
-                        {signupLoading ? 'Creating account...' : 'Create Resident Account'}
+                        <span>Next: Mandatory eKYC</span>
+                        <ArrowRight className="h-4 w-4" />
                       </button>
                     ) : (
                       <button
@@ -1200,6 +1287,296 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                     )}
                   </div>
                 </>
+              )}
+
+              {/* ----------------------------------------------------------------- */}
+              {/* TENANT STEP 2: MANDATORY eKYC (AADHAAR + PAN UNIQUE DB CHECK)     */}
+              {/* ----------------------------------------------------------------- */}
+              {signupStep === 2 && signupRole === 'tenant' && (
+                <div className="space-y-3.5 animate-in fade-in slide-in-from-right-2">
+                  <div className="p-3.5 rounded-2xl bg-[#0f241f] border border-[#23534B]/80 space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#23534B]/50 pb-2">
+                      <div>
+                        <h4 className="text-xs font-black text-white">Mandatory Tenant eKYC Verification</h4>
+                        <p className="text-[10px] text-slate-400">Cross-checked against database to prevent duplicate Aadhaar or PAN</p>
+                      </div>
+                      <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/50">
+                        Step 2 of 3
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#0a1f18] border border-[#1D3D37] p-3">
+                      <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Aadhaar Number (12 Digits) *</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={14}
+                        value={tenantAadhaar}
+                        onChange={(e) => {
+                          const d = e.target.value.replace(/\D/g, '').slice(0, 12);
+                          setTenantAadhaar(d.replace(/(\d{4})/g, '$1 ').trim());
+                          setTenantKycVerifiedUnique(false);
+                        }}
+                        placeholder="XXXX XXXX XXXX"
+                        className="w-full bg-transparent text-sm font-bold text-white outline-none font-mono"
+                      />
+                    </div>
+
+                    <div className="rounded-2xl bg-[#0a1f18] border border-[#1D3D37] p-3">
+                      <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">PAN Card Number (10 Characters) *</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={10}
+                        value={tenantPan}
+                        onChange={(e) => {
+                          setTenantPan(e.target.value.toUpperCase().trim());
+                          setTenantKycVerifiedUnique(false);
+                        }}
+                        placeholder="ABCDE1234F"
+                        className="w-full bg-transparent text-sm font-bold text-white outline-none font-mono uppercase"
+                      />
+                    </div>
+
+                    {tenantKycVerifiedUnique && (
+                      <div className="text-[11px] font-bold text-emerald-300">
+                        ✓ Aadhaar &amp; PAN verified unique in database
+                      </div>
+                    )}
+                  </div>
+
+                  {signupError && (
+                    <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{signupError}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => { setSignupError(null); setSignupStep(1); }}
+                      className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/15 text-white/90 text-xs font-bold border border-[#1D3D37] transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      <span>Back</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tenantKycChecking}
+                      onClick={handleNextTenantBank}
+                      className="flex-1 py-3 px-6 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black border border-emerald-400 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <span>{tenantKycChecking ? 'Checking Database...' : 'Next: Bank & ₹1 Verification'}</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ----------------------------------------------------------------- */}
+              {/* TENANT STEP 3: BANK, ₹1 TEST, AUTO-DEBIT & RENT PROTECTION        */}
+              {/* ----------------------------------------------------------------- */}
+              {signupStep === 3 && signupRole === 'tenant' && (
+                <div className="space-y-3.5 animate-in fade-in slide-in-from-right-2">
+                  <div className="p-3.5 rounded-2xl bg-[#0f241f] border border-[#23534B]/80 space-y-2.5">
+                    <div className="flex items-center justify-between border-b border-[#23534B]/50 pb-2">
+                      <div>
+                        <h4 className="text-xs font-black text-white">Bank Account &amp; Auto-Debit Mandate</h4>
+                        <p className="text-[10px] text-slate-400">Required for deposit, rent auto-debit &amp; deposit refund</p>
+                      </div>
+                      <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                        tenantPennyDropRef
+                          ? 'bg-emerald-950 text-emerald-300 border-emerald-600'
+                          : 'bg-amber-950 text-amber-300 border-amber-700/60'
+                      }`}>
+                        {tenantPennyDropRef ? '₹1 Verified ✓' : 'Step 3 of 3'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="rounded-xl bg-[#0a1f18] border border-[#1D3D37] p-2.5">
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Bank Name *</label>
+                        <input
+                          type="text"
+                          required
+                          value={tenantBankName}
+                          onChange={(e) => { setTenantBankName(e.target.value); setTenantPennyDropRef(''); }}
+                          placeholder="e.g. HDFC Bank / SBI"
+                          className="w-full bg-transparent text-xs font-bold text-white outline-none"
+                        />
+                      </div>
+                      <div className="rounded-xl bg-[#0a1f18] border border-[#1D3D37] p-2.5">
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">IFSC Code *</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={11}
+                          value={tenantIfsc}
+                          onChange={(e) => { setTenantIfsc(e.target.value.toUpperCase().trim()); setTenantPennyDropRef(''); }}
+                          placeholder="HDFC0001234"
+                          className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono uppercase"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#0a1f18] border border-[#1D3D37] p-2.5">
+                      <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Account Number (9–18 Digits) *</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={tenantBankAccount}
+                        onChange={(e) => { setTenantBankAccount(e.target.value.replace(/\D/g, '').slice(0, 18)); setTenantPennyDropRef(''); }}
+                        placeholder="Enter bank account number"
+                        className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {([
+                        { id: 'UPI_AUTOPAY', label: 'UPI AutoPay' },
+                        { id: 'CARD', label: 'Card' },
+                        { id: 'BANK_MANDATE', label: 'eNACH Bank' }
+                      ] as const).map(m => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => { setTenantAutopayMethod(m.id); setTenantPennyDropRef(''); }}
+                          className={`py-1.5 px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                            tenantAutopayMethod === m.id
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : 'bg-[#0a1f18] text-slate-300 border-[#1D3D37]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {tenantAutopayMethod === 'UPI_AUTOPAY' ? (
+                      <div className="rounded-xl bg-[#0a1f18] border border-[#1D3D37] p-2.5">
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">UPI ID for Auto-Debit *</label>
+                        <input
+                          type="text"
+                          required
+                          value={tenantUpiId}
+                          onChange={(e) => { setTenantUpiId(e.target.value.trim()); setTenantPennyDropRef(''); }}
+                          placeholder="name@okhdfcbank"
+                          className="w-full bg-transparent text-xs font-bold text-white outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-[#0a1f18] border border-[#1D3D37] p-2.5">
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">
+                          {tenantAutopayMethod === 'CARD' ? 'Card Last 4 Digits *' : 'eNACH Mandate Reference *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={tenantAutopayDetails}
+                          onChange={(e) => { setTenantAutopayDetails(e.target.value); setTenantPennyDropRef(''); }}
+                          placeholder={tenantAutopayMethod === 'CARD' ? '4242' : 'ENACH-2026-001'}
+                          className="w-full bg-transparent text-xs font-bold text-white outline-none font-mono"
+                        />
+                      </div>
+                    )}
+
+                    <label className="flex items-start gap-2 text-[10px] text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tenantAutopayConsent}
+                        onChange={(e) => setTenantAutopayConsent(e.target.checked)}
+                        className="mt-0.5 accent-emerald-500"
+                      />
+                      <span>I authorize mandatory Auto-Debit for deposit &amp; monthly rent (refunds return to this bank).</span>
+                    </label>
+
+                    <label className="flex items-start gap-2 text-[10px] text-emerald-200 p-2 rounded-xl bg-emerald-950/40 border border-emerald-800/50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tenantRentProtectionOpted}
+                        onChange={(e) => setTenantRentProtectionOpted(e.target.checked)}
+                        className="mt-0.5 accent-emerald-400"
+                      />
+                      <span><b>Optional:</b> Opt in to Staywise Rent &amp; Deposit Protection.</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={tenantVerifyingBank || Boolean(tenantPennyDropRef)}
+                      onClick={async () => {
+                        setSignupError(null);
+                        setTenantVerifyingBank(true);
+                        try {
+                          const vRes = await fetch('/api/tenants/verify-bank', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              bankName: tenantBankName,
+                              bankAccount: tenantBankAccount,
+                              ifsc: tenantIfsc,
+                              upiId: tenantUpiId,
+                              autopayMethod: tenantAutopayMethod,
+                              autopayDetails: tenantAutopayDetails,
+                              autopayConsent: tenantAutopayConsent,
+                              rentProtectionOpted: tenantRentProtectionOpted
+                            })
+                          });
+                          const vData = await vRes.json();
+                          if (!vRes.ok || !vData?.success) {
+                            setSignupError(vData?.error || 'Bank verification failed.');
+                            return;
+                          }
+                          setTenantPennyDropRef(vData.data.verificationRef);
+                        } catch {
+                          setSignupError('Network error during ₹1 bank verification test.');
+                        } finally {
+                          setTenantVerifyingBank(false);
+                        }
+                      }}
+                      className={`w-full py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                        tenantPennyDropRef
+                          ? 'bg-emerald-900/70 text-emerald-200 border border-emerald-500/50 cursor-default'
+                          : 'bg-amber-400 hover:bg-amber-300 text-[#06110c]'
+                      }`}
+                    >
+                      {tenantVerifyingBank
+                        ? 'Running ₹1 Verification Test...'
+                        : tenantPennyDropRef
+                        ? `✓ Verified via ₹1 Test (${tenantPennyDropRef}) • Auto-Debit ON`
+                        : 'Verify Bank Account (₹1 Test - Sandbox) & Enable Auto-Debit'}
+                    </button>
+                    <p className="text-[9px] text-slate-400 leading-tight">
+                      Sandbox note: ₹1 verification simulates a penny-drop check locally — no real bank debit occurs.
+                    </p>
+                  </div>
+
+                  {signupError && (
+                    <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{signupError}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => { setSignupError(null); setSignupStep(2); }}
+                      className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/15 text-white/90 text-xs font-bold border border-[#1D3D37] transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      <span>Back</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={signupLoading || !tenantPennyDropRef || !tenantAutopayConsent}
+                      className="flex-1 py-3 px-6 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black border border-emerald-400 transition cursor-pointer disabled:opacity-50 text-center"
+                    >
+                      {signupLoading ? 'Creating Resident Account...' : 'Complete Registration'}
+                    </button>
+                  </div>
+                </div>
               )}
 
               {/* ----------------------------------------------------------------- */}

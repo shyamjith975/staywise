@@ -248,6 +248,15 @@ interface AppStateContextType {
     panNumber?: string;
     gstin?: string;
     registeredAddress?: string;
+    aadhaarNumber?: string;
+    bankName?: string;
+    bankAccount?: string;
+    ifsc?: string;
+    upiId?: string;
+    autopayMethod?: string;
+    autopayDetails?: string;
+    pennyDropRef?: string;
+    rentProtectionOpted?: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
   toggleTwoFactor: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
@@ -667,6 +676,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     panNumber?: string;
     gstin?: string;
     registeredAddress?: string;
+    aadhaarNumber?: string;
+    bankName?: string;
+    bankAccount?: string;
+    ifsc?: string;
+    upiId?: string;
+    autopayMethod?: string;
+    autopayDetails?: string;
+    pennyDropRef?: string;
+    rentProtectionOpted?: boolean;
   }): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await fetch('/api/auth/signup', {

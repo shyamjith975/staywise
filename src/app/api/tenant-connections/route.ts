@@ -3,6 +3,7 @@ import { db } from '../../../lib/db';
 import { invalidateBootstrapCache } from '../../../lib/cache/apiCache';
 import { generateLeaseAgreementDocument } from '../../../lib/lease/agreementGenerator';
 import { getAuthenticatedUser } from '../../../lib/security/authorization';
+import { checkKycDuplicates, isPgCategory } from '../../../lib/security/kycUniqueness';
 
 export async function GET(req: NextRequest) {
   try {
@@ -177,6 +178,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).' },
         { status: 400 }
+      );
+    }
+
+    // Cross-check Aadhaar & PAN uniqueness across entire database
+    const kycDup = await checkKycDuplicates(cleanAadhaar, cleanPan, {
+      userId: tenantUserId,
+      email: cleanTenantEmail
+    });
+    if (kycDup.duplicate) {
+      return NextResponse.json(
+        { success: false, code: 'DUPLICATE_KYC', field: kycDup.field, error: kycDup.message },
+        { status: 409 }
       );
     }
 
@@ -356,7 +369,8 @@ export async function PATCH(req: NextRequest) {
       } else if (targetReq) {
         const existingDocs = Array.isArray(targetReq.documents) ? targetReq.documents : [];
         const hasAgreement = existingDocs.some((d: any) => d?.type === 'RENTAL_AGREEMENT');
-        if (!hasAgreement) {
+        const isPgConn = isPgCategory(targetReq.tenancyType);
+        if (!hasAgreement && !isPgConn) {
           const allProps = await db.properties.findMany();
           const targetProp =
             (targetReq.propertyId ? allProps.find(p => p.id === targetReq.propertyId) : undefined) ||

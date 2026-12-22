@@ -5,6 +5,7 @@ import { validateEmail, validatePhone } from '../../../lib/validation';
 import { getAuthenticatedUser } from '../../../lib/security/authorization';
 import { generateLeaseAgreementDocument } from '../../../lib/lease/agreementGenerator';
 import { hashPassword } from '../../../lib/security/auth';
+import { checkKycDuplicates, isPgCategory } from '../../../lib/security/kycUniqueness';
 
 const AADHAAR_REGEX = /^\d{12}$/;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -102,6 +103,28 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+    }
+
+    // Cross-check Aadhaar & PAN against entire database (users, tenants, connection requests)
+    if (cleanAadhaar || cleanPan) {
+      const dupKyc = await checkKycDuplicates(cleanAadhaar, cleanPan, {
+        userId: body.userId,
+        email: body.email
+      });
+      if (dupKyc.duplicate) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'DUPLICATE_KYC',
+            field: dupKyc.field,
+            error: dupKyc.message
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (isInviteAcceptance) {
       const bankName = String(body.bankName || '').trim();
       const bankAccount = String(body.bankAccount || '').replace(/\s/g, '').trim();
       const ifsc = String(body.ifsc || '').trim().toUpperCase();
@@ -315,7 +338,8 @@ export async function POST(req: NextRequest) {
     let agreementDocument: ReturnType<typeof generateLeaseAgreementDocument> | undefined;
     let finalDocuments = inputDocs;
 
-    if (!hasAgreementDoc) {
+    const isPgTenancy = isPgCategory(body.tenancyType) || isPgCategory(targetProperty.type);
+    if (!hasAgreementDoc && !isPgTenancy) {
       const ownerUser = targetProperty.ownerId ? await db.users.findById(targetProperty.ownerId) : null;
       agreementDocument = generateLeaseAgreementDocument({
         tenantName: body.name,

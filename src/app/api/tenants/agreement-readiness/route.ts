@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
 import { getAuthenticatedUser } from '../../../../lib/security/authorization';
+import { isPgCategory } from '../../../../lib/security/kycUniqueness';
 
 export async function GET(req: NextRequest) {
   try {
@@ -109,12 +110,16 @@ export async function GET(req: NextRequest) {
       blockers.push('Owner must connect their Payout Bank Account to receive rent & deposits.');
     }
 
-    const agreementUnlocked = depositReady && tenantBankReady && tenantAutopayReady && ownerKycReady && ownerBankReady;
+    const agreementRequired = !isPgCategory(tenant.tenancyType) && !isPgCategory(prop?.type);
+    const agreementUnlocked = agreementRequired
+      ? (depositReady && tenantBankReady && tenantAutopayReady && ownerKycReady && ownerBankReady)
+      : true;
 
     return NextResponse.json({
       success: true,
       data: {
         tenantId: tenant.id,
+        agreementRequired,
         agreementUnlocked,
         depositRequired,
         depositAmount: Number(tenant.depositPaid || 0),

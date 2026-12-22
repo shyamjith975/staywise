@@ -528,6 +528,7 @@ export default function TenantDashboard() {
 
   // Authoritative Escrow & Bank Verification Gate for Agreement Unlock (SQLite-backed)
   const [agreementReadiness, setAgreementReadiness] = useState<{
+    agreementRequired?: boolean;
     agreementUnlocked: boolean;
     depositReady: boolean;
     tenantBankReady: boolean;
@@ -2378,7 +2379,7 @@ export default function TenantDashboard() {
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
             <h3 className="text-base font-extrabold text-[#171717]">My Tenancy Documents</h3>
             <div className="space-y-2">
-              {agreementReadiness && (
+              {agreementReadiness && normalizedCategory !== 'PG' && agreementReadiness.agreementRequired !== false && (
                 <div className={`p-3 rounded-2xl border space-y-2 text-[11px] ${
                   agreementReadiness.agreementUnlocked
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
@@ -2443,7 +2444,12 @@ export default function TenantDashboard() {
               ) : (
                 residentDocs.map(doc => {
                   const isAgreementDoc = doc.type === 'RENTAL_AGREEMENT' || doc.name?.toLowerCase().includes('agreement');
-                  const isLockedAgreement = isAgreementDoc && agreementReadiness !== null && !agreementReadiness.agreementUnlocked;
+                  const isLockedAgreement =
+                    isAgreementDoc &&
+                    normalizedCategory !== 'PG' &&
+                    agreementReadiness !== null &&
+                    agreementReadiness.agreementRequired !== false &&
+                    !agreementReadiness.agreementUnlocked;
                   return (
                   <div key={doc.id} className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2.5 min-w-0">

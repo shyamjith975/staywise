@@ -4,6 +4,7 @@ import { validateSignupPayload } from '../../../../lib/validation';
 import { UserRole } from '../../../../types';
 import { createSessionToken } from '../../../../lib/security/auth';
 import { SUBSCRIPTION_PLANS } from '../../../../lib/security/subscriptionCatalog';
+import { checkKycDuplicates, normalizeAadhaar, normalizePan } from '../../../../lib/security/kycUniqueness';
 
 export async function POST(req: NextRequest) {
   try {
@@ -103,6 +104,59 @@ export async function POST(req: NextRequest) {
 
     const meta = ROLE_METADATA[role] || ROLE_METADATA.owner;
 
+    // 2b. For Tenant registrations: require unique Aadhaar/PAN + verified Bank & Auto-Debit
+    let cleanTenantAadhaar = '';
+    let cleanTenantPan = '';
+    if (role === 'tenant') {
+      cleanTenantAadhaar = normalizeAadhaar(rawBody.aadhaarNumber);
+      cleanTenantPan = normalizePan(rawBody.panNumber);
+
+      if (!/^\d{12}$/.test(cleanTenantAadhaar)) {
+        return NextResponse.json(
+          { success: false, error: 'Mandatory eKYC: Please enter a valid 12-digit Aadhaar number.' },
+          { status: 400 }
+        );
+      }
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanTenantPan)) {
+        return NextResponse.json(
+          { success: false, error: 'Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).' },
+          { status: 400 }
+        );
+      }
+
+      const kycDup = await checkKycDuplicates(cleanTenantAadhaar, cleanTenantPan, { email });
+      if (kycDup.duplicate) {
+        return NextResponse.json(
+          { success: false, code: 'DUPLICATE_KYC', field: kycDup.field, error: kycDup.message },
+          { status: 409 }
+        );
+      }
+
+      const tBankName = String(rawBody.bankName || '').trim();
+      const tBankAccount = String(rawBody.bankAccount || '').replace(/\s/g, '').trim();
+      const tIfsc = String(rawBody.ifsc || '').trim().toUpperCase();
+      if (!tBankName || !/^\d{9,18}$/.test(tBankAccount) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(tIfsc)) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'BANK_VERIFICATION_REQUIRED',
+            error: 'Mandatory: Please connect a valid bank account (Bank Name, 9–18 digit Account #, IFSC).'
+          },
+          { status: 400 }
+        );
+      }
+      if (!rawBody.pennyDropRef) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'PENNY_DROP_REQUIRED',
+            error: 'Mandatory: Please complete the ₹1 bank verification test and enable Auto-Debit before creating your account.'
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // 3. Create and persist user account to SQLite database
     const user = await db.users.create({
       email,
@@ -118,6 +172,37 @@ export async function POST(req: NextRequest) {
 
     // 4. Role specific onboarding workflows:
     // Newly onboarded users start with a clean slate (0 properties, 0 mock data).
+    if (role === 'tenant') {
+      try {
+        await db.users.updateEkyc(user.id, {
+          aadhaarNumber: cleanTenantAadhaar,
+          panNumber: cleanTenantPan,
+          ekycVerified: true
+        });
+        await db.settings.save({
+          userId: user.id,
+          ownerName: user.name,
+          bankName: String(rawBody.bankName || '').trim(),
+          bankAccount: String(rawBody.bankAccount || '').replace(/\s/g, '').trim(),
+          ifsc: String(rawBody.ifsc || '').trim().toUpperCase(),
+          upiId: String(rawBody.upiId || '').trim(),
+          preferences: {
+            autopayEnabled: true,
+            autopayMethod: rawBody.autopayMethod || 'UPI_AUTOPAY',
+            autopayDetails: String(rawBody.autopayDetails || rawBody.upiId || '').trim(),
+            bankVerified: true,
+            pennyDropVerified: true,
+            pennyDropAmount: 1,
+            pennyDropRef: String(rawBody.pennyDropRef || ''),
+            bankConfirmedAt: new Date().toISOString(),
+            rentProtectionOpted: Boolean(rawBody.rentProtectionOpted)
+          }
+        });
+      } catch (tErr) {
+        console.warn('Tenant eKYC/Bank persistence warning:', tErr);
+      }
+    }
+
     // Initialize Platform Settings with manual details provided during registration
     if (role === 'owner' || role === 'estate_manager') {
       try {

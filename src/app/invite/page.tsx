@@ -59,12 +59,79 @@ function InviteContent() {
   const [verifyingBank, setVerifyingBank] = useState(false);
   const [pennyDropRef, setPennyDropRef] = useState('');
   const [bankVerifyError, setBankVerifyError] = useState<string | null>(null);
+  const [inviteStep, setInviteStep] = useState<1 | 2 | 3>(1);
+  const [checkingKyc, setCheckingKyc] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
+  const handleNextStepFromAccount = () => {
+    setError(null);
+    if (!name.trim() || !email.trim() || !email.includes('@')) {
+      setError('Please enter your full name and valid email address.');
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit primary mobile number.');
+      return;
+    }
+    if (emergencyContact.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit emergency contact number.');
+      return;
+    }
+    if (!password || password.length < 6) {
+      setError('Please create an account password (minimum 6 characters).');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Password and Confirm Password do not match.');
+      return;
+    }
+    setInviteStep(2);
+  };
+
+  const handleNextStepFromKyc = async () => {
+    setError(null);
+    const rawAadhaar = aadhaarNumber.replace(/[\s-]/g, '').trim();
+    const rawPan = panNumber.trim().toUpperCase();
+    if (!/^\d{12}$/.test(rawAadhaar)) {
+      setError('Mandatory eKYC: Please enter a valid 12-digit Indian Aadhaar number.');
+      return;
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(rawPan)) {
+      setError('Mandatory eKYC: Please enter a valid 10-character PAN (e.g. ABCDE1234F).');
+      return;
+    }
+    setCheckingKyc(true);
+    try {
+      const cRes = await fetch('/api/auth/check-kyc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ aadhaarNumber: rawAadhaar, panNumber: rawPan, email: email.trim().toLowerCase() })
+      });
+      const cData = await cRes.json();
+      if (!cRes.ok || !cData?.success) {
+        setError(cData?.error || 'This Aadhaar or PAN is already registered in the database.');
+        return;
+      }
+      setInviteStep(3);
+    } catch {
+      setError('Network error while cross-checking Aadhaar & PAN with the database.');
+    } finally {
+      setCheckingKyc(false);
+    }
+  };
+
   const handleAcceptInvite = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inviteStep === 1) {
+      handleNextStepFromAccount();
+      return;
+    }
+    if (inviteStep === 2) {
+      await handleNextStepFromKyc();
+      return;
+    }
     setError(null);
 
     const rawAadhaar = aadhaarNumber.replace(/[\s-]/g, '').trim();
@@ -284,6 +351,23 @@ function InviteContent() {
           </div>
         ) : (
           <form onSubmit={handleAcceptInvite} className="space-y-4">
+            {/* 3-Step Onboarding Progress Strip */}
+            <div className="p-2.5 rounded-2xl bg-[#0a1f18] border border-[#1D3D37]">
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className={inviteStep === 1 ? 'text-white font-black' : inviteStep > 1 ? 'text-emerald-400' : 'text-slate-500'}>
+                  {inviteStep > 1 ? '✓' : '1.'} Account
+                </span>
+                <span className="h-0.5 flex-1 mx-2 bg-[#23534B]" />
+                <span className={inviteStep === 2 ? 'text-white font-black' : inviteStep > 2 ? 'text-emerald-400' : 'text-slate-500'}>
+                  {inviteStep > 2 ? '✓' : '2.'} eKYC
+                </span>
+                <span className="h-0.5 flex-1 mx-2 bg-[#23534B]" />
+                <span className={inviteStep === 3 ? 'text-white font-black' : 'text-slate-500'}>
+                  3. Bank &amp; Auto-Debit
+                </span>
+              </div>
+            </div>
+
             {error && (
               <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -292,6 +376,8 @@ function InviteContent() {
             )}
 
             <div className="space-y-3">
+              {inviteStep === 1 && (
+                <>
               <div className="rounded-2xl bg-[#112421]/90 border border-[#1D3D37] p-3 relative">
                 <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Your Full Name</label>
                 <input
@@ -375,8 +461,11 @@ function InviteContent() {
                   <Lock className="absolute right-3.5 top-5 h-4 w-4 text-slate-400 pointer-events-none" />
                 </div>
               </div>
+                </>
+              )}
 
-              {/* Mandatory Resident eKYC Verification */}
+              {/* Step 2: Mandatory Resident eKYC Verification */}
+              {inviteStep === 2 && (
               <div className="p-3.5 rounded-2xl bg-[#0b1b18] border border-[#23534B] space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-400">
@@ -417,8 +506,10 @@ function InviteContent() {
                   </div>
                 </div>
               </div>
+              )}
 
-              {/* Mandatory Bank Account, ₹1 Test Verification & Auto-Debit */}
+              {/* Step 3: Mandatory Bank Account, ₹1 Test Verification & Auto-Debit */}
+              {inviteStep === 3 && (
               <div className="p-3.5 rounded-2xl bg-[#0b1b18] border border-[#23534B] space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
@@ -601,26 +692,56 @@ function InviteContent() {
                   Sandbox note: ₹1 test verification simulates a penny-drop check locally — no real bank debit occurs.
                 </p>
               </div>
+              )}
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3.5 px-6 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-black border border-[#23534B] shadow-xl shadow-[#06110c]/80 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin text-[#a31c1b]" />
-                  <span>Connecting Tenancy &amp; Digital Lease...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4 text-[#a31c1b]" />
-                  <span>Accept Invitation &amp; Enter Resident Workspace</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
+            <div className="flex items-center gap-2.5">
+              {inviteStep > 1 && (
+                <button
+                  type="button"
+                  onClick={() => { setError(null); setInviteStep((inviteStep - 1) as 1 | 2 | 3); }}
+                  className="px-5 py-3.5 rounded-full bg-white/10 hover:bg-white/15 text-white text-xs font-bold border border-[#1D3D37] transition cursor-pointer"
+                >
+                  Back
+                </button>
               )}
-            </button>
+              {inviteStep < 3 ? (
+                <button
+                  type="button"
+                  disabled={checkingKyc}
+                  onClick={inviteStep === 1 ? handleNextStepFromAccount : handleNextStepFromKyc}
+                  className="flex-1 py-3.5 px-6 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black border border-emerald-400 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <span>
+                    {inviteStep === 1
+                      ? 'Next: Mandatory eKYC'
+                      : checkingKyc
+                      ? 'Checking Database...'
+                      : 'Next: Bank & ₹1 Verification'}
+                  </span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={loading || !pennyDropRef || !autopayConsent}
+                  className="flex-1 py-3.5 px-6 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-black border border-[#23534B] shadow-xl shadow-[#06110c]/80 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin text-[#a31c1b]" />
+                      <span>Connecting Tenancy &amp; Bank...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4 text-[#a31c1b]" />
+                      <span>Complete Registration &amp; Enter Portal</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </form>
         )}
 

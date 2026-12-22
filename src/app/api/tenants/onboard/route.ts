@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
 import { validateEmail, validatePhone } from '../../../../lib/validation';
+import { checkKycDuplicates } from '../../../../lib/security/kycUniqueness';
 
 export async function POST(req: NextRequest) {
   try {
@@ -48,6 +49,17 @@ export async function POST(req: NextRequest) {
         },
         { status: 403 }
       );
+    }
+
+    // Cross-check Aadhaar & PAN uniqueness across the entire database
+    if (body.aadhaarNumber || body.panNumber) {
+      const kycDup = await checkKycDuplicates(body.aadhaarNumber, body.panNumber, { email: body.email });
+      if (kycDup.duplicate) {
+        return NextResponse.json(
+          { success: false, code: 'DUPLICATE_KYC', field: kycDup.field, error: kycDup.message },
+          { status: 409 }
+        );
+      }
     }
 
     // Duplicate tenant guard

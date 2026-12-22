@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
 import { invalidateBootstrapCache } from '../../../../lib/cache/apiCache';
 import { getAuthenticatedUser } from '../../../../lib/security/authorization';
+import { checkKycDuplicates } from '../../../../lib/security/kycUniqueness';
 
 const AADHAAR_REGEX = /^\d{12}$/;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -87,18 +88,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const allUsers = await db.users.findMany();
-    const duplicateAcrossUsers = allUsers.find(u =>
-      u.id !== targetUser.id &&
-      u.ekycVerified &&
-      ((cleanAadhaar && u.aadhaarNumber === cleanAadhaar) || (cleanPan && u.panNumber === cleanPan))
-    );
-    if (duplicateAcrossUsers) {
+    const dupCheck = await checkKycDuplicates(cleanAadhaar, cleanPan, {
+      userId: targetUser.id,
+      email: targetUser.email
+    });
+    if (dupCheck.duplicate) {
       return NextResponse.json(
         {
           success: false,
           code: 'DUPLICATE_KYC',
-          error: 'DUPLICATE_KYC: These KYC credentials are already verified on another account.'
+          field: dupCheck.field,
+          error: dupCheck.message || 'DUPLICATE_KYC: These KYC credentials are already verified on another account.'
         },
         { status: 409 }
       );
