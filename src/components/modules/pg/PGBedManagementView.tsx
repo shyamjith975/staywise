@@ -54,6 +54,7 @@ export default function PGBedManagementView() {
     addNotification,
     setIsAddPropertyOpen,
     setIsExistingTenantWizardOpen,
+    setTenantWizardPrefill,
     setActiveView,
     foodMenuItems,
     addFoodMenuItem,
@@ -68,6 +69,23 @@ export default function PGBedManagementView() {
   const [selectedBedForAction, setSelectedBedForAction] = useState<PGBed | null>(null);
   const [selectedRoomFilter, setSelectedRoomFilter] = useState<string | null>(null);
   const [selectedPropertyFilter, setSelectedPropertyFilter] = useState<string | null>(null);
+
+  const openAssignModalForBed = (bed?: PGBed | null) => {
+    if (bed) {
+      setTenantWizardPrefill({
+        propertyId: bed.propertyId,
+        roomNumber: bed.roomNumber,
+        bedCode: bed.bedCode,
+        sharingType: bed.sharingType,
+        monthlyRent: Number(bed.monthlyRent) || 0,
+        deposit: Number(bed.deposit) || (Number(bed.monthlyRent) || 0) * 2,
+        tenancyType: 'PG'
+      });
+    } else {
+      setTenantWizardPrefill(null);
+    }
+    setIsExistingTenantWizardOpen(true);
+  };
   const [bedViewMode, setBedViewMode] = useState<'ROOM_WISE' | 'GRID'>('ROOM_WISE');
 
   // Meal Modal State
@@ -1230,7 +1248,7 @@ export default function PGBedManagementView() {
                             <div className="flex items-center gap-1.5 pt-1 border-t border-white/70">
                               {isVacant && (
                                 <button
-                                  onClick={() => setIsExistingTenantWizardOpen(true)}
+                                  onClick={() => openAssignModalForBed(bed)}
                                   className="flex-1 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer flex items-center justify-center gap-1"
                                 >
                                   <UserPlus className="h-2.5 w-2.5" />
@@ -1313,7 +1331,7 @@ export default function PGBedManagementView() {
                     <div className="mt-3 pt-2 border-t border-slate-100 flex items-center gap-1.5">
                       {bed.status === 'Available' && (
                         <button
-                          onClick={() => setIsExistingTenantWizardOpen(true)}
+                          onClick={() => openAssignModalForBed(bed)}
                           className="flex-1 py-1.5 rounded-xl bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
                         >
                           Assign
@@ -1347,7 +1365,7 @@ export default function PGBedManagementView() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setIsExistingTenantWizardOpen(true)}
+                  onClick={() => openAssignModalForBed(vacantBedsList[0] || null)}
                   className="px-3.5 py-2 rounded-xl bg-[#06110c] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
@@ -1378,7 +1396,7 @@ export default function PGBedManagementView() {
                         <td className="py-2 px-3 text-right font-black text-rose-700">₹{b.monthlyRent.toLocaleString('en-IN')}</td>
                         <td className="py-2 px-3 text-right">
                           <button
-                            onClick={() => setIsExistingTenantWizardOpen(true)}
+                            onClick={() => openAssignModalForBed(b)}
                             className="px-2.5 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
                           >
                             Rent Bed

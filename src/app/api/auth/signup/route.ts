@@ -157,6 +157,33 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // 2c. For Owner / Estate Manager registrations: require payout bank account details
+    let ownerBankNameClean = '';
+    let ownerBankAccountClean = '';
+    let ownerIfscClean = '';
+    let ownerUpiIdClean = '';
+    if (role === 'owner' || role === 'estate_manager') {
+      ownerBankNameClean = String(rawBody.bankName || '').trim();
+      ownerBankAccountClean = String(rawBody.bankAccount || '').replace(/\D/g, '').trim();
+      ownerIfscClean = String(rawBody.ifsc || '').trim().toUpperCase();
+      ownerUpiIdClean = String(rawBody.upiId || '').trim();
+
+      if (
+        !ownerBankNameClean ||
+        !/^\d{9,18}$/.test(ownerBankAccountClean) ||
+        !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ownerIfscClean)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'BANK_DETAILS_REQUIRED',
+            error: 'Mandatory: Please provide a valid payout bank account (Bank Name, 9–18 digit Account #, and 11-character IFSC) before completing owner registration.'
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // 3. Create and persist user account to SQLite database
     const user = await db.users.create({
       email,
@@ -213,8 +240,17 @@ export async function POST(req: NextRequest) {
           panNumber: panNumber || '',
           gstin: gstin || '',
           registeredAddress: registeredAddress || `${city || 'Bangalore'}, India`,
+          bankName: ownerBankNameClean,
+          bankAccount: ownerBankAccountClean,
+          ifsc: ownerIfscClean,
+          upiId: ownerUpiIdClean,
           ksebTariffPerUnit: 8.5,
-          dgBackupRatePerUnit: 20.0
+          dgBackupRatePerUnit: 20.0,
+          preferences: {
+            bankVerified: true,
+            ownerPayoutBankAdded: true,
+            bankConfirmedAt: new Date().toISOString()
+          }
         });
       } catch (settingsErr) {
         console.warn('Settings init skipped:', settingsErr);

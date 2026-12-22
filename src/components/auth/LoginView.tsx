@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   X,
   CreditCard,
+  Landmark,
   Smartphone,
   Loader2
 } from 'lucide-react';
@@ -73,7 +74,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
   const [showSignupConfirmPassword, setShowSignupConfirmPassword] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
   const [signupError, setSignupError] = useState<string | null>(null);
-  const [signupStep, setSignupStep] = useState<1 | 2 | 3>(1);
+  const [signupStep, setSignupStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Manual Asset Owner & Legal Entity Information
   const [signupEntityName, setSignupEntityName] = useState('');
@@ -82,6 +83,12 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
   const [signupGstin, setSignupGstin] = useState('');
   const [signupCity, setSignupCity] = useState('Bangalore');
   const [signupAddress, setSignupAddress] = useState('');
+
+  // Owner / Estate Manager Payout Bank Account (Step 3 of 4)
+  const [ownerBankName, setOwnerBankName] = useState('');
+  const [ownerBankAccount, setOwnerBankAccount] = useState('');
+  const [ownerIfsc, setOwnerIfsc] = useState('');
+  const [ownerUpiId, setOwnerUpiId] = useState('');
 
   // Tenant 3-Step Registration: eKYC + Bank ₹1 Test + Auto-Debit + optional Rent Protection
   const [tenantAadhaar, setTenantAadhaar] = useState('');
@@ -542,7 +549,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
     }
   };
 
-  const handleNextToSubscription = (e?: React.MouseEvent | React.FormEvent) => {
+  const handleNextToOwnerBank = (e?: React.MouseEvent | React.FormEvent) => {
     if (e) e.preventDefault();
     setSignupError(null);
     if (!signupEntityName.trim() && !signupOwnerName.trim()) {
@@ -550,6 +557,26 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
       return;
     }
     setSignupStep(3);
+  };
+
+  const handleNextToSubscription = (e?: React.MouseEvent | React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSignupError(null);
+    const cleanAcct = ownerBankAccount.replace(/\D/g, '');
+    const cleanIfsc = ownerIfsc.trim().toUpperCase();
+    if (!ownerBankName.trim()) {
+      setSignupError('Mandatory: Please enter your payout bank name.');
+      return;
+    }
+    if (!/^\d{9,18}$/.test(cleanAcct)) {
+      setSignupError('Mandatory: Please enter a valid 9–18 digit bank account number.');
+      return;
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      setSignupError('Mandatory: Please enter a valid 11-character IFSC code (e.g. HDFC0001234).');
+      return;
+    }
+    setSignupStep(4);
   };
 
   const handleNextTenantKyc = async (e?: React.MouseEvent | React.FormEvent) => {
@@ -609,6 +636,10 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
       return;
     }
     if ((signupRole === 'owner' || signupRole === 'estate_manager') && signupStep === 2) {
+      handleNextToOwnerBank(e);
+      return;
+    }
+    if ((signupRole === 'owner' || signupRole === 'estate_manager') && signupStep === 3) {
       handleNextToSubscription(e);
       return;
     }
@@ -685,7 +716,12 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
             pennyDropRef: tenantPennyDropRef,
             rentProtectionOpted: tenantRentProtectionOpted
           }
-        : {})
+        : {
+            bankName: ownerBankName.trim(),
+            bankAccount: ownerBankAccount.replace(/\D/g, ''),
+            ifsc: ownerIfsc.trim().toUpperCase(),
+            upiId: ownerUpiId.trim() || undefined
+          })
     });
 
     setSignupLoading(false);
@@ -924,40 +960,78 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
           {authMode === 'SIGNUP' && (
             <form onSubmit={handleSignupSubmit} className="space-y-3.5">
               
-              {/* Multi-Step Onboarding Progress Indicator for Owners/Estates & Tenants */}
+              {/* Multi-Step Onboarding Progress Indicator for Owners/Estates (4 steps) & Tenants (3 steps) */}
               <div className="p-2.5 rounded-2xl bg-[#0a1f18] border border-[#1D3D37] mb-2">
-                <div className="flex items-center justify-between text-[11px] font-bold">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 1 ? 'bg-[#a31c1b] text-white' : signupStep > 1 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
-                      {signupStep > 1 ? '✓' : '1'}
-                    </span>
-                    <span className={signupStep === 1 ? 'text-white font-black' : 'text-slate-400'}>
-                      Account
-                    </span>
+                {signupRole === 'tenant' ? (
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 1 ? 'bg-[#a31c1b] text-white' : signupStep > 1 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        {signupStep > 1 ? '✓' : '1'}
+                      </span>
+                      <span className={signupStep === 1 ? 'text-white font-black' : 'text-slate-400'}>
+                        Account
+                      </span>
+                    </div>
+
+                    <div className="h-0.5 w-6 bg-[#23534B]" />
+
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 2 ? 'bg-[#a31c1b] text-white' : signupStep > 2 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        {signupStep > 2 ? '✓' : '2'}
+                      </span>
+                      <span className={signupStep === 2 ? 'text-white font-black' : 'text-slate-400'}>
+                        eKYC
+                      </span>
+                    </div>
+
+                    <div className="h-0.5 w-6 bg-[#23534B]" />
+
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 3 ? 'bg-[#a31c1b] text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        3
+                      </span>
+                      <span className={signupStep === 3 ? 'text-white font-black' : 'text-slate-400'}>
+                        Bank &amp; Auto-Debit
+                      </span>
+                    </div>
                   </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold">
+                    <div className="flex items-center gap-1">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${signupStep === 1 ? 'bg-[#a31c1b] text-white' : signupStep > 1 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        {signupStep > 1 ? '✓' : '1'}
+                      </span>
+                      <span className={`hidden sm:inline ${signupStep === 1 ? 'text-white font-black' : 'text-slate-400'}`}>Account</span>
+                    </div>
 
-                  <div className="h-0.5 w-6 bg-[#23534B]" />
+                    <div className="h-0.5 flex-1 bg-[#23534B]" />
 
-                  <div className="flex items-center gap-1.5">
-                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 2 ? 'bg-[#a31c1b] text-white' : signupStep > 2 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
-                      {signupStep > 2 ? '✓' : '2'}
-                    </span>
-                    <span className={signupStep === 2 ? 'text-white font-black' : 'text-slate-400'}>
-                      {signupRole === 'tenant' ? 'eKYC' : 'Legal Entity'}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${signupStep === 2 ? 'bg-[#a31c1b] text-white' : signupStep > 2 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        {signupStep > 2 ? '✓' : '2'}
+                      </span>
+                      <span className={`hidden sm:inline ${signupStep === 2 ? 'text-white font-black' : 'text-slate-400'}`}>Entity</span>
+                    </div>
+
+                    <div className="h-0.5 flex-1 bg-[#23534B]" />
+
+                    <div className="flex items-center gap-1">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${signupStep === 3 ? 'bg-[#a31c1b] text-white' : signupStep > 3 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        {signupStep > 3 ? '✓' : '3'}
+                      </span>
+                      <span className={signupStep === 3 ? 'text-white font-black' : 'text-slate-400'}>Bank</span>
+                    </div>
+
+                    <div className="h-0.5 flex-1 bg-[#23534B]" />
+
+                    <div className="flex items-center gap-1">
+                      <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${signupStep === 4 ? 'bg-[#a31c1b] text-white' : 'bg-slate-700 text-slate-300'}`}>
+                        4
+                      </span>
+                      <span className={`hidden sm:inline ${signupStep === 4 ? 'text-white font-black' : 'text-slate-400'}`}>Plan</span>
+                    </div>
                   </div>
-
-                  <div className="h-0.5 w-6 bg-[#23534B]" />
-
-                  <div className="flex items-center gap-1.5">
-                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${signupStep === 3 ? 'bg-[#a31c1b] text-white' : 'bg-slate-700 text-slate-300'}`}>
-                      3
-                    </span>
-                    <span className={signupStep === 3 ? 'text-white font-black' : 'text-slate-400'}>
-                      {signupRole === 'tenant' ? 'Bank & Auto-Debit' : 'Subscription'}
-                    </span>
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* STEP 1: ACCOUNT CREDENTIALS */}
@@ -978,7 +1052,11 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                     <button
                       key={r.id}
                       type="button"
-                      onClick={() => setSignupRole(r.id as UserRole)}
+                      onClick={() => {
+                        setSignupRole(r.id as UserRole);
+                        setSignupStep(1);
+                        setSignupError(null);
+                      }}
                       className={`py-2 px-2.5 rounded-xl text-[11px] font-bold transition text-center border cursor-pointer ${
                         signupRole === r.id
                           ? 'bg-[#06110c] text-[#a31c1b] border-[#a31c1b]/60 shadow-sm'
@@ -1592,7 +1670,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                           <span>Asset Owner &amp; Legal Entity Information</span>
                         </h4>
                         <p className="text-[10px] text-slate-400">
-                          Step 2 of 3 • Required for statutory lease generation, rent receipts, and tax records
+                          Step 2 of 4 • Required for statutory lease generation, rent receipts, and tax records
                         </p>
                       </div>
                       <span className="text-[9px] font-bold text-emerald-400 bg-emerald-950/70 border border-emerald-800 px-2 py-0.5 rounded-full">
@@ -1691,6 +1769,123 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
 
                     <button
                       type="button"
+                      onClick={handleNextToOwnerBank}
+                      className="flex-1 py-3 px-6 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black border border-emerald-400 shadow-lg shadow-emerald-950/50 transition cursor-pointer text-center flex items-center justify-center gap-2"
+                    >
+                      <span>Next: Payout Bank Account</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ----------------------------------------------------------------- */}
+              {/* STEP 3: OWNER PAYOUT BANK ACCOUNT (MANDATORY)                     */}
+              {/* ----------------------------------------------------------------- */}
+              {signupStep === 3 && (signupRole === 'owner' || signupRole === 'estate_manager') && (
+                <div className="space-y-3.5 animate-in fade-in slide-in-from-right-2">
+                  <div className="p-3.5 rounded-2xl bg-[#0f241f] border border-[#23534B]/80 space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#23534B]/50 pb-2">
+                      <div>
+                        <h4 className="text-xs font-black text-white flex items-center gap-1.5">
+                          <Landmark className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Payout Bank Account</span>
+                        </h4>
+                        <p className="text-[10px] text-slate-400">
+                          Step 3 of 4 • Required to receive tenant rent payouts &amp; security deposit escrow settlements
+                        </p>
+                      </div>
+                      <span className="text-[9px] font-bold text-amber-300 bg-amber-950/60 border border-amber-700/60 px-2 py-0.5 rounded-full">
+                        Mandatory
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-semibold text-slate-300 mb-1">
+                          Bank Name *
+                        </label>
+                        <input
+                          type="text"
+                          value={ownerBankName}
+                          onChange={(e) => setOwnerBankName(e.target.value)}
+                          placeholder="e.g. HDFC Bank / ICICI Bank / State Bank of India"
+                          className="w-full px-3 py-2 rounded-xl bg-black/40 border border-[#23534B] text-white text-xs placeholder-slate-500 outline-none focus:border-emerald-400 font-medium"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-300 mb-1">
+                          Account Number (9–18 digits) *
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={18}
+                          value={ownerBankAccount}
+                          onChange={(e) => setOwnerBankAccount(e.target.value.replace(/\D/g, ''))}
+                          placeholder="e.g. 50200012345678"
+                          className="w-full px-3 py-2 rounded-xl bg-black/40 border border-[#23534B] text-white text-xs placeholder-slate-500 outline-none focus:border-emerald-400 font-mono font-bold tracking-wider"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-300 mb-1">
+                          IFSC Code *
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={11}
+                          value={ownerIfsc}
+                          onChange={(e) => setOwnerIfsc(e.target.value.toUpperCase())}
+                          placeholder="e.g. HDFC0001234"
+                          className="w-full px-3 py-2 rounded-xl bg-black/40 border border-[#23534B] text-white text-xs placeholder-slate-500 outline-none focus:border-emerald-400 font-mono font-bold tracking-wider"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-semibold text-slate-300 mb-1">
+                          UPI ID (Optional, for instant settlement alerts)
+                        </label>
+                        <input
+                          type="text"
+                          value={ownerUpiId}
+                          onChange={(e) => setOwnerUpiId(e.target.value)}
+                          placeholder="e.g. yourname@okhdfcbank"
+                          className="w-full px-3 py-2 rounded-xl bg-black/40 border border-[#23534B] text-white text-xs placeholder-slate-500 outline-none focus:border-emerald-400 font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-800/50 text-[10px] text-emerald-200/90 flex items-start gap-2">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>
+                        Your payout account is encrypted and linked directly to your Owner Dashboard so tenants can pay deposits and monthly rent seamlessly once your property is approved.
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Error Alert */}
+                  {signupError && (
+                    <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{signupError}</span>
+                    </div>
+                  )}
+
+                  {/* Step 3 Actions */}
+                  <div className="pt-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => { setSignupError(null); setSignupStep(2); }}
+                      className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/15 text-white/90 text-xs font-bold border border-[#1D3D37] transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      <span>Back</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={handleNextToSubscription}
                       className="flex-1 py-3 px-6 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black border border-emerald-400 shadow-lg shadow-emerald-950/50 transition cursor-pointer text-center flex items-center justify-center gap-2"
                     >
@@ -1702,9 +1897,9 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
               )}
 
               {/* ----------------------------------------------------------------- */}
-              {/* STEP 3: SELECT SUBSCRIPTION PLAN (7-DAY FREE TRIAL HIGHLIGHTED)   */}
+              {/* STEP 4: SELECT SUBSCRIPTION PLAN (7-DAY FREE TRIAL HIGHLIGHTED)   */}
               {/* ----------------------------------------------------------------- */}
-              {signupStep === 3 && (signupRole === 'owner' || signupRole === 'estate_manager') && (
+              {signupStep === 4 && (signupRole === 'owner' || signupRole === 'estate_manager') && (
                 <div className="space-y-3.5 animate-in fade-in slide-in-from-right-2">
                   <div className="p-3.5 rounded-2xl bg-[#0f241f] border border-[#23534B]/80 space-y-3">
                     <div className="flex items-center justify-between border-b border-[#23534B]/50 pb-2">
@@ -1714,7 +1909,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                           <span>Select Subscription Plan</span>
                         </h4>
                         <p className="text-[10px] text-slate-400">
-                          Step 3 of 3 • Choose your plan or start with the 7-day free trial (₹0 today)
+                          Step 4 of 4 • Choose your plan or start with the 7-day free trial (₹0 today)
                         </p>
                       </div>
 
@@ -1837,7 +2032,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                   <div className="pt-2 flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => { setSignupError(null); setSignupStep(2); }}
+                      onClick={() => { setSignupError(null); setSignupStep(3); }}
                       className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/15 text-white/90 text-xs font-bold border border-[#1D3D37] transition cursor-pointer flex items-center gap-1.5"
                     >
                       <ArrowLeft className="h-4 w-4" />

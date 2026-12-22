@@ -317,6 +317,24 @@ interface AppStateContextType {
   setIsAddPropertyOpen: (open: boolean) => void;
   isExistingTenantWizardOpen: boolean;
   setIsExistingTenantWizardOpen: (open: boolean) => void;
+  tenantWizardPrefill: {
+    propertyId?: string;
+    roomNumber?: string;
+    bedCode?: string;
+    sharingType?: string;
+    monthlyRent?: number;
+    deposit?: number;
+    tenancyType?: TenancyType;
+  } | null;
+  setTenantWizardPrefill: (prefill: {
+    propertyId?: string;
+    roomNumber?: string;
+    bedCode?: string;
+    sharingType?: string;
+    monthlyRent?: number;
+    deposit?: number;
+    tenancyType?: TenancyType;
+  } | null) => void;
   isPayRentOpen: boolean;
   setIsPayRentOpen: (open: boolean) => void;
   selectedInvoiceForPay: RentInvoice | null;
@@ -928,6 +946,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAddPropertyOpen, setIsAddPropertyOpen] = useState(false);
   const [isExistingTenantWizardOpen, setIsExistingTenantWizardOpen] = useState(false);
+  const [tenantWizardPrefill, setTenantWizardPrefill] = useState<{
+    propertyId?: string;
+    roomNumber?: string;
+    bedCode?: string;
+    sharingType?: string;
+    monthlyRent?: number;
+    deposit?: number;
+    tenancyType?: TenancyType;
+  } | null>(null);
   const [isPayRentOpen, setIsPayRentOpen] = useState(false);
   const [selectedInvoiceForPay, setSelectedInvoiceForPay] = useState<RentInvoice | null>(null);
   const [selectedReceiptInvoice, setSelectedReceiptInvoice] = useState<RentInvoice | null>(null);
@@ -3147,6 +3174,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setIsAddPropertyOpen,
       isExistingTenantWizardOpen,
       setIsExistingTenantWizardOpen,
+      tenantWizardPrefill,
+      setTenantWizardPrefill,
       isPayRentOpen,
       setIsPayRentOpen,
       selectedInvoiceForPay,

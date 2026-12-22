@@ -238,6 +238,8 @@ export default function ExistingTenantWizardModal() {
   const {
     isExistingTenantWizardOpen,
     setIsExistingTenantWizardOpen,
+    tenantWizardPrefill,
+    setTenantWizardPrefill,
     setIsAddPropertyOpen,
     properties,
     tenants,
@@ -299,7 +301,11 @@ export default function ExistingTenantWizardModal() {
 
   // Sync default propertyId to an APPROVED property when modal opens or properties load
   useEffect(() => {
-    if (isExistingTenantWizardOpen && approvedOwnerProperties.length > 0) {
+    if (!isExistingTenantWizardOpen) return;
+    if (tenantWizardPrefill?.propertyId || tenantWizardPrefill?.roomNumber || tenantWizardPrefill?.bedCode) {
+      return;
+    }
+    if (approvedOwnerProperties.length > 0) {
       const stillValid = approvedOwnerProperties.some(p => p.id === formData.propertyId);
       if (!stillValid) {
         const first = approvedOwnerProperties[0];
@@ -320,7 +326,69 @@ export default function ExistingTenantWizardModal() {
         }
       }
     }
-  }, [isExistingTenantWizardOpen, approvedOwnerProperties, formData.propertyId]);
+  }, [isExistingTenantWizardOpen, approvedOwnerProperties, formData.propertyId, tenantWizardPrefill]);
+
+  // Auto-detect property, room number, bed code, rent & deposit when opened via PG "Assign" button
+  useEffect(() => {
+    if (!isExistingTenantWizardOpen || !tenantWizardPrefill) return;
+
+    const matchedProp = tenantWizardPrefill.propertyId
+      ? approvedOwnerProperties.find(p => p.id === tenantWizardPrefill.propertyId) ||
+        properties.find(p => p.id === tenantWizardPrefill.propertyId)
+      : undefined;
+
+    const targetPropId = matchedProp?.id || approvedOwnerProperties[0]?.id || '';
+    const targetRooms = targetPropId
+      ? pgRooms.filter(r => r.propertyId === targetPropId)
+      : pgRooms;
+
+    const cleanPrefillRoom = String(tenantWizardPrefill.roomNumber || '')
+      .replace(/^room\s*/i, '')
+      .trim()
+      .toLowerCase();
+
+    const matchedRoom = cleanPrefillRoom
+      ? targetRooms.find(r => r.roomNumber.trim().toLowerCase() === cleanPrefillRoom)
+      : undefined;
+
+    const matchedBed = tenantWizardPrefill.bedCode
+      ? pgBeds.find(
+          b =>
+            b.bedCode?.trim().toLowerCase() === tenantWizardPrefill.bedCode?.trim().toLowerCase() &&
+            (!targetPropId || b.propertyId === targetPropId)
+        )
+      : undefined;
+
+    const resolvedRoomNumber = matchedRoom?.roomNumber || matchedBed?.roomNumber || tenantWizardPrefill.roomNumber || '';
+    const resolvedBedCode = matchedBed?.bedCode || tenantWizardPrefill.bedCode || '';
+    const resolvedRent = Number(matchedBed?.monthlyRent) || Number(tenantWizardPrefill.monthlyRent) || 0;
+    const resolvedDeposit = Number(matchedBed?.deposit) || Number(tenantWizardPrefill.deposit) || (resolvedRent > 0 ? resolvedRent * 2 : 0);
+
+    setStep(1);
+    setPartyCount(1);
+    setPrimarySharePct(100);
+    setCoParties([]);
+    setPrimaryBedCode(resolvedBedCode);
+    setValidationError(null);
+    setFieldErrors({});
+    setFormData(prev => ({
+      ...prev,
+      propertyId: targetPropId || prev.propertyId,
+      tenancyType: (tenantWizardPrefill.tenancyType || 'PG') as TenancyType,
+      includeFood: false,
+      unitNumber: resolvedRoomNumber,
+      monthlyRent: resolvedRent > 0 ? resolvedRent : '',
+      deposit: resolvedDeposit > 0 ? resolvedDeposit : ''
+    }));
+
+    if (resolvedRoomNumber && resolvedBedCode) {
+      setAutoPriceSource(`Auto-fetched from Room ${resolvedRoomNumber} (${resolvedBedCode})`);
+    } else if (resolvedRoomNumber) {
+      setAutoPriceSource(`Auto-fetched from Room ${resolvedRoomNumber}`);
+    } else {
+      setAutoPriceSource(null);
+    }
+  }, [isExistingTenantWizardOpen, tenantWizardPrefill]);
 
   const activeCategoryKey = resolveCategoryKey(formData.tenancyType);
   const activeConfig = CATEGORY_CONFIGS.find(c => c.key === activeCategoryKey) || CATEGORY_CONFIGS[0];
@@ -504,6 +572,8 @@ export default function ExistingTenantWizardModal() {
 
   const handleClose = () => {
     setIsExistingTenantWizardOpen(false);
+    setTenantWizardPrefill(null);
+    setAutoPriceSource(null);
     setValidationError(null);
     setFieldErrors({});
     setStep(1);
