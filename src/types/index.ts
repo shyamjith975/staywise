@@ -641,6 +641,8 @@ export interface SubscriptionPlan {
   monthlyPrice: number;
   annualPrice: number;
   maxUnits: number;
+  maxBuildings?: number;
+  maxRooms?: number;
   badge?: string;
   popular?: boolean;
   features: string[];

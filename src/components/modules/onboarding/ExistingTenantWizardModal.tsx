@@ -273,6 +273,7 @@ export default function ExistingTenantWizardModal() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [autoPriceSource, setAutoPriceSource] = useState<string | null>(null);
+  const [selectedFloorFilter, setSelectedFloorFilter] = useState<string>('ALL');
 
   const [partyCount, setPartyCount] = useState<number>(1);
   const [primarySharePct, setPrimarySharePct] = useState<number>(100);
@@ -404,6 +405,43 @@ export default function ExistingTenantWizardModal() {
       .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
   }, [pgRooms, formData.propertyId]);
 
+  // Selected property object & its non-PG DB units (property_units from SQLite)
+  const selectedPropertyObj = useMemo(
+    () => approvedOwnerProperties.find(p => p.id === formData.propertyId) || properties.find(p => p.id === formData.propertyId),
+    [approvedOwnerProperties, properties, formData.propertyId]
+  );
+
+  const selectedPropDbUnits = useMemo(() => {
+    if (!selectedPropertyObj?.units || !Array.isArray(selectedPropertyObj.units)) return [];
+    return [...selectedPropertyObj.units].sort((a, b) => {
+      if ((a.floor || 1) !== (b.floor || 1)) return (a.floor || 1) - (b.floor || 1);
+      return String(a.unitNumber || '').localeCompare(String(b.unitNumber || ''), undefined, { numeric: true });
+    });
+  }, [selectedPropertyObj]);
+
+  // Unique DB floors for selected property (PG uses pg_rooms, others use property_units)
+  const availableFloorsForProp = useMemo(() => {
+    const floorSet = new Set<number>();
+    if (activeCategoryKey === 'PG' && selectedPropPgRooms.length > 0) {
+      selectedPropPgRooms.forEach(r => floorSet.add(Number(r.floor) || 1));
+    } else if (selectedPropDbUnits.length > 0) {
+      selectedPropDbUnits.forEach(u => floorSet.add(Number(u.floor) || 1));
+    }
+    return Array.from(floorSet).sort((a, b) => a - b);
+  }, [activeCategoryKey, selectedPropPgRooms, selectedPropDbUnits]);
+
+  const filteredPgRoomsByFloor = useMemo(() => {
+    if (selectedFloorFilter === 'ALL') return selectedPropPgRooms;
+    const fNum = Number(selectedFloorFilter);
+    return selectedPropPgRooms.filter(r => (Number(r.floor) || 1) === fNum);
+  }, [selectedPropPgRooms, selectedFloorFilter]);
+
+  const filteredDbUnitsByFloor = useMemo(() => {
+    if (selectedFloorFilter === 'ALL') return selectedPropDbUnits;
+    const fNum = Number(selectedFloorFilter);
+    return selectedPropDbUnits.filter(u => (Number(u.floor) || 1) === fNum);
+  }, [selectedPropDbUnits, selectedFloorFilter]);
+
   const selectedRoomObj = useMemo(() => {
     const clean = String(formData.unitNumber || '').replace(/^room\s*/i, '').trim().toLowerCase();
     return selectedPropPgRooms.find(r => r.roomNumber.toLowerCase() === clean);
@@ -533,8 +571,33 @@ export default function ExistingTenantWizardModal() {
       camCharges: chosen && (chosen.maintenanceFee || 0) > 0 ? chosen.maintenanceFee! : ''
     }));
     setAutoPriceSource(unitRent > 0 && chosen ? `Auto-fetched from ${chosen.name}` : null);
+    setSelectedFloorFilter('ALL');
     setPrimaryBedCode('');
     applyPartyCount(1);
+  };
+
+  const handleSelectDbUnit = (unitNumber: string) => {
+    const unit = selectedPropDbUnits.find(u => String(u.unitNumber) === String(unitNumber));
+    if (!unit) {
+      setFormData(prev => ({ ...prev, unitNumber }));
+      setAutoPriceSource(null);
+      return;
+    }
+    const uRent = Number(unit.rentAmount) || 0;
+    const uDep = Number(unit.depositAmount) || (uRent > 0 ? uRent * 2 : 0);
+    const uMaint = Number(selectedPropertyObj?.maintenanceFee) || 0;
+    setFormData(prev => ({
+      ...prev,
+      unitNumber: unit.unitNumber,
+      monthlyRent: uRent > 0 ? uRent : prev.monthlyRent,
+      deposit: uDep > 0 ? uDep : prev.deposit,
+      camCharges: uMaint > 0 ? uMaint : prev.camCharges
+    }));
+    setAutoPriceSource(
+      `Auto-fetched from Floor ${unit.floor || 1} • Unit ${unit.unitNumber}${uMaint > 0 ? ` (+ ₹${uMaint.toLocaleString('en-IN')} maint.)` : ''}`
+    );
+    clearFieldError('unitNumber');
+    clearFieldError('monthlyRent');
   };
 
   const handleSelectPgRoom = (roomNumber: string) => {
@@ -575,6 +638,7 @@ export default function ExistingTenantWizardModal() {
     setIsExistingTenantWizardOpen(false);
     setTenantWizardPrefill(null);
     setAutoPriceSource(null);
+    setSelectedFloorFilter('ALL');
     setValidationError(null);
     setFieldErrors({});
     setStep(1);
@@ -1020,8 +1084,8 @@ export default function ExistingTenantWizardModal() {
                 </div>
               </div>
 
-              {/* 2. Property & Unit/Room Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              {/* 2. Property, Floor & Unit/Room Selection (All pulled directly from SQLite) */}
+              <div className={`grid grid-cols-1 ${availableFloorsForProp.length > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 items-end`}>
                 <div className="min-w-0">
                   <label className="text-[#171717] font-semibold block mb-1.5">Target Property (Admin-Approved Only)</label>
                   <select
@@ -1042,6 +1106,24 @@ export default function ExistingTenantWizardModal() {
                   )}
                 </div>
 
+                {availableFloorsForProp.length > 0 && (
+                  <div className="min-w-0">
+                    <label className="text-[#171717] font-semibold block mb-1.5">Floor (from DB)</label>
+                    <select
+                      value={selectedFloorFilter}
+                      onChange={(e) => setSelectedFloorFilter(e.target.value)}
+                      className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-semibold focus:outline-none focus:border-[#06110c]"
+                    >
+                      <option value="ALL">All Floors ({availableFloorsForProp.length})</option>
+                      {availableFloorsForProp.map(f => (
+                        <option key={f} value={String(f)}>
+                          Floor {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                     <label className="text-[#171717] font-semibold">
@@ -1059,12 +1141,12 @@ export default function ExistingTenantWizardModal() {
                         className="w-full sm:flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-semibold focus:outline-none focus:border-[#06110c]"
                       >
                         <option value="">Select PG room...</option>
-                        {selectedPropPgRooms.map(r => {
+                        {filteredPgRoomsByFloor.map(r => {
                           const rBeds = pgBeds.filter(b => b.roomId === r.id);
                           const vac = rBeds.filter(b => b.status === 'Available').length;
                           return (
                             <option key={r.id} value={r.roomNumber}>
-                              Room {r.roomNumber} • {r.sharingType} ({vac}/{rBeds.length} vacant)
+                              Fl {r.floor} • Room {r.roomNumber} • {r.sharingType} ({vac}/{rBeds.length} vacant)
                             </option>
                           );
                         })}
@@ -1077,7 +1159,32 @@ export default function ExistingTenantWizardModal() {
                           setFormData({ ...formData, unitNumber: e.target.value });
                           clearFieldError('unitNumber');
                         }}
-                        className="w-full sm:w-24 min-w-0 h-10 px-3 rounded-xl border bg-white border-[#D2DDD7] text-[#171717] text-xs font-bold focus:outline-none focus:border-[#06110c]"
+                        className="w-full sm:w-20 min-w-0 h-10 px-2.5 rounded-xl border bg-white border-[#D2DDD7] text-[#171717] text-xs font-bold focus:outline-none focus:border-[#06110c]"
+                      />
+                    </div>
+                  ) : selectedPropDbUnits.length > 0 ? (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={selectedPropDbUnits.some(u => u.unitNumber === formData.unitNumber) ? formData.unitNumber : ''}
+                        onChange={(e) => handleSelectDbUnit(e.target.value)}
+                        className="w-full sm:flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-semibold focus:outline-none focus:border-[#06110c]"
+                      >
+                        <option value="">Select room / unit...</option>
+                        {filteredDbUnitsByFloor.map(u => (
+                          <option key={u.id} value={u.unitNumber}>
+                            Fl {u.floor || 1} • Unit {u.unitNumber} • ₹{Number(u.rentAmount || 0).toLocaleString('en-IN')} ({u.status === 'OCCUPIED' ? 'Occupied' : 'Vacant'})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Or #"
+                        value={formData.unitNumber}
+                        onChange={(e) => {
+                          setFormData({ ...formData, unitNumber: e.target.value });
+                          clearFieldError('unitNumber');
+                        }}
+                        className="w-full sm:w-20 min-w-0 h-10 px-2.5 rounded-xl border bg-white border-[#D2DDD7] text-[#171717] text-xs font-bold focus:outline-none focus:border-[#06110c]"
                       />
                     </div>
                   ) : (

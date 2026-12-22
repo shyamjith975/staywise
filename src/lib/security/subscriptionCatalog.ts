@@ -1,5 +1,8 @@
 import crypto from 'crypto';
 import { SubscriptionPlan, SubscriptionTierId, SignedCheckoutSession, OwnerSubscription } from '../../types';
+import { PLAN_BUILDING_ROOM_LIMITS, getPlanLimits } from './planLimits';
+
+export { PLAN_BUILDING_ROOM_LIMITS, getPlanLimits };
 
 /**
  * ============================================================================
@@ -27,14 +30,16 @@ import { SubscriptionPlan, SubscriptionTierId, SignedCheckoutSession, OwnerSubsc
 export const SUBSCRIPTION_PLANS: Record<SubscriptionTierId, SubscriptionPlan> = {
   starter: {
     id: 'starter',
-    name: 'Starter (1 Property)',
-    tagline: '1 Property • For single-flat landlords and independent rental houses',
+    name: 'Starter (1 Building • 1 Room)',
+    tagline: '1 Building & 1 Room • For single-flat landlords and independent rental houses',
     monthlyPrice: 59,
     annualPrice: 599, // ₹599/year (Approx ₹50/month)
     maxUnits: 1,
-    badge: '1 Property • ₹599/yr',
+    maxBuildings: PLAN_BUILDING_ROOM_LIMITS.starter.maxBuildings,
+    maxRooms: PLAN_BUILDING_ROOM_LIMITS.starter.maxRooms,
+    badge: '1 Bldg • 1 Room • ₹599/yr',
     features: [
-      '1 Property (PG, Flat, House or Commercial)',
+      '1 Building & 1 Room (PG, Flat, House or Commercial)',
       'Automatic Rent Invoices & PDF Receipts',
       'WhatsApp Payment Reminders to Tenants',
       'Direct UPI QR Code Payment Collection',
@@ -44,15 +49,17 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTierId, SubscriptionPlan> = 
   },
   growth_pro: {
     id: 'growth_pro',
-    name: 'Growth Pro (10 Properties)',
-    tagline: 'Up to 10 Properties • For PG operators and owners managing multiple units',
+    name: 'Growth Pro (5 Buildings • 15 Rooms)',
+    tagline: 'Up to 5 Buildings & 15 Rooms • For PG operators and multi-unit owners',
     monthlyPrice: 149,
     annualPrice: 1499, // ₹1,499/year (Approx ₹125/month)
-    maxUnits: 10,
-    badge: '10 Properties • ₹1,499/yr',
+    maxUnits: 15,
+    maxBuildings: PLAN_BUILDING_ROOM_LIMITS.growth_pro.maxBuildings,
+    maxRooms: PLAN_BUILDING_ROOM_LIMITS.growth_pro.maxRooms,
+    badge: '5 Bldgs • 15 Rooms • ₹1,499/yr',
     popular: true,
     features: [
-      'Up to 10 Properties & PG Co-living Buildings',
+      'Up to 5 Buildings & 15 Rooms (Multi-Floor Builder)',
       'Sub-Meter Electricity Bill Splitting by Usage',
       'Automated WhatsApp Rent Reminders (Before & On Due Date)',
       'Move-In Photo Checklists & Digital Agreements',
@@ -62,14 +69,16 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTierId, SubscriptionPlan> = 
   },
   enterprise: {
     id: 'enterprise',
-    name: 'Enterprise (Unlimited Properties)',
-    tagline: 'Unlimited Properties • For large portfolios, commercial complexes, and multiple buildings',
+    name: 'Enterprise (Unlimited Buildings & Rooms)',
+    tagline: 'Unlimited Buildings & Unlimited Rooms • For large portfolios, PGs & commercial complexes',
     monthlyPrice: 299,
     annualPrice: 2999, // ₹2,999/year (Approx ₹250/month)
-    maxUnits: 99999,
-    badge: 'Unlimited Properties • ₹2,999/yr',
+    maxUnits: 999999,
+    maxBuildings: PLAN_BUILDING_ROOM_LIMITS.enterprise.maxBuildings,
+    maxRooms: PLAN_BUILDING_ROOM_LIMITS.enterprise.maxRooms,
+    badge: 'Unlimited • ₹2,999/yr',
     features: [
-      'Unlimited Properties, Buildings & Commercial Units',
+      'Unlimited Buildings, Floors & Rooms / Commercial Units',
       'Direct Bank Settlements & Complete Financial Records',
       'Team Access with Custom Roles & Permissions',
       'Clear Income, Expense & Tax Summaries',
