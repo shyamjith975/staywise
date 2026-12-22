@@ -78,6 +78,7 @@ export default function AdminDashboard() {
   const [propertyFilter, setPropertyFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
   const [ticketFilter, setTicketFilter] = useState<'ALL' | 'DISPUTED' | 'EMERGENCY' | 'RESOLVED'>('ALL');
   const [selectedAuditDocs, setSelectedAuditDocs] = useState<{ name: string; docs: string[] } | null>(null);
+  const [confirmDeletePropId, setConfirmDeletePropId] = useState<string | null>(null);
 
   // Load Balancer & Health Probe State
   const [healthData, setHealthData] = useState<any | null>(null);
@@ -1215,17 +1216,35 @@ export default function AdminDashboard() {
                           </span>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`Are you sure you want to remove "${prop.name}" as Admin?`)) {
-                              deleteProperty(prop.id);
-                            }
-                          }}
-                          className="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition"
-                        >
-                          Delete
-                        </button>
+                        {confirmDeletePropId === prop.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteProperty(prop.id);
+                                setConfirmDeletePropId(null);
+                              }}
+                              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePropId(null)}
+                              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePropId(prop.id)}
+                            className="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

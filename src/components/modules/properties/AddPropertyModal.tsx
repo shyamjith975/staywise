@@ -1455,14 +1455,35 @@ export default function AddPropertyModal() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <label className="text-[11px] font-bold text-[#171717]">Default Room Sharing Tier (for quick generate)</label>
-                      <span className="text-[10px] text-[#666666]">Customize each room individually below</span>
+                      {pgRoomsConfig.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPgRoomsConfig(prev => prev.map(r => ({ ...r, sharingType: pgSharingType })));
+                          }}
+                          className="text-[10px] font-bold text-indigo-700 hover:text-indigo-900 underline cursor-pointer"
+                        >
+                          Apply {pgSharingType} to all {pgRoomsConfig.length} rooms
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-[#666666]">Customize each room individually below</span>
+                      )}
                     </div>
                     <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                       {(['Single', '2-Sharing', '3-Sharing', '4-Sharing', '5-Sharing', '6-Sharing'] as const).map((s) => (
                         <button
                           key={s}
                           type="button"
-                          onClick={() => setPgSharingType(s)}
+                          onClick={() => {
+                            const prevDefault = pgSharingType;
+                            setPgSharingType(s);
+                            // If all generated rooms are still uniformly set to the previous default tier, sync them immediately
+                            setPgRoomsConfig(prev => {
+                              if (prev.length === 0) return prev;
+                              const allMatchPrev = prev.every(r => r.sharingType === prevDefault);
+                              return allMatchPrev ? prev.map(r => ({ ...r, sharingType: s })) : prev;
+                            });
+                          }}
                           className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold transition cursor-pointer text-center ${
                             pgSharingType === s
                               ? 'border-[#171717] bg-[#E8F0EC] text-[#171717]'

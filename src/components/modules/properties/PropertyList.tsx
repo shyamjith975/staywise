@@ -31,6 +31,8 @@ export default function PropertyList() {
     setIsAddPropertyOpen
   } = useAppState();
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Strict multi-tenant data isolation:
   // Owners only see properties added by or mapped to their user ID (ownerId).
@@ -250,18 +252,40 @@ export default function PropertyList() {
                     <Pencil className="h-3.5 w-3.5" />
                     <span>Edit</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(`Are you sure you want to remove "${prop.name}" from your portfolio?`)) {
-                        deleteProperty(prop.id);
-                      }
-                    }}
-                    className="py-2 px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold text-xs transition flex items-center justify-center gap-1.5"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Remove</span>
-                  </button>
+                  {confirmDeleteId === prop.id ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={deletingId === prop.id}
+                        onClick={async () => {
+                          setDeletingId(prop.id);
+                          await deleteProperty(prop.id);
+                          setDeletingId(null);
+                          setConfirmDeleteId(null);
+                          if (selectedProperty?.id === prop.id) setSelectedProperty(null);
+                        }}
+                        className="flex-1 py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition cursor-pointer disabled:opacity-50"
+                      >
+                        {deletingId === prop.id ? 'Removing...' : 'Confirm'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="py-2 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(prop.id)}
+                      className="py-2 px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Remove</span>
+                    </button>
+                  )}
                 </div>
 
                 <button

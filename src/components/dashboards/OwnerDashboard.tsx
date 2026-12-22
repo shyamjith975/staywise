@@ -259,6 +259,7 @@ export default function OwnerDashboard() {
 
   // Heatmap & Property Filter
   const [heatmapFilter, setHeatmapFilter] = useState<'ALL' | 'HIGH_YIELD' | 'STABLE' | 'NEEDS_ATTENTION' | 'VACANT'>('ALL');
+  const [confirmDeletePropId, setConfirmDeletePropId] = useState<string | null>(null);
 
   // Bank Accounts State (Persisted & Scoped per user + synced with SQLite /api/settings)
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => {
@@ -2065,14 +2066,36 @@ export default function OwnerDashboard() {
                       >
                         Edit
                       </button>
-                      <button
-                        onClick={() => {
-                          if (confirm(`Delete property ${prop.name}?`)) deleteProperty(prop.id);
-                        }}
-                        className="p-1 text-slate-400 hover:text-rose-600 transition"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {confirmDeletePropId === prop.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteProperty(prop.id);
+                              setConfirmDeletePropId(null);
+                            }}
+                            className="px-2 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold transition cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePropId(null)}
+                            className="px-2 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold transition cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePropId(prop.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                          title={`Delete ${prop.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

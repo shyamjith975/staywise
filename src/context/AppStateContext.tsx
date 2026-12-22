@@ -357,7 +357,7 @@ interface AppStateContextType {
   // Actions
   addProperty: (property: Partial<Property>) => Promise<{ success: boolean; error?: string }>;
   updateProperty: (propertyId: string, updates: Partial<Property>) => Promise<{ success: boolean; error?: string }>;
-  deleteProperty: (propertyId: string) => void;
+  deleteProperty: (propertyId: string) => Promise<{ success: boolean; error?: string }>;
   addExistingTenant: (tenantData: {
     name: string;
     phone: string;
@@ -1405,24 +1405,50 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const deleteProperty = async (propertyId: string) => {
-    // Optimistic UI update
+  const deleteProperty = async (propertyId: string): Promise<{ success: boolean; error?: string }> => {
+    const prevProperties = properties;
+    const prevPgRooms = pgRooms;
+    const prevPgBeds = pgBeds;
+    const removedRoomIds = new Set(prevPgRooms.filter(r => r.propertyId === propertyId).map(r => r.id));
+
+    // Optimistic UI update across properties and PG inventory
     setProperties(prev => prev.filter(p => p.id !== propertyId));
-    addNotification('Property Removed', `Property was removed from portfolio.`, 'SYSTEM');
+    setPgRooms(prev => prev.filter(r => r.propertyId !== propertyId));
+    setPgBeds(prev => prev.filter(b => b.propertyId !== propertyId && !removedRoomIds.has(b.roomId)));
 
     // Persist to database via API
     try {
       const effectiveToken = sessionToken || (typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token') : null);
-      await fetch(`/api/properties/${propertyId}`, {
+      const res = await fetch(`/api/properties/${propertyId}`, {
         method: 'DELETE',
+        credentials: 'include',
         headers: {
           ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
         }
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        // Roll back optimistic state on failure
+        setProperties(prevProperties);
+        setPgRooms(prevPgRooms);
+        setPgBeds(prevPgBeds);
+        const errMsg = data?.error || `Failed to delete property (HTTP ${res.status}).`;
+        addNotification('Property Remove Failed', errMsg, 'SYSTEM');
+        return { success: false, error: errMsg };
+      }
+
+      addNotification('Property Removed', 'Property and its linked rooms/beds were removed from the database.', 'SYSTEM');
       broadcastSync('PROPERTY_DELETED', { propertyId });
       await loadDatabaseData(undefined, true);
-    } catch (err) {
+      return { success: true };
+    } catch (err: any) {
       console.error('[API /api/properties/[id]] Delete failed:', err);
+      setProperties(prevProperties);
+      setPgRooms(prevPgRooms);
+      setPgBeds(prevPgBeds);
+      const errMsg = err?.message || 'Network error while removing property.';
+      addNotification('Property Remove Failed', errMsg, 'SYSTEM');
+      return { success: false, error: errMsg };
     }
   };
 

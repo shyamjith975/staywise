@@ -2180,15 +2180,18 @@ class DatabaseEngine {
               }
             }
           } else {
-            const roomsCount = Math.max(1, Math.ceil(unitCount / 2));
+            const fallbackSharingRaw = String((payload as any).pgSharingType || (payload as any).sharingType || '2-Sharing').trim();
+            const fallbackBedsPerRoom = bedsPerSharing(fallbackSharingRaw);
+            const fallbackLabel = fallbackBedsPerRoom === 1 ? 'Single' : `${fallbackBedsPerRoom}-Sharing`;
+            const roomsCount = Math.max(1, Math.ceil(unitCount / fallbackBedsPerRoom));
             let remainingBeds = unitCount;
             for (let rIdx = 1; rIdx <= roomsCount; rIdx++) {
               const floor = Math.ceil(rIdx / 4);
               const roomNum = `${floor}0${((rIdx - 1) % 4) + 1}`;
               const roomId = `pg-r-${id}-${roomNum}`;
-              const bedCount = Math.min(2, Math.max(1, remainingBeds));
+              const bedCount = Math.min(fallbackBedsPerRoom, Math.max(1, remainingBeds));
               remainingBeds -= bedCount;
-              const sharingLabel = bedCount === 1 ? 'Single' : '2-Sharing';
+              const sharingLabel = bedCount === 1 ? 'Single' : (bedCount === fallbackBedsPerRoom ? fallbackLabel : `${bedCount}-Sharing`);
               insertPgRoom.run(roomId, id, roomNum, floor, sharingLabel, rentPerUnit * bedCount, 'Submeter', 0);
 
               for (let bIdx = 0; bIdx < bedCount; bIdx++) {
@@ -2455,10 +2458,23 @@ class DatabaseEngine {
     },
 
     delete: async (id: string): Promise<boolean> => {
-      const res = this.sqlite.prepare('DELETE FROM properties WHERE id = ?').run(id);
-      this.sqlite.prepare('DELETE FROM property_units WHERE property_id = ?').run(id);
-      this.syncRootDb();
-      return res.changes > 0;
+      const deleted = this.withTransaction(() => {
+        // Delete child PG beds before rooms
+        this.sqlite.prepare('DELETE FROM pg_beds WHERE room_id IN (SELECT id FROM pg_rooms WHERE property_id = ?)').run(id);
+        this.sqlite.prepare('DELETE FROM pg_rooms WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM property_units WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM commercial_units WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM tenants WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM invoices WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM tickets WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM electricity_bills WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM deposit_disputes WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM tenant_connection_requests WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM chat_messages WHERE property_id = ?').run(id);
+        const res = this.sqlite.prepare('DELETE FROM properties WHERE id = ?').run(id);
+        return res.changes > 0;
+      });
+      return deleted;
     }
   };
 

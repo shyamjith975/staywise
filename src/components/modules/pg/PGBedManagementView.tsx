@@ -268,6 +268,65 @@ export default function PGBedManagementView() {
             propertyName: prop.name
           });
         });
+      } else if (propDbRooms.length > 0) {
+        // Property has real DB rooms with room-wise sharing types, but zero beds saved yet:
+        // preserve EACH room's exact sharingType & rent instead of defaulting to 2-Sharing!
+        const propTenants = tenants.filter(t => t.propertyId === prop.id && t.status !== 'Moved Out');
+        let tCursor = 0;
+
+        const bedsCountFromSharing = (s?: string): number => {
+          if (!s) return 2;
+          const m = String(s).match(/(\d+)/);
+          if (m) return Math.min(8, Math.max(1, parseInt(m[1], 10)));
+          const sl = String(s).toLowerCase();
+          if (sl.includes('single')) return 1;
+          if (sl.includes('triple')) return 3;
+          if (sl.includes('quad')) return 4;
+          return 2;
+        };
+
+        propDbRooms.forEach(r => {
+          const bedCount = bedsCountFromSharing(r.sharingType);
+          const perBedRent = Math.max(500, Math.round((Number(r.roomRentTotal) || 0) / bedCount));
+          allRoomsOut.push({
+            id: r.id,
+            propertyId: prop.id,
+            propertyName: prop.name,
+            roomNumber: r.roomNumber,
+            floor: r.floor,
+            sharingType: r.sharingType,
+            electricitySplitMethod: r.electricitySplitMethod || 'Submeter',
+            submeterReading: r.submeterReading,
+            roomRentTotal: r.roomRentTotal
+          });
+          for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+            const bedCode = `${r.roomNumber}-${String.fromCharCode(65 + bIdx)}`;
+            const matchedTenant = propTenants.find(
+              t => t.unitNumber && String(t.unitNumber).trim().toLowerCase() === bedCode.toLowerCase()
+            ) || propTenants[tCursor++];
+            allBedsOut.push({
+              id: `synth-bed-${prop.id}-${bedCode}`,
+              bedCode,
+              roomId: r.id,
+              propertyId: prop.id,
+              propertyName: prop.name,
+              roomNumber: r.roomNumber,
+              floor: r.floor,
+              sharingType: r.sharingType,
+              status: matchedTenant ? 'Occupied' : 'Available',
+              monthlyRent: matchedTenant?.monthlyRent || perBedRent,
+              deposit: (matchedTenant?.monthlyRent || perBedRent) * 2,
+              tenantId: matchedTenant?.id,
+              tenantName: matchedTenant?.name,
+              tenantPhone: matchedTenant?.phone,
+              ac: true,
+              attachedBath: true,
+              foodIncluded: Boolean(matchedTenant?.hasFood),
+              wifiIncluded: true,
+              laundryIncluded: true
+            });
+          }
+        });
       } else {
         // Synthesize fallback room/bed inventory ONLY for this property
         const propTenants = tenants.filter(t => t.propertyId === prop.id && t.status !== 'Moved Out');
