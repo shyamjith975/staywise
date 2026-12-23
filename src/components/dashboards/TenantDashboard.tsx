@@ -2240,20 +2240,33 @@ export default function TenantDashboard() {
     ? (Number(pendingInvoice.totalAmount) || (effectiveBaseRent + effectiveMaintenance))
     : (effectiveBaseRent + effectiveMaintenance);
 
-  const dbTenancyType = (
+  const dbTenancyType = String(
     currentTenant?.tenancyType ||
     userConnection?.tenancyType ||
     activeTenancyType ||
     (tenantProperty?.type?.toLowerCase().includes('pg') || tenantProperty?.type?.toLowerCase().includes('co-living') || tenantProperty?.type?.toLowerCase().includes('hostel') ? 'PG' :
-     tenantProperty?.type?.toLowerCase().includes('commercial') || tenantProperty?.type?.toLowerCase().includes('office') || tenantProperty?.type?.toLowerCase().includes('shop') ? 'Commercial' : 'Residential')
+     tenantProperty?.type?.toLowerCase().includes('commercial') || tenantProperty?.type?.toLowerCase().includes('office') || tenantProperty?.type?.toLowerCase().includes('shop') || tenantProperty?.type?.toLowerCase().includes('warehouse') || tenantProperty?.type?.toLowerCase().includes('industrial') || tenantProperty?.type?.toLowerCase().includes('godown') || tenantProperty?.type?.toLowerCase().includes('retail') || tenantProperty?.type?.toLowerCase().includes('factory') ? 'Commercial' : 'Residential')
   );
 
-  const normalizedCategory: 'PG' | 'Commercial' | 'Residential' = 
-    dbTenancyType.toUpperCase().includes('PG') || dbTenancyType.toUpperCase().includes('HOSTEL') || dbTenancyType.toUpperCase().includes('CO-LIVING')
+  const upperDbTenancy = dbTenancyType.toUpperCase();
+  const normalizedCategory: 'PG' | 'Commercial' | 'Residential' =
+    upperDbTenancy.includes('PG') || upperDbTenancy.includes('HOSTEL') || upperDbTenancy.includes('CO-LIVING') || upperDbTenancy.includes('COLIVING')
       ? 'PG'
-      : dbTenancyType.toUpperCase().includes('COMMERCIAL') || dbTenancyType.toUpperCase().includes('OFFICE') || dbTenancyType.toUpperCase().includes('SHOP')
+      : upperDbTenancy.includes('COMMERCIAL') ||
+        upperDbTenancy.includes('OFFICE') ||
+        upperDbTenancy.includes('SHOP') ||
+        upperDbTenancy.includes('WAREHOUSE') ||
+        upperDbTenancy.includes('INDUSTRIAL') ||
+        upperDbTenancy.includes('GODOWN') ||
+        upperDbTenancy.includes('RETAIL') ||
+        upperDbTenancy.includes('FACTORY')
         ? 'Commercial'
         : 'Residential';
+
+  const isCommercialOrWarehouse = normalizedCategory === 'Commercial';
+  const peerSingular = isCommercialOrWarehouse ? 'Partner' : 'Roommate';
+  const peerPlural = isCommercialOrWarehouse ? 'Partners' : 'Roommates';
+  const isWarehouseTenancy = upperDbTenancy.includes('WAREHOUSE') || upperDbTenancy.includes('GODOWN') || upperDbTenancy.includes('INDUSTRIAL');
 
   const categoryDetails = {
     PG: {
@@ -2262,7 +2275,7 @@ export default function TenantDashboard() {
       icon: <BedDouble className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
     },
     Commercial: {
-      label: 'Commercial Space',
+      label: isWarehouseTenancy ? 'Warehouse / Industrial' : 'Commercial Space',
       badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
       icon: <Building2 className="h-3.5 w-3.5 text-teal-600 shrink-0" />
     },
@@ -2649,19 +2662,23 @@ export default function TenantDashboard() {
         {/* Left Span 8: Roommates Split + Documents */}
         <div className="lg:col-span-8 space-y-6">
           
-          {/* Roommates & Split Rent Card */}
+          {/* Roommates / Partners & Split Rent Card */}
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-3 gap-2">
               <div>
                 <h3 className="text-base font-extrabold text-[#171717]">
-                  {normalizedCategory === 'PG' ? 'Room / Bed Allocation' : 'Roommates & Split Rent'}
+                  {normalizedCategory === 'PG' ? 'Room / Bed Allocation' : `${peerPlural} & Split Rent`}
                 </h3>
                 <p className="text-xs text-[#666666]">
                   {normalizedCategory === 'PG'
                     ? 'PG bed-space assignments are managed directly by your property owner'
-                    : roommates.length > 0
-                    ? 'Split unit rent & utilities with verified flatmates'
-                    : 'Add co-tenants or flatmates to split monthly rent & utility bills'}
+                    : isCommercialOrWarehouse
+                    ? (roommates.length > 0
+                        ? 'Split suite/bay rent & utilities with verified business partners'
+                        : 'Add business partners or co-lessees to split monthly rent & charges')
+                    : (roommates.length > 0
+                        ? 'Split unit rent & utilities with verified flatmates'
+                        : 'Add co-tenants or flatmates to split monthly rent & utility bills')}
                 </p>
               </div>
               {normalizedCategory === 'PG' ? (
@@ -2676,10 +2693,10 @@ export default function TenantDashboard() {
                     setIsAddRoommateModalOpen(true);
                   }}
                   className="px-3 sm:px-3.5 py-1.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer shrink-0"
-                  title="Add Roommate"
+                  title={`Add ${peerSingular}`}
                 >
                   <UserPlus className="h-3.5 w-3.5 text-[#a31c1b] shrink-0" />
-                  <span className="hidden sm:inline">Add Roommate</span>
+                  <span className="hidden sm:inline">Add {peerSingular}</span>
                   <span className="sm:hidden text-[11px]">+ Add</span>
                 </button>
               )}
@@ -2706,7 +2723,7 @@ export default function TenantDashboard() {
                   <div className="p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2 text-[11px]">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="font-black text-[#171717]">
-                        Original Unit Totals ({totalPeers} Roommates • Equal Split)
+                        Original Unit Totals ({totalPeers} {peerPlural} • Equal Split)
                       </span>
                       {displayGroupId && (
                         <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
@@ -2759,7 +2776,7 @@ export default function TenantDashboard() {
                         <div className="font-black">✓ Staywise Escrow Receipt: {lastDepositReceipt.escrowTxnRef}</div>
                         <div>
                           ₹{lastDepositReceipt.amount.toLocaleString('en-IN')} routed to{' '}
-                          <b>{lastDepositReceipt.recipientType === 'PRIMARY_ROOMMATE' ? 'Primary Roommate' : 'Property Owner'} {lastDepositReceipt.recipientName}</b>{' '}
+                          <b>{lastDepositReceipt.recipientType === 'PRIMARY_ROOMMATE' ? `Primary ${peerSingular}` : 'Property Owner'} {lastDepositReceipt.recipientName}</b>{' '}
                           ({lastDepositReceipt.destinationMasked})
                         </div>
                       </div>
@@ -2777,12 +2794,12 @@ export default function TenantDashboard() {
                 <div className="p-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
                   <Users className="h-7 w-7 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
                   <p className="text-xs font-bold text-[#546E7A]">
-                    {normalizedCategory === 'PG' ? 'Individual Bed-Space Tenancy' : 'No roommates registered'}
+                    {normalizedCategory === 'PG' ? 'Individual Bed-Space Tenancy' : `No ${peerPlural.toLowerCase()} registered`}
                   </p>
                   <p className="text-[11px] text-[#78909C] mt-0.5">
                     {normalizedCategory === 'PG'
                       ? 'Adding roommates is disabled for PG / bed-space bookings. Contact your property owner for bed or room changes.'
-                      : 'Click "Add Roommate" above to split rent payments seamlessly via WhatsApp UPI links.'}
+                      : `Click "Add ${peerSingular}" above to split rent payments seamlessly via WhatsApp UPI links.`}
                   </p>
                 </div>
               ) : (
@@ -2848,7 +2865,7 @@ export default function TenantDashboard() {
                             <span className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded-full">
                               {rm.depositReimburseStatus === 'OWNER_REFUNDED_PENDING_ROOMMATE'
                                 ? `Owner Refunded Full Deposit — Return ₹${(rm.depositShare || 0).toLocaleString('en-IN')}`
-                                : `Roommate Exiting — Refund Share ₹${(rm.depositShare || 0).toLocaleString('en-IN')}`}
+                                : `${peerSingular} Exiting — Refund Share ₹${(rm.depositShare || 0).toLocaleString('en-IN')}`}
                             </span>
                             <button
                               type="button"
@@ -3538,7 +3555,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
           <div className="w-full max-w-md bg-white rounded-2xl border border-[#D2DDD7] p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
               <div>
-                <h3 className="font-extrabold text-base text-[#171717]">Add Roommate</h3>
+                <h3 className="font-extrabold text-base text-[#171717]">Add {peerSingular}</h3>
                 <p className="text-[11px] text-[#546E7A]">Saves to unit database &amp; generates account + eKYC invite link</p>
               </div>
               <button
@@ -3568,7 +3585,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     <span>{roommateInviteResult.name} saved to database!</span>
                   </div>
                   <p className="text-[11px]">
-                    Send this link to your roommate so they can set their password, connect to the unit, and complete Aadhaar/PAN eKYC.
+                    Send this link to your {peerSingular.toLowerCase()} so they can set their password, connect to the unit, and complete Aadhaar/PAN eKYC.
                   </p>
                 </div>
                 <input
@@ -3732,10 +3749,10 @@ Official copy registered in the Staywise Tenancy Portal.`;
                       <div className="mt-2 space-y-2">
                         {unitAdv > 0 && (
                           <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-[10px]">
-                            <div className="font-black text-amber-950">Payment Routing (Default: Pay Roommate)</div>
+                            <div className="font-black text-amber-950">Payment Routing (Default: Pay {peerSingular})</div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                               <div className="p-2 rounded-lg bg-[#06110c] text-white font-bold flex items-center justify-between gap-1">
-                                <span>✓ Pay to Primary Roommate</span>
+                                <span>✓ Pay to Primary {peerSingular}</span>
                                 <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Default</span>
                               </div>
                               <div className="p-2 rounded-lg bg-slate-100 text-slate-400 border border-slate-200 font-semibold flex items-center justify-between gap-1 opacity-75 cursor-not-allowed">
@@ -3751,7 +3768,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                                 className="mt-0.5 accent-[#06110c] cursor-pointer"
                               />
                               <span className="text-amber-950 leading-snug">
-                                <b>Request equal advance share (₹{eachAdv.toLocaleString('en-IN')})</b> from roommate
+                                <b>Request equal advance share (₹{eachAdv.toLocaleString('en-IN')})</b> from {peerSingular.toLowerCase()}
                                 {currentTenant?.depositStatus === 'PAID'
                                   ? ` (since you already paid ₹${unitAdv.toLocaleString('en-IN')}, they reimburse ₹${eachAdv.toLocaleString('en-IN')} to you).`
                                   : ` (of ₹${unitAdv.toLocaleString('en-IN')} total deposit).`}
@@ -3761,7 +3778,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                         )}
                         <div className="p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[10px] space-y-1">
                           <div className="font-black text-[#171717]">
-                            Equal Split Across {totalPeersAfter} Roommates
+                            Equal Split Across {totalPeersAfter} {peerPlural}
                           </div>
                           <div className="flex flex-wrap justify-between gap-1 font-bold text-[#171717]">
                             <span>Each Monthly Rent + Maint.:</span>
@@ -3777,7 +3794,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                             </div>
                           )}
                           <p className="text-[9px] text-[#546E7A] pt-0.5">
-                            Original unit total: ₹{unitRent.toLocaleString('en-IN')} rent{unitMaint > 0 ? ` + ₹${unitMaint.toLocaleString('en-IN')} maint.` : ''} • Split applies after roommate verifies &amp; accepts.
+                            Original unit total: ₹{unitRent.toLocaleString('en-IN')} rent{unitMaint > 0 ? ` + ₹${unitMaint.toLocaleString('en-IN')} maint.` : ''} • Split applies after {peerSingular.toLowerCase()} verifies &amp; accepts.
                           </p>
                         </div>
                       </div>
@@ -3789,7 +3806,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                   disabled={roommateSaving}
                   className="w-full py-2.5 rounded-full bg-[#06110c] text-white font-bold text-xs hover:bg-[#171717] disabled:opacity-50 transition cursor-pointer"
                 >
-                  {roommateSaving ? 'Sending Invite...' : 'Send Roommate Invite for Confirmation'}
+                  {roommateSaving ? 'Sending Invite...' : `Send ${peerSingular} Invite for Confirmation`}
                 </button>
               </form>
             )}
@@ -4123,7 +4140,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     }`}
                   >
                     <div className="text-[11px] font-black flex items-center justify-between gap-1">
-                      <span>Primary Roommate</span>
+                      <span>Primary {peerSingular}</span>
                       {depositRoutingOptions?.recommendedRecipient === 'PRIMARY_ROOMMATE' && (
                         <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
                           Rec
@@ -4167,7 +4184,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
 
               {depositRoutingOptions?.ownerDepositAlreadyHeld && depositRecipientType === 'OWNER_ESCROW' && rmOpt && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[10px] font-semibold">
-                  Note: {rmOpt.recipientName} already paid the full original deposit (₹{depositRoutingOptions.originalUnitDeposit.toLocaleString('en-IN')}) to the owner. Selecting <b>Primary Roommate</b> avoids double-charging the owner.
+                  Note: {rmOpt.recipientName} already paid the full original deposit (₹{depositRoutingOptions.originalUnitDeposit.toLocaleString('en-IN')}) to the owner. Selecting <b>Primary {peerSingular}</b> avoids double-charging the owner.
                 </div>
               )}
 
