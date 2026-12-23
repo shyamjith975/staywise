@@ -26,7 +26,9 @@ import {
   UserMinus,
   X,
   Fingerprint,
-  AlertTriangle
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 
 export default function TenantsDirectory() {
@@ -49,6 +51,8 @@ export default function TenantsDirectory() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<'ACTIVE' | 'PAST' | 'ALL'>('ACTIVE');
+  const [tenantViewMode, setTenantViewMode] = useState<'ROOMS' | 'FLAT'>('ROOMS');
+  const [expandedRoomKeys, setExpandedRoomKeys] = useState<Record<string, boolean>>({});
   const [selectedTenantForDetails, setSelectedTenantForDetails] = useState<Tenant | null>(null);
   const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
   const [disconnectReason, setDisconnectReason] = useState('Tenure completed / Move out requested');
@@ -128,7 +132,93 @@ export default function TenantsDirectory() {
     return true;
   });
 
-  const totalDeposits = activeTenantsList.reduce((acc, t) => acc + (t.depositPaid || 0), 0);
+  // Group tenants by room/unit (cross-checked by roommateGroupId or propertyId + unitNumber)
+  const roomGroups = React.useMemo(() => {
+    const map = new Map<string, {
+      key: string;
+      roommateGroupId?: string;
+      propertyId: string;
+      propertyName: string;
+      unitNumber: string;
+      tenancyType: string;
+      members: Tenant[];
+    }>();
+
+    filteredTenants.forEach(t => {
+      const unitKey = `${t.propertyId}::${String(t.unitNumber || '').trim().toLowerCase()}`;
+      const existing = map.get(unitKey);
+      if (existing) {
+        existing.members.push(t);
+        if (!existing.roommateGroupId && t.roommateGroupId) {
+          existing.roommateGroupId = t.roommateGroupId;
+        }
+      } else {
+        map.set(unitKey, {
+          key: unitKey,
+          roommateGroupId: t.roommateGroupId,
+          propertyId: t.propertyId,
+          propertyName: t.propertyName,
+          unitNumber: t.unitNumber,
+          tenancyType: t.tenancyType || 'Residential',
+          members: [t]
+        });
+      }
+    });
+
+    return Array.from(map.values()).map(g => {
+      const activeMembers = g.members.filter(m => m.status !== 'Moved Out');
+      const groupMembers = activeMembers.length > 0 ? activeMembers : g.members;
+      const isShared = groupMembers.length > 1;
+      const resolvedGroupId = g.roommateGroupId || (
+        isShared
+          ? `RMG-${String(g.propertyId || '').slice(-6).toUpperCase()}-${String(g.unitNumber || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`
+          : undefined
+      );
+      const propObj = properties.find(p => p.id === g.propertyId);
+      const unitMaintenance = Number(propObj?.maintenanceFee || 0);
+      const totalRoomRent = groupMembers.find(m => Number(m.originalUnitRent) > 0)?.originalUnitRent
+        || groupMembers.reduce((s, m) => s + (Number(m.monthlyRent) || 0), 0);
+      const expectedRoomDeposit = groupMembers.find(m => Number(m.originalUnitDeposit) > 0)?.originalUnitDeposit
+        || Math.max(...groupMembers.map(m => Number(m.depositPaid) || 0), 0);
+
+      // Direct owner deposit payments ONLY (never double-count roommate-to-roommate reimbursements!)
+      const directOwnerPayers = groupMembers.filter(m => !m.depositReimburseToTenantId && m.depositStatus === 'PAID' && (Number(m.depositPaid) || 0) > 0);
+      const directUnpaid = groupMembers.filter(m => !m.depositReimburseToTenantId && m.depositStatus !== 'PAID' && (Number(m.depositPaid) || 0) > 0);
+      const totalPaidToOwner = directOwnerPayers.reduce((s, m) => s + (Number(m.depositPaid) || 0), 0);
+      const fullPaidByOneTenant = directOwnerPayers.find(m => expectedRoomDeposit > 0 && Number(m.depositPaid) >= expectedRoomDeposit) || null;
+      const isFullyPaid = expectedRoomDeposit > 0 && totalPaidToOwner >= expectedRoomDeposit;
+      const isPartiallyPaid = !isFullyPaid && totalPaidToOwner > 0;
+      const hasRefunded = groupMembers.some(m => m.depositStatus === 'REFUNDED') && totalPaidToOwner === 0;
+      const avgReliability = groupMembers.length > 0
+        ? Math.round(groupMembers.reduce((s, m) => s + (m.reliabilityScore || 90), 0) / groupMembers.length)
+        : 0;
+      const firstLease = groupMembers[0];
+
+      return {
+        ...g,
+        isShared,
+        resolvedGroupId,
+        unitMaintenance,
+        totalRoomRent,
+        expectedRoomDeposit,
+        totalPaidToOwner,
+        directOwnerPayers,
+        directUnpaid,
+        fullPaidByOneTenant,
+        isFullyPaid,
+        isPartiallyPaid,
+        hasRefunded,
+        avgReliability,
+        leaseStart: firstLease?.leaseStart || '',
+        leaseEnd: firstLease?.leaseEnd || ''
+      };
+    });
+  }, [filteredTenants, properties]);
+
+  // Count actual deposits held by owner (never double-count roommate-to-roommate advance reimbursements)
+  const totalDeposits = activeTenantsList
+    .filter(t => !t.depositReimburseToTenantId)
+    .reduce((acc, t) => acc + (t.depositPaid || 0), 0);
   const avgScore = activeTenantsList.length > 0
     ? Math.round(activeTenantsList.reduce((acc, t) => acc + (t.reliabilityScore || 90), 0) / activeTenantsList.length)
     : 0;
@@ -523,9 +613,284 @@ export default function TenantsDirectory() {
             All ({scopedTenants.length})
           </button>
         </div>
+
+        {/* View Toggle: Room Groups (default) vs Flat Resident List */}
+        <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setTenantViewMode('ROOMS')}
+            className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
+              tenantViewMode === 'ROOMS' ? 'bg-[#06110c] text-white shadow-xs' : 'text-[#666666] hover:text-[#171717]'
+            }`}
+          >
+            Room Groups ({roomGroups.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTenantViewMode('FLAT')}
+            className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
+              tenantViewMode === 'FLAT' ? 'bg-[#06110c] text-white shadow-xs' : 'text-[#666666] hover:text-[#171717]'
+            }`}
+          >
+            All Tenants
+          </button>
+        </div>
       </div>
 
-      {/* Tenants Table Card */}
+      {/* Room Groups Accordion View (Click a room to view all tenants inside) */}
+      {tenantViewMode === 'ROOMS' && (
+        <div className="space-y-3">
+          {roomGroups.length === 0 ? (
+            <div className="organic-card py-12 text-center">
+              <Users2 className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
+              <p className="text-xs font-bold text-[#666666]">No rooms or tenants found</p>
+              <p className="text-[11px] text-[#999999] mt-0.5">
+                {activeRole === 'owner'
+                  ? 'Click "Onboard Existing Tenant" above to add residents to your rooms.'
+                  : 'No tenant lease records matching your profile.'}
+              </p>
+            </div>
+          ) : (
+            roomGroups.map(group => {
+              const isExpanded = Boolean(expandedRoomKeys[group.key]);
+              const toggleRoom = () => setExpandedRoomKeys(prev => ({ ...prev, [group.key]: !prev[group.key] }));
+
+              return (
+                <div key={group.key} className="organic-card overflow-hidden border border-[#D2DDD7]">
+                  {/* Clickable Room Summary Header */}
+                  <button
+                    type="button"
+                    onClick={toggleRoom}
+                    className="w-full p-4 sm:p-5 bg-white hover:bg-[#F7F8F6] transition text-left flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div className="h-10 w-10 rounded-2xl bg-[#06110c] text-white flex items-center justify-center shrink-0">
+                        {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-black text-sm text-[#171717]">
+                            Unit {group.unitNumber}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] border border-[#D2DDD7]">
+                            {group.propertyName} • {group.tenancyType}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            {group.members.length} {group.members.length === 1 ? 'Tenant' : 'Roommates'}
+                          </span>
+                          {group.resolvedGroupId && (
+                            <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                              ID: {group.resolvedGroupId}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#666666] flex flex-wrap items-center gap-2">
+                          <span>Lease: {group.leaseStart} → {group.leaseEnd}</span>
+                          <span>•</span>
+                          <span>Click to {isExpanded ? 'hide' : 'view'} {group.members.length === 1 ? 'tenant details' : `all ${group.members.length} roommates`}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs shrink-0 pl-13 lg:pl-0">
+                      <div className="text-left lg:text-right">
+                        <div className="text-[10px] text-[#666666] font-semibold">Room Monthly Rent</div>
+                        <div className="font-black text-[#171717] font-tabular">
+                          ₹{(group.totalRoomRent + group.unitMaintenance).toLocaleString('en-IN')}/mo
+                        </div>
+                        {group.unitMaintenance > 0 && (
+                          <div className="text-[10px] text-emerald-700 font-semibold">
+                            ₹{group.totalRoomRent.toLocaleString('en-IN')} + ₹{group.unitMaintenance.toLocaleString('en-IN')} maint.
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="text-left lg:text-right">
+                        <div className="text-[10px] text-[#666666] font-semibold">Room Deposit</div>
+                        <div className="font-black text-[#171717] font-tabular">
+                          ₹{group.expectedRoomDeposit.toLocaleString('en-IN')}
+                        </div>
+                        <div className={`text-[10px] font-bold ${
+                          group.isFullyPaid
+                            ? 'text-emerald-700'
+                            : group.isPartiallyPaid
+                            ? 'text-amber-700'
+                            : group.hasRefunded
+                            ? 'text-indigo-700'
+                            : group.expectedRoomDeposit > 0
+                            ? 'text-rose-700'
+                            : 'text-[#666666]'
+                        }`}>
+                          {group.isFullyPaid
+                            ? `✓ Deposit Fully Paid${group.fullPaidByOneTenant ? ` (${group.fullPaidByOneTenant.name})` : ''}`
+                            : group.isPartiallyPaid
+                            ? `Paid ₹${group.totalPaidToOwner.toLocaleString('en-IN')} • ${group.directOwnerPayers.length} Paid, ${group.directUnpaid.length} Pending`
+                            : group.hasRefunded
+                            ? 'Deposit Refunded ↩'
+                            : group.expectedRoomDeposit > 0
+                            ? 'Deposit Pending'
+                            : 'No Deposit'}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Expanded Roommates / Tenants List */}
+                  {isExpanded && (
+                    <div className="border-t border-[#D2DDD7] bg-[#F7F8F6]/60">
+                      {group.fullPaidByOneTenant && group.isShared && (
+                        <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 text-[11px] font-semibold text-emerald-900">
+                          ✓ Full room deposit (₹{group.expectedRoomDeposit.toLocaleString('en-IN')}) was received from <b>{group.fullPaidByOneTenant.name}</b>. Any deposit share for roommates who joined later is handled directly between roommates.
+                        </div>
+                      )}
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-[#E8F0EC]/80 text-[#666666] border-b border-[#D2DDD7] text-[10px] font-bold uppercase tracking-wider">
+                            <tr>
+                              <th className="py-2.5 px-4">Tenant</th>
+                              <th className="py-2.5 px-4">Rent Share</th>
+                              <th className="py-2.5 px-4">Deposit Status</th>
+                              <th className="py-2.5 px-4">Reliability</th>
+                              <th className="py-2.5 px-4 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E0E0E0] bg-white">
+                            {group.members.map(t => {
+                              const mySharePct = t.rentSharePercentage || Math.round(100 / Math.max(1, group.members.length));
+                              const myMaintShare = group.isShared ? Math.round(group.unitMaintenance / group.members.length) : group.unitMaintenance;
+                              const isLaterJoinerWithFullPaid = Boolean(
+                                group.fullPaidByOneTenant && t.id !== group.fullPaidByOneTenant.id
+                              );
+
+                              return (
+                                <tr key={t.id} className="hover:bg-[#F7F8F6] transition">
+                                  <td className="py-3 px-4">
+                                    <div className="flex items-center gap-2.5">
+                                      <div
+                                        onClick={() => setSelectedTenantForDetails(t)}
+                                        className="h-8 w-8 rounded-full bg-[#E8F0EC] text-[#171717] font-black text-[11px] flex items-center justify-center border border-[#171717]/15 shrink-0 cursor-pointer"
+                                      >
+                                        {t.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                                      </div>
+                                      <div>
+                                        <div
+                                          onClick={() => setSelectedTenantForDetails(t)}
+                                          className="font-extrabold text-[#171717] hover:underline flex flex-wrap items-center gap-1.5 cursor-pointer"
+                                        >
+                                          <span>{t.name}</span>
+                                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                          {t.status === 'Pending' && (
+                                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                                              Pending Confirm
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[11px] text-[#666666]">{t.phone}</div>
+                                      </div>
+                                    </div>
+                                  </td>
+
+                                  <td className="py-3 px-4 font-tabular">
+                                    <div className="font-black text-[#171717]">
+                                      ₹{(t.monthlyRent + myMaintShare).toLocaleString('en-IN')}/mo
+                                    </div>
+                                    {myMaintShare > 0 && (
+                                      <div className="text-[10px] text-emerald-700 font-semibold">
+                                        ₹{t.monthlyRent.toLocaleString('en-IN')} + ₹{myMaintShare.toLocaleString('en-IN')} maint.
+                                      </div>
+                                    )}
+                                    <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold inline-block mt-0.5">
+                                      {group.isShared ? `${mySharePct}% Split` : 'Autopay 5th'}
+                                    </span>
+                                  </td>
+
+                                  <td className="py-3 px-4 font-tabular">
+                                    {isLaterJoinerWithFullPaid ? (
+                                      <div className="text-[11px]">
+                                        <span className="font-bold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full inline-block">
+                                          Between Roommates
+                                        </span>
+                                        <div className="text-[10px] text-[#666666] mt-0.5">
+                                          Full deposit already paid by {group.fullPaidByOneTenant!.name}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <div className="font-bold text-[#171717]">
+                                          ₹{(t.depositPaid || 0).toLocaleString('en-IN')}
+                                        </div>
+                                        <div className={`text-[10px] font-bold ${
+                                          t.depositStatus === 'PAID'
+                                            ? 'text-emerald-700'
+                                            : t.depositStatus === 'REFUNDED'
+                                            ? 'text-indigo-700'
+                                            : (t.depositPaid || 0) > 0
+                                            ? 'text-rose-700'
+                                            : 'text-[#666666]'
+                                        }`}>
+                                          {t.depositStatus === 'PAID'
+                                            ? (group.fullPaidByOneTenant?.id === t.id && group.isShared ? 'Paid Full Room Deposit ✓' : 'Paid ✓')
+                                            : t.depositStatus === 'REFUNDED'
+                                            ? 'Refunded ↩'
+                                            : (t.depositPaid || 0) > 0
+                                            ? 'Pending'
+                                            : 'No Deposit'}
+                                        </div>
+                                      </>
+                                    )}
+                                  </td>
+
+                                  <td className="py-3 px-4">
+                                    <div className="font-black text-emerald-700">{t.reliabilityScore || 100} / 100</div>
+                                  </td>
+
+                                  <td className="py-3 px-4 text-right">
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button
+                                        onClick={() => setSelectedTenantForDetails(t)}
+                                        className="p-2 rounded-full bg-[#E8F0EC] hover:bg-[#06110c] hover:text-white text-[#171717] transition cursor-pointer"
+                                        title="View Resident Profile & KYC"
+                                      >
+                                        <Eye className="h-3.5 w-3.5" />
+                                      </button>
+                                      {t.status !== 'Moved Out' && (
+                                        <button
+                                          onClick={() => {
+                                            setSelectedTenantForDetails(t);
+                                            setIsDisconnectConfirmOpen(true);
+                                          }}
+                                          className="p-2 rounded-full bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
+                                          title="Move-Out & Settle Deposit"
+                                        >
+                                          <UserMinus className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                      <button
+                                        onClick={() => handleWhatsAppReminder(t.name, t.phone)}
+                                        className="p-2 rounded-full bg-[#E8F0EC] hover:bg-emerald-600 hover:text-white text-[#171717] transition cursor-pointer"
+                                        title="Send WhatsApp Reminder"
+                                      >
+                                        <Phone className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Tenants Table Card (shown in Flat List mode) */}
+      {tenantViewMode === 'FLAT' && (
       <div className="organic-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -799,6 +1164,7 @@ This agreement is legally binding and digitally registered in the Staywise Escro
           </table>
         </div>
       </div>
+      )}
 
       {/* Comprehensive Tenant Details & Digital KYC Modal */}
       {selectedTenantForDetails && (
