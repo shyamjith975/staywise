@@ -347,7 +347,7 @@ export async function GET(req: NextRequest) {
         pgRooms: userPgRooms,
         pgMeals: userPgRooms.length > 0 ? allPgMeals : [],
         commercialUnits: userCommercialUnits,
-        camExpenses: userCommercialUnits.length > 0 ? allCamExpenses : [],
+        camExpenses: isDemoOwner ? allCamExpenses : [],
         commercialVisitors: userCommercialUnits.length > 0 ? allCommercialVisitors : [],
         estateAssets: userEstateAssets,
         staff: userStaff,

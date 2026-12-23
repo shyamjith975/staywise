@@ -328,8 +328,10 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
   const ownerTickets = tickets.filter(t => userPropIds.has(t.propertyId));
   const ownerBills = electricityBills.filter(b => userPropIds.has(b.propertyId));
   const ownerCustomExpenses = propertyExpenses.filter(e => userPropIds.has(e.propertyId));
+  // Never add global demo cam_expenses (unscoped seed rows) to real owners' actual expenses
+  const scopedCamExpenses = isDemoAccount ? camExpenses : [];
   const commPropCount = userProperties.filter(p => isCommercialPropertyType(p.type)).length;
-  const totalCamMonthly = commPropCount > 0 ? camExpenses.reduce((sum, c) => sum + Number(c.monthlyCost || 0), 0) : 0;
+  const totalCamMonthly = commPropCount > 0 ? scopedCamExpenses.reduce((sum, c) => sum + Number(c.monthlyCost || 0), 0) : 0;
   const camSharePerCommProp = commPropCount > 0 ? Math.round(totalCamMonthly / commPropCount) : 0;
 
   const propertyPerformances = userProperties.length > 0 
@@ -547,7 +549,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             ₹{totalExpensesActual.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            Tickets + Electricity + CAM from DB
+            {totalCamMonthly > 0 ? 'Logged + Tickets + Electricity + CAM' : 'Logged Expenses + Tickets + Electricity'}
           </span>
         </div>
 
@@ -650,7 +652,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             <h3 className="text-base font-extrabold text-[#171717]">Where Your Expenses Go</h3>
             <p className="text-xs text-[#546E7A]">
               {totalExpensesActual > 0
-                ? `₹${totalExpensesActual.toLocaleString('en-IN')} total recorded across tickets, electricity & CAM`
+                ? `₹${totalExpensesActual.toLocaleString('en-IN')} total recorded across your actual database entries`
                 : 'No expenses logged in your database yet'}
             </p>
           </div>
@@ -767,7 +769,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                 </tbody>
               </table>
               <div className="px-4 py-2.5 bg-[#F7F8F6] border-t border-[#D2DDD7] text-[10px] text-[#546E7A]">
-                <b>How figures are calculated:</b> Collected &amp; Pending Rent are cross-checked with your database <span className="font-semibold">invoices</span>. Expenses sum real <span className="font-semibold">Owner Maintenance</span>, <span className="font-semibold">Building/PG/Room Expenses</span>, <span className="font-semibold">Maintenance Tickets</span>, <span className="font-semibold">Electricity Bills</span>, and <span className="font-semibold">Commercial CAM</span> records (no flat 12% estimate). Return = estimated yearly net ÷ estimated value.
+                <b>How figures are calculated:</b> Collected &amp; Pending Rent are cross-checked with your database <span className="font-semibold">invoices</span>. Expenses sum only your actual <span className="font-semibold">Owner Maintenance</span>, <span className="font-semibold">Building/PG/Room Expenses</span>, <span className="font-semibold">Maintenance Tickets</span>, and <span className="font-semibold">Electricity Bills</span>{totalCamMonthly > 0 ? ' (+ demo CAM pool)' : ''} — zero estimates or other owners&apos; expenses. Return = estimated yearly net ÷ estimated value.
               </div>
             </div>
           )}
