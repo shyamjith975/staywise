@@ -4955,7 +4955,9 @@ class DatabaseEngine {
         dgBackupRatePerUnit: data.dgBackupRatePerUnit ?? existing?.dgBackupRatePerUnit ?? 24.0,
         meterReadingCycle: data.meterReadingCycle ?? existing?.meterReadingCycle ?? '1st to 5th of every month',
         commonAreaPowerRatio: data.commonAreaPowerRatio ?? existing?.commonAreaPowerRatio ?? 10,
-        preferences: data.preferences ?? existing?.preferences ?? {},
+        preferences: data.preferences
+          ? { ...(existing?.preferences || {}), ...data.preferences }
+          : (existing?.preferences ?? {}),
         registeredAddress: data.registeredAddress ?? existing?.registeredAddress ?? ''
       };
 

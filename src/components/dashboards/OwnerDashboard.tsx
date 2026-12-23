@@ -262,16 +262,11 @@ export default function OwnerDashboard() {
   const [heatmapFilter, setHeatmapFilter] = useState<'ALL' | 'HIGH_YIELD' | 'STABLE' | 'NEEDS_ATTENTION' | 'VACANT'>('ALL');
   const [confirmDeletePropId, setConfirmDeletePropId] = useState<string | null>(null);
 
-  // Bank Accounts State (Persisted & Scoped per user + synced with SQLite /api/settings)
-  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => {
-    if (typeof window !== 'undefined' && currentUser?.id) {
-      try {
-        const userScoped = localStorage.getItem(`staywise_owner_banks_${currentUser.id}`);
-        if (userScoped) return JSON.parse(userScoped);
-      } catch {}
-    }
-    return [];
-  });
+  // Bank Accounts State (SQLite /api/settings is authoritative source of truth)
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [bankSaving, setBankSaving] = useState(false);
+  const [bankError, setBankError] = useState<string | null>(null);
+  const [confirmDeleteBankId, setConfirmDeleteBankId] = useState<string | null>(null);
   const [ownerKycVerified, setOwnerKycVerified] = useState<boolean>(Boolean(currentUser?.ekycVerified));
   const [isOwnerKycModalOpen, setIsOwnerKycModalOpen] = useState(false);
   const [ownerAadhaarInput, setOwnerAadhaarInput] = useState('');
@@ -283,30 +278,113 @@ export default function OwnerDashboard() {
     if (currentUser?.ekycVerified) setOwnerKycVerified(true);
   }, [currentUser?.ekycVerified]);
 
-  // Sync saved bank account from SQLite /api/settings
+  // Sync saved bank accounts from SQLite /api/settings (always authoritative across refreshes)
+  const persistOwnerBanksToDb = async (
+    nextList: BankAccount[],
+    primaryRawAccount?: { bankName: string; bankAccount: string; ifsc: string; holderName: string } | null
+  ): Promise<boolean> => {
+    if (!currentUser?.id) return false;
+    setBankSaving(true);
+    setBankError(null);
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+          : null;
+      const nextPrimary = nextList.find(b => b.isPrimary) || nextList[0] || null;
+      const bodyPayload: Record<string, any> = {
+        userId: currentUser.id,
+        preferences: {
+          ownerBankAccounts: nextList
+        }
+      };
+      if (nextList.length === 0) {
+        bodyPayload.bankName = '';
+        bodyPayload.bankAccount = '';
+        bodyPayload.ifsc = '';
+      } else if (primaryRawAccount) {
+        bodyPayload.ownerName = primaryRawAccount.holderName || currentUser.name || 'Property Owner';
+        bodyPayload.bankName = primaryRawAccount.bankName;
+        bodyPayload.bankAccount = primaryRawAccount.bankAccount;
+        bodyPayload.ifsc = primaryRawAccount.ifsc.toUpperCase();
+      } else if (nextPrimary) {
+        bodyPayload.bankName = nextPrimary.bankName;
+        bodyPayload.ifsc = nextPrimary.ifsc;
+        bodyPayload.ownerName = nextPrimary.holderName || currentUser.name || 'Property Owner';
+      }
+
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify(bodyPayload)
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setBankError(json?.error || 'Could not save bank account to database.');
+        return false;
+      }
+      setBankAccounts(nextList);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(`staywise_owner_banks_${currentUser.id}`, JSON.stringify(nextList));
+        } catch {}
+      }
+      return true;
+    } catch {
+      setBankError('Network error saving bank account to database.');
+      return false;
+    } finally {
+      setBankSaving(false);
+    }
+  };
+
   useEffect(() => {
     if (!currentUser?.id) return;
-    fetch(`/api/settings?userId=${encodeURIComponent(currentUser.id)}`)
+    let cancelled = false;
+    fetch(`/api/settings?userId=${encodeURIComponent(currentUser.id)}`, { cache: 'no-store' })
       .then(r => r.json())
       .then(json => {
+        if (cancelled) return;
         const s = json?.data;
+        if (!s) return;
+        const storedList = s?.preferences?.ownerBankAccounts;
+        if (Array.isArray(storedList)) {
+          setBankAccounts(storedList);
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(`staywise_owner_banks_${currentUser.id}`, JSON.stringify(storedList));
+            } catch {}
+          }
+          return;
+        }
         if (s?.bankAccount && s?.ifsc) {
-          setBankAccounts(prev => {
-            if (prev.length > 0) return prev;
-            const synced: BankAccount = {
-              id: `bank-db-${currentUser.id}`,
-              bankName: s.bankName || 'Primary Bank Account',
-              accountNumber: `•••• •••• ${String(s.bankAccount).slice(-4)}`,
-              ifsc: String(s.ifsc).toUpperCase(),
-              holderName: s.ownerName || currentUser.name || 'Property Owner',
-              status: 'Verified',
-              isPrimary: true
-            };
-            return [synced];
-          });
+          const synced: BankAccount[] = [{
+            id: `bank-db-${currentUser.id}`,
+            bankName: s.bankName || 'Primary Bank Account',
+            accountNumber: `•••• •••• ${String(s.bankAccount).slice(-4)}`,
+            ifsc: String(s.ifsc).toUpperCase(),
+            holderName: s.ownerName || currentUser.name || 'Property Owner',
+            status: 'Verified',
+            isPrimary: true
+          }];
+          setBankAccounts(synced);
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(`staywise_owner_banks_${currentUser.id}`, JSON.stringify(synced));
+            } catch {}
+          }
+        } else {
+          setBankAccounts([]);
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [currentUser?.id, currentUser?.name]);
 
   // Listen for mandatory post-property-creation prompt
@@ -2156,6 +2234,12 @@ export default function OwnerDashboard() {
             )}
           </div>
 
+          {bankError && (
+            <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+              {bankError}
+            </div>
+          )}
+
           {bankAccounts.length === 0 ? (
             <div className="py-12 text-center bg-white rounded-2xl border border-dashed border-[#D2DDD7] p-8 space-y-3">
               <div className="h-12 w-12 rounded-full bg-[#E8F0EC] text-[#171717] flex items-center justify-center mx-auto">
@@ -2184,26 +2268,47 @@ export default function OwnerDashboard() {
                         <p className="text-xs text-[#666666] font-mono">{bank.accountNumber}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
                       <span className="px-2.5 py-0.5 rounded-full bg-[#06110c] text-white text-[10px] font-black border border-[#171717]/20">
                         {bank.status}
                       </span>
-                      <button
-                        onClick={() => {
-                          if (confirm(`Remove bank account ${bank.bankName} (${bank.accountNumber})?`)) {
-                            const updated = bankAccounts.filter(b => b.id !== bank.id);
-                            setBankAccounts(updated);
-                            if (typeof window !== 'undefined') {
-                              localStorage.setItem(`staywise_owner_banks_${currentUser?.id || 'demo'}`, JSON.stringify(updated));
-                            }
-                            addNotification('Bank Account Removed', `${bank.bankName} account removed successfully.`, 'SYSTEM');
-                          }
-                        }}
-                        className="p-1 rounded-full text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition cursor-pointer"
-                        title="Delete Bank Account"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {confirmDeleteBankId === bank.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={bankSaving}
+                            onClick={async () => {
+                              const remaining = bankAccounts
+                                .filter(b => b.id !== bank.id)
+                                .map((b, idx) => ({ ...b, isPrimary: b.isPrimary || idx === 0 }));
+                              const ok = await persistOwnerBanksToDb(remaining, null);
+                              if (ok) {
+                                setConfirmDeleteBankId(null);
+                                addNotification('Bank Account Removed', `${bank.bankName} account deleted from database.`, 'SYSTEM');
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {bankSaving ? '...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteBankId(null)}
+                            className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBankId(bank.id)}
+                          className="p-1 rounded-full text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition cursor-pointer"
+                          title="Delete Bank Account"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -2627,39 +2732,36 @@ Digitally stamped and compliant with Indian Tenancy Acts & Section 24.`
                 </button>
               </form>
             ) : (
-              <form onSubmit={e => {
+              <form onSubmit={async e => {
                 e.preventDefault();
                 if (bankOtp.trim().length < 6) {
                   setBankOtpError('Please enter a valid 6-digit Bank OTP.');
                   return;
                 }
+                const cleanAcct = newBank.accountNumber.trim();
+                const cleanIfsc = (newBank.ifsc || 'HDFC0001234').trim().toUpperCase();
+                const cleanHolder = (newBank.holderName || currentUser.name || 'Property Owner').trim();
                 const addedBank: BankAccount = {
                   id: `bank-${Date.now()}`,
                   bankName: newBank.bankName,
-                  accountNumber: `•••• •••• ${newBank.accountNumber.slice(-4) || '9911'}`,
-                  ifsc: (newBank.ifsc || 'HDFC0001234').toUpperCase(),
-                  holderName: newBank.holderName || currentUser.name || 'Property Owner',
+                  accountNumber: `•••• •••• ${cleanAcct.slice(-4) || '9911'}`,
+                  ifsc: cleanIfsc,
+                  holderName: cleanHolder,
                   status: 'Verified',
                   isPrimary: bankAccounts.length === 0
                 };
                 const updated = [...bankAccounts, addedBank];
-                setBankAccounts(updated);
-                if (typeof window !== 'undefined') {
-                  localStorage.setItem(`staywise_owner_banks_${currentUser?.id || 'demo'}`, JSON.stringify(updated));
+                const saved = await persistOwnerBanksToDb(
+                  updated,
+                  bankAccounts.length === 0
+                    ? { bankName: newBank.bankName, bankAccount: cleanAcct, ifsc: cleanIfsc, holderName: cleanHolder }
+                    : null
+                );
+                if (!saved) {
+                  setBankOtpError(bankError || 'Failed to save bank account to database. Please try again.');
+                  return;
                 }
-                // Persist bank account to SQLite /api/settings so SettingsView & compliance checks stay synced
-                fetch('/api/settings', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    userId: currentUser?.id,
-                    ownerName: newBank.holderName || currentUser?.name || 'Property Owner',
-                    bankName: newBank.bankName,
-                    bankAccount: newBank.accountNumber,
-                    ifsc: (newBank.ifsc || 'HDFC0001234').toUpperCase()
-                  })
-                }).catch(() => {});
-                addNotification('Bank Account Verified', `${newBank.bankName} account verified via penny-drop and Bank OTP.`, 'SYSTEM');
+                addNotification('Bank Account Saved', `${newBank.bankName} account verified and saved to database.`, 'SYSTEM');
                 setNewBank({
                   bankName: 'ICICI Bank',
                   accountNumber: '',

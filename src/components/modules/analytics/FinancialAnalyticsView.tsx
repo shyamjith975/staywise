@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
+import { isCommercialPropertyType } from '../../../lib/occupancy/calculator';
 import { 
   BarChart2, 
   TrendingUp, 
@@ -28,7 +29,10 @@ import { color } from '../../../lib/colors';
 export default function FinancialAnalyticsView() {
   const { 
     properties, 
-    invoices, 
+    invoices,
+    tickets,
+    camExpenses,
+    electricityBills,
     addNotification, 
     currentUser, 
     activeRole, 
@@ -288,23 +292,65 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
     ? properties
     : properties.filter(p => p.ownerId === currentUser?.id);
 
+  const userPropIds = new Set(userProperties.map(p => p.id));
+  const ownerInvoices = invoices.filter(i => userPropIds.has(i.propertyId));
+  const ownerTickets = tickets.filter(t => userPropIds.has(t.propertyId));
+  const ownerBills = electricityBills.filter(b => userPropIds.has(b.propertyId));
+  const commPropCount = userProperties.filter(p => isCommercialPropertyType(p.type)).length;
+  const totalCamMonthly = commPropCount > 0 ? camExpenses.reduce((sum, c) => sum + Number(c.monthlyCost || 0), 0) : 0;
+  const camSharePerCommProp = commPropCount > 0 ? Math.round(totalCamMonthly / commPropCount) : 0;
+
   const propertyPerformances = userProperties.length > 0 
     ? userProperties.map(p => {
-        const monthlyInflow = Number(p.expectedMonthlyRent || (p as any).monthlyRent || 0);
-        const monthlyOpex = Math.round(monthlyInflow * 0.12);
-        const monthlyNoi = Math.max(0, monthlyInflow - monthlyOpex);
-        const inflow = monthlyInflow * 12;
+        const expectedMonthly = Number(p.expectedMonthlyRent || (p as any).monthlyRent || 0);
+        const propInvs = ownerInvoices.filter(i => i.propertyId === p.id);
+        const invoicedCollected = propInvs
+          .filter(i => i.status === 'Paid')
+          .reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+        const invoicedPending = propInvs
+          .filter(i => i.status !== 'Paid')
+          .reduce((s, i) => s + Math.max(0, Number(i.totalAmount || 0) - Number(i.paidAmount || 0)), 0);
+        const collectedRent = Math.max(Number(p.collectedRent || 0), invoicedCollected);
+        const pendingRent = invoicedPending > 0
+          ? invoicedPending
+          : Math.max(0, expectedMonthly - collectedRent);
+        const unpaidInvoiceCount = propInvs.filter(i => i.status !== 'Paid').length;
+
+        // Real expenses from SQLite: maintenance tickets + electricity bills + commercial CAM
+        const propTickets = ownerTickets.filter(t => t.propertyId === p.id);
+        const ticketExpense = propTickets.reduce(
+          (s, t) => s + Number(t.actualCost !== undefined && t.actualCost !== null && t.actualCost > 0 ? t.actualCost : (t.estimatedCost || 0)),
+          0
+        );
+        const propBills = ownerBills.filter(b => b.propertyId === p.id);
+        const electricityExpense = propBills.reduce((s, b) => s + Number(b.totalAmount || 0), 0);
+        const camExpense = isCommercialPropertyType(p.type) ? camSharePerCommProp : 0;
+        const monthlyOpex = ticketExpense + electricityExpense + camExpense;
+
+        const monthlyNoi = collectedRent - monthlyOpex;
+        const inflow = expectedMonthly * 12;
         const opex = monthlyOpex * 12;
         const noi = monthlyNoi * 12;
+        const expensePct = expectedMonthly > 0 ? Math.round((monthlyOpex / expectedMonthly) * 100) : 0;
         const capitalVal = Number((p as any).propertyValue || (inflow * 12));
-        const yieldCalc = capitalVal > 0 ? ((noi / capitalVal) * 100).toFixed(1) + '%' : '0.0%';
+        const expectedAnnualNet = Math.max(0, expectedMonthly - monthlyOpex) * 12;
+        const yieldCalc = capitalVal > 0 ? ((expectedAnnualNet / capitalVal) * 100).toFixed(1) + '%' : '0.0%';
+
         return {
+          id: p.id,
           name: p.name,
           location: `${p.city || 'Bangalore'}, ${p.state || 'Karnataka'}`,
           units: `${p.totalUnits || (p.units ? p.units.length : 1)} ${(p.totalUnits || 1) === 1 ? 'Unit' : 'Units'}`,
-          monthlyInflow,
+          monthlyInflow: expectedMonthly,
+          collectedRent,
+          pendingRent,
+          unpaidInvoiceCount,
+          ticketExpense,
+          electricityExpense,
+          camExpense,
           monthlyOpex,
           monthlyNoi,
+          expensePct,
           inflow,
           opex,
           noi,
@@ -315,17 +361,32 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
     : [];
 
   const hasProperties = propertyPerformances.length > 0;
-  const totalAnnualNOI = hasProperties 
-    ? propertyPerformances.reduce((acc, p) => acc + p.noi, 0)
+  const totalExpectedMonthly = propertyPerformances.reduce((acc, p) => acc + p.monthlyInflow, 0);
+  const totalCollectedRent = propertyPerformances.reduce((acc, p) => acc + p.collectedRent, 0);
+  const totalPendingRent = propertyPerformances.reduce((acc, p) => acc + p.pendingRent, 0);
+  const totalUnpaidInvoices = ownerInvoices.filter(i => i.status !== 'Paid').length;
+  const totalTicketExpenses = propertyPerformances.reduce((acc, p) => acc + p.ticketExpense, 0);
+  const totalElectricityExpenses = propertyPerformances.reduce((acc, p) => acc + p.electricityExpense, 0);
+  const totalExpensesActual = totalTicketExpenses + totalElectricityExpenses + totalCamMonthly;
+  const totalMonthlyNetCash = totalCollectedRent - totalExpensesActual;
+  const totalAnnualNOI = totalCollectedRent * 12 - totalExpensesActual * 12;
+  const collectionRatePct = totalExpectedMonthly > 0
+    ? Math.min(100, Math.round((totalCollectedRent / totalExpectedMonthly) * 100))
     : 0;
+  const expenseRatioPct = totalExpectedMonthly > 0
+    ? ((totalExpensesActual / totalExpectedMonthly) * 100).toFixed(1)
+    : '0.0';
 
-  const expensesBreakdown = hasProperties ? [
-    { category: 'Property Maintenance & AMC', amount: 48500, pct: 43, color: 'bg-[#06110c]' },
-    { category: 'Municipal Property Taxes', amount: 24000, pct: 21, color: 'bg-[#171717]' },
-    { category: 'Comprehensive Insurance', amount: 16500, pct: 15, color: 'bg-[#a31c1b]' },
-    { category: 'Escrow Trustee & Legal Reserve', amount: 14000, pct: 12, color: 'bg-amber-600' },
-    { category: 'Sub-meter Power & Utilities', amount: 9500, pct: 9, color: 'bg-emerald-600' }
-  ] : [];
+  const expensesBreakdown = [
+    { category: 'Maintenance & Repairs (Tickets)', amount: totalTicketExpenses, color: 'bg-[#06110c]' },
+    { category: 'Electricity & Utility Bills', amount: totalElectricityExpenses, color: 'bg-amber-600' },
+    { category: 'Commercial Facility Costs (CAM)', amount: totalCamMonthly, color: 'bg-emerald-600' }
+  ]
+    .filter(item => item.amount > 0)
+    .map(item => ({
+      ...item,
+      pct: totalExpensesActual > 0 ? Math.round((item.amount / totalExpensesActual) * 100) : 0
+    }));
 
   return (
     <div className="space-y-6 pb-12 font-sans text-[#171717]">
@@ -379,66 +440,69 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         </div>
       </div>
 
-      {/* Row 1: 4 Key Analytical Metric Cards */}
+      {/* Row 1: 4 Real Database-Backed Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Average Annual Return</span>
-            <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full flex items-center gap-1 border border-[#D2DDD7]">
-              <TrendingUp className="h-3 w-3 text-[#06110c]" />
-              {hasProperties ? '+1.2% YoY' : '0.0%'}
+        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#546E7A]">Rent Collected (DB)</span>
+            <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] shrink-0">
+              {collectionRatePct}%
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-[#171717] font-tabular mt-2">
-            {hasProperties ? '8.4%' : '0.0%'}
+          <div className="text-2xl sm:text-3xl font-black text-[#171717] font-tabular mt-2 break-words">
+            ₹{totalCollectedRent.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? 'Compared to 6.2% city average' : 'Add a property to see returns'}
+            of ₹{totalExpectedMonthly.toLocaleString('en-IN')} expected / mo
           </span>
         </div>
 
-        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Yearly Net Profit</span>
-            <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
-              {hasProperties ? 'Healthy' : '₹0'}
+        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#546E7A]">Pending Rent</span>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+              totalPendingRent > 0 ? 'text-rose-800 bg-rose-50 border-rose-200' : 'text-emerald-800 bg-[#E8F0EC] border-[#D2DDD7]'
+            }`}>
+              {totalUnpaidInvoices > 0 ? `${totalUnpaidInvoices} Unpaid` : (totalPendingRent > 0 ? 'Uncollected' : 'All Clear')}
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-[#06110c] font-tabular mt-2">
-            ₹{totalAnnualNOI.toLocaleString('en-IN')}
+          <div className="text-2xl sm:text-3xl font-black text-rose-700 font-tabular mt-2 break-words">
+            ₹{totalPendingRent.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? `₹${Math.round(totalAnnualNOI / 12).toLocaleString('en-IN')} / month after expenses` : '₹0 / month after expenses'}
+            {totalUnpaidInvoices > 0 ? `From ${totalUnpaidInvoices} unpaid invoice(s)` : 'Cross-checked with invoices & properties'}
           </span>
         </div>
 
-        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">On-Time Rent Collection</span>
-            <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
-              {hasProperties ? 'Autopay 87%' : '100%'}
+        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#546E7A]">Actual Expenses</span>
+            <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] shrink-0">
+              {expenseRatioPct}% of rent
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-[#06110c] font-tabular mt-2">
-            {hasProperties ? '98.2%' : '100%'}
+          <div className="text-2xl sm:text-3xl font-black text-[#171717] font-tabular mt-2 break-words">
+            ₹{totalExpensesActual.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? 'Paid on or before the due date' : 'No overdue rent'}
+            Tickets + Electricity + CAM from DB
           </span>
         </div>
 
-        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Expenses as % of Rent</span>
-            <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
-              Goal: under 15%
+        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#546E7A]">Net Cash Profit</span>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+              totalMonthlyNetCash >= 0 ? 'text-emerald-800 bg-[#E8F0EC] border-[#D2DDD7]' : 'text-rose-800 bg-rose-50 border-rose-200'
+            }`}>
+              {totalMonthlyNetCash >= 0 ? 'Surplus' : 'Deficit'}
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-[#171717] font-tabular mt-2">
-            {hasProperties ? '12.0%' : '0.0%'}
+          <div className="text-2xl sm:text-3xl font-black text-[#06110c] font-tabular mt-2 break-words">
+            ₹{totalMonthlyNetCash.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? `₹${Math.round(propertyPerformances.reduce((s, p) => s + p.monthlyOpex, 0)).toLocaleString('en-IN')} est. monthly expenses` : '₹0 estimated expenses'}
+            Collected minus actual expenses
           </span>
         </div>
       </div>
@@ -522,10 +586,14 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         <div className="lg:col-span-5 rounded-3xl bg-white border border-[#D2DDD7] p-6 flex flex-col justify-between space-y-4 shadow-xs">
           <div>
             <h3 className="text-base font-extrabold text-[#171717]">Where Your Expenses Go</h3>
-            <p className="text-xs text-[#546E7A]">{hasProperties ? 'Typical monthly breakdown of upkeep and bills' : 'No recurring expenses recorded yet'}</p>
+            <p className="text-xs text-[#546E7A]">
+              {totalExpensesActual > 0
+                ? `₹${totalExpensesActual.toLocaleString('en-IN')} total recorded across tickets, electricity & CAM`
+                : 'No expenses logged in your database yet'}
+            </p>
           </div>
 
-          {hasProperties ? (
+          {expensesBreakdown.length > 0 ? (
             <div className="space-y-3 text-xs">
               {expensesBreakdown.map((exp, idx) => (
                 <div key={idx} className="space-y-1">
@@ -542,8 +610,8 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           ) : (
             <div className="py-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
               <PieChart className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
-              <p className="text-xs font-bold text-[#546E7A]">No Expenses Yet</p>
-              <p className="text-[11px] text-[#78909C] mt-0.5">Estimated upkeep costs will appear automatically once you add properties.</p>
+              <p className="text-xs font-bold text-[#546E7A]">₹0 Actual Expenses Recorded</p>
+              <p className="text-[11px] text-[#78909C] mt-0.5">Maintenance ticket costs, electricity bills, and CAM expenses will show here automatically once logged.</p>
             </div>
           )}
 
@@ -561,7 +629,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           <div className="p-5 border-b border-[#D2DDD7] bg-[#ffffff] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-extrabold text-sm text-[#171717]">Property-by-Property Profit &amp; Return</h3>
-              <p className="text-xs text-[#546E7A]">Monthly rent income, estimated expenses, profit left over, and yearly return rate</p>
+              <p className="text-xs text-[#546E7A]">Cross-checked with database invoices, maintenance tickets, electricity bills &amp; CAM</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-[#06110c] bg-[#E8F0EC] px-2.5 py-1 rounded-full border border-[#D2DDD7]">
@@ -580,41 +648,55 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#E8F0EC] text-[#546E7A] border-b border-[#D2DDD7] text-[11px] font-bold uppercase tracking-wider">
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#E8F0EC] text-[#546E7A] border-b border-[#D2DDD7] text-[10px] font-bold uppercase tracking-wide">
                   <tr>
-                    <th className="py-3 px-4">Property</th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap">Rent / Month</th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap">Est. Expenses / mo</th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap">Net Profit / mo</th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap">Est. Property Value</th>
-                    <th className="py-3 px-4 text-center whitespace-nowrap">Yearly Return</th>
+                    <th className="py-2.5 px-3">Property</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Expected</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Collected</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Pending</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Expenses</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Net Profit</th>
+                    <th className="py-2.5 px-3 text-center whitespace-nowrap">Return</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E0E0E0]">
                   {propertyPerformances.map((p, idx) => (
                     <tr key={idx} className="hover:bg-[#F7F8F6] transition">
-                      <td className="py-3 px-4">
-                        <div className="font-extrabold text-[#171717]">{p.name}</div>
-                        <div className="text-[11px] text-[#546E7A]">{p.location} • {p.units}</div>
+                      <td className="py-2.5 px-3 min-w-[130px]">
+                        <div className="font-extrabold text-[#171717] text-xs">{p.name}</div>
+                        <div className="text-[10px] text-[#546E7A]">{p.location} • {p.units}</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-tabular">
-                        <div className="font-black text-[#171717]">₹{p.monthlyInflow.toLocaleString('en-IN')}</div>
-                        <div className="text-[10px] text-[#546E7A]">₹{p.inflow.toLocaleString('en-IN')}/yr</div>
+                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
+                        <div className="font-bold text-[#171717]">₹{p.monthlyInflow.toLocaleString('en-IN')}</div>
+                        <div className="text-[9px] text-[#546E7A]">₹{p.inflow.toLocaleString('en-IN')}/yr</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-tabular">
-                        <div className="text-rose-600 font-semibold">-₹{p.monthlyOpex.toLocaleString('en-IN')}</div>
-                        <div className="text-[10px] text-[#546E7A]">est. 12%</div>
+                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
+                        <div className="font-black text-emerald-700">₹{p.collectedRent.toLocaleString('en-IN')}</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-tabular">
-                        <div className="font-black text-[#06110c]">₹{p.monthlyNoi.toLocaleString('en-IN')}</div>
-                        <div className="text-[10px] text-[#546E7A]">₹{p.noi.toLocaleString('en-IN')}/yr</div>
+                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
+                        <div className={`font-bold ${p.pendingRent > 0 ? 'text-rose-600' : 'text-[#546E7A]'}`}>
+                          ₹{p.pendingRent.toLocaleString('en-IN')}
+                        </div>
+                        {p.unpaidInvoiceCount > 0 && (
+                          <div className="text-[9px] text-rose-500">{p.unpaidInvoiceCount} unpaid</div>
+                        )}
                       </td>
-                      <td className="py-3 px-3 text-right font-tabular text-[#546E7A] font-semibold">
-                        {p.assetValue}
+                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
+                        <div className={`font-semibold ${p.monthlyOpex > 0 ? 'text-rose-600' : 'text-[#546E7A]'}`}>
+                          {p.monthlyOpex > 0 ? `-₹${p.monthlyOpex.toLocaleString('en-IN')}` : '₹0'}
+                        </div>
+                        <div className="text-[9px] text-[#546E7A]">
+                          {p.monthlyOpex > 0 ? `${p.expensePct}% of rent` : 'No bills'}
+                        </div>
                       </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className="font-black text-[#06110c] bg-[#E8F0EC] px-2.5 py-0.5 rounded-full text-xs border border-[#D2DDD7]">
+                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
+                        <div className={`font-black ${p.monthlyNoi >= 0 ? 'text-[#06110c]' : 'text-rose-700'}`}>
+                          ₹{p.monthlyNoi.toLocaleString('en-IN')}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <span className="font-black text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded-full text-[11px] border border-[#D2DDD7]">
                           {p.yieldRate}
                         </span>
                       </td>
@@ -622,6 +704,9 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                   ))}
                 </tbody>
               </table>
+              <div className="px-4 py-2.5 bg-[#F7F8F6] border-t border-[#D2DDD7] text-[10px] text-[#546E7A]">
+                <b>How figures are calculated:</b> Collected &amp; Pending Rent are cross-checked with your database <span className="font-semibold">invoices</span>. Expenses sum only real <span className="font-semibold">Maintenance Tickets</span>, <span className="font-semibold">Electricity Bills</span>, and <span className="font-semibold">Commercial CAM</span> records (no flat 12% estimate). Return = estimated yearly net ÷ estimated value.
+              </div>
             </div>
           )}
         </div>
@@ -644,32 +729,40 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           </div>
 
           <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-2 text-xs">
-            <div className="flex justify-between gap-2">
-              <span className="text-[#546E7A]">Total Yearly Rent (Gross):</span>
-              <span className="font-bold text-[#171717]">₹{hasProperties ? Math.round(totalAnnualNOI * 1.3).toLocaleString('en-IN') : '0'}</span>
-            </div>
-            <div className="flex justify-between gap-2 text-rose-600">
-              <span>Minus: Property / Municipal Taxes:</span>
-              <span className="font-bold">-₹{hasProperties ? '48,000' : '0'}</span>
-            </div>
-            <div className="flex justify-between gap-2 pt-1 border-t border-[#D2DDD7] font-bold">
-              <span>Net Yearly Rent (Tax Base):</span>
-              <span className="text-[#171717]">₹{hasProperties ? Math.round(totalAnnualNOI * 1.25).toLocaleString('en-IN') : '0'}</span>
-            </div>
-            <div className="flex justify-between gap-2 text-rose-600">
-              <span>Minus: 30% Standard Deduction:</span>
-              <span className="font-bold">-₹{hasProperties ? Math.round(totalAnnualNOI * 1.25 * 0.3).toLocaleString('en-IN') : '0'}</span>
-            </div>
-            <div className="flex justify-between gap-2 text-rose-600">
-              <span>Minus: Home Loan Interest:</span>
-              <span className="font-bold">-₹{hasProperties ? '2,00,000' : '0'}</span>
-            </div>
-            <div className="flex justify-between gap-2 pt-2 border-t-2 border-[#06110c] font-black text-sm">
-              <span className="text-[#171717]">Estimated Taxable Income:</span>
-              <span className="text-[#06110c] font-tabular">
-                ₹{hasProperties ? Math.round(totalAnnualNOI * 0.85).toLocaleString('en-IN') : '0'}
-              </span>
-            </div>
+            {(() => {
+              const annualGross = Math.max(0, totalCollectedRent * 12);
+              const annualStdDed = Math.round(annualGross * 0.3);
+              const estTaxable = Math.max(0, annualGross - annualStdDed);
+              return (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#546E7A]">Annualized Rent Collected:</span>
+                    <span className="font-bold text-[#171717]">₹{annualGross.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-rose-600">
+                    <span>Minus: Logged Expenses (Tickets/Power/CAM):</span>
+                    <span className="font-bold">-₹{totalExpensesActual.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 pt-1 border-t border-[#D2DDD7] font-bold">
+                    <span>Net Yearly Rent (Tax Base):</span>
+                    <span className="text-[#171717]">₹{annualGross.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-rose-600">
+                    <span>Minus: 30% Standard Deduction u/s 24(a):</span>
+                    <span className="font-bold">-₹{annualStdDed.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 pt-2 border-t-2 border-[#06110c] font-black text-sm">
+                    <span className="text-[#171717]">Estimated Taxable Income:</span>
+                    <span className="text-[#06110c] font-tabular">
+                      ₹{estTaxable.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[#546E7A] pt-1">
+                    Subtract any actual municipal property tax &amp; home loan interest receipts when filing ITR.
+                  </p>
+                </>
+              );
+            })()}
           </div>
 
           <button
