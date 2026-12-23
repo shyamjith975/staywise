@@ -216,6 +216,7 @@ async function resolveRoutingOptions(sqlite: any, tenant: any, overrideAmount?: 
   const ownerDepositAlreadyHeld = Boolean(
     roommateRow && String(roommateRow.deposit_status || '').toUpperCase() === 'PAID'
   );
+  const ownerOptionLocked = Boolean(ownerDepositAlreadyHeld && roommateOption);
   const recommendedRecipient: RecipientType =
     tenant.depositReimburseToTenantId || ownerDepositAlreadyHeld
       ? 'PRIMARY_ROOMMATE'
@@ -231,6 +232,7 @@ async function resolveRoutingOptions(sqlite: any, tenant: any, overrideAmount?: 
     depositStatus: tenant.depositStatus || 'PENDING',
     depositReimburseStatus: tenant.depositReimburseStatus || 'NONE',
     ownerDepositAlreadyHeld,
+    ownerOptionLocked,
     recommendedRecipient,
     settlementModel: 'STAYWISE_ESCROW_ROUTED',
     ownerOption,
@@ -310,6 +312,70 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    const action = String(body.action || '').trim().toUpperCase();
+
+    // Special action: Primary roommate refunds a moving-out/exited roommate's equal deposit share via Staywise Escrow
+    if (action === 'REFUND_ROOMMATE_SHARE') {
+      const roommateTenantId = String(body.roommateTenantId || body.tenantId || '').trim();
+      if (!roommateTenantId) {
+        return NextResponse.json({ success: false, error: 'roommateTenantId is required.' }, { status: 400 });
+      }
+      const sqlite = db.getSqlite();
+      const rmRow = sqlite.prepare('SELECT * FROM tenants WHERE id = ? LIMIT 1').get(roommateTenantId) as any;
+      if (!rmRow) {
+        return NextResponse.json({ success: false, error: 'Roommate tenant record not found.' }, { status: 404 });
+      }
+      const primaryId = rmRow.deposit_reimburse_to_tenant_id;
+      const primaryRow = primaryId
+        ? (sqlite.prepare('SELECT * FROM tenants WHERE id = ? LIMIT 1').get(primaryId) as any)
+        : null;
+      const isPrimaryCaller = primaryRow && (
+        primaryRow.user_id === auth.user.id ||
+        String(primaryRow.email || '').toLowerCase() === auth.user.email.toLowerCase()
+      );
+      if (auth.user.role !== 'admin' && !isPrimaryCaller) {
+        return NextResponse.json(
+          { success: false, error: 'FORBIDDEN: Only the primary deposit holder or admin can refund this roommate share.' },
+          { status: 403 }
+        );
+      }
+      const refundAmt = Number(body.amount) > 0
+        ? Number(body.amount)
+        : Number(rmRow.deposit_share_amount || rmRow.deposit_paid || 0);
+      if (refundAmt <= 0) {
+        return NextResponse.json({ success: false, error: 'Invalid roommate refund amount.' }, { status: 400 });
+      }
+      const rmBank = readBankSettingsForUser(sqlite, rmRow.user_id || undefined);
+      const rmDest = formatDestinationMasked(rmBank.bankName, rmBank.accountMasked, rmBank.upiId);
+      const refundRef = `SW-ESC-REF-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const paidAt = new Date().toISOString();
+
+      sqlite.prepare(
+        "UPDATE tenants SET deposit_status = 'REFUNDED', deposit_reimburse_status = 'REFUNDED' WHERE id = ?"
+      ).run(rmRow.id);
+      db.syncCache();
+
+      await db.ledger.create({
+        description: `Escrow Roommate Deposit Refund: ${primaryRow?.name || 'Primary Holder'} → ${rmRow.name} (${rmDest}, Unit ${rmRow.unit_number}) [${refundRef}]`,
+        type: 'DEBIT',
+        amount: refundAmt,
+        account: '2100-SECURITY-DEPOSIT-ESCROW',
+        entityType: 'SECURITY_DEPOSIT',
+        referenceId: rmRow.id,
+        settlementStatus: 'CLEARED'
+      });
+
+      invalidateBootstrapCache();
+      return NextResponse.json({
+        success: true,
+        message: `₹${refundAmt.toLocaleString('en-IN')} refunded back to ${rmRow.name} (${rmDest}) via Staywise Escrow.`,
+        refundTxnRef: refundRef,
+        destinationMasked: rmDest,
+        amount: refundAmt,
+        paidAt
+      });
+    }
+
     const tenantId = String(body.tenantId || '').trim();
     const paymentMethod = String(body.paymentMethod || 'UPI').trim();
     const paymentReference = String(body.paymentReference || `DEP-${Date.now().toString().slice(-6)}`).trim();
@@ -377,6 +443,22 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error: 'No verified primary roommate holding the full deposit was found for this unit.'
+        },
+        { status: 400 }
+      );
+    }
+
+    // Lock owner payment option when a primary roommate already paid the full deposit to the owner
+    if (
+      recipientType === 'OWNER_ESCROW' &&
+      routingOptions.ownerOptionLocked &&
+      auth.user.role !== 'admin'
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'OWNER_DEPOSIT_ALREADY_HELD',
+          error: `Owner already holds the full deposit paid by ${routingOptions.roommateOption?.recipientName}. Your share must be routed to your primary roommate.`
         },
         { status: 400 }
       );

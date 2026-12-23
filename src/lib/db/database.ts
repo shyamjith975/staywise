@@ -5177,21 +5177,70 @@ class DatabaseEngine {
       const settledAt = new Date().toISOString();
       const settledBy = extra?.settledBy || 'OWNER_INSTANT';
 
-      // 1. Find matching active tenant row(s) first so we can compute exact dues & held deposit
-      const matchedTenants = this.sqlite.prepare(`
-        SELECT id, user_id, property_id, unit_number, name, deposit_paid, deposit_status FROM tenants
+      // 1. Match ONLY the requesting tenant — NEVER wipe out staying roommates in the same unit!
+      let matchedTenants = this.sqlite.prepare(`
+        SELECT id, user_id, property_id, unit_number, name, email, deposit_paid, deposit_status,
+               deposit_share_amount, deposit_reimburse_to_tenant_id, deposit_reimburse_status, roommate_group_id
+        FROM tenants
         WHERE status != 'Moved Out' AND (
-          (user_id IS NOT NULL AND user_id = ?) OR
-          (LOWER(email) = LOWER(?)) OR
-          (property_id = ? AND LOWER(unit_number) = LOWER(?))
+          (user_id IS NOT NULL AND user_id != '' AND user_id = ?) OR
+          (email IS NOT NULL AND email != '' AND LOWER(email) = LOWER(?))
         )
-      `).all(row.tenant_user_id || '', row.tenant_email || '', row.property_id || '', row.unit_number || '') as any[];
+      `).all(row.tenant_user_id || '', row.tenant_email || '') as any[];
 
-      const totalDepositHeld = matchedTenants
-        .filter(t => t.deposit_status === 'PAID')
-        .reduce((s, t) => s + Number(t.deposit_paid || 0), 0);
+      if (matchedTenants.length === 0 && row.property_id && row.unit_number) {
+        const unitPeers = this.sqlite.prepare(`
+          SELECT id, user_id, property_id, unit_number, name, email, deposit_paid, deposit_status,
+                 deposit_share_amount, deposit_reimburse_to_tenant_id, deposit_reimburse_status, roommate_group_id
+          FROM tenants
+          WHERE status != 'Moved Out' AND property_id = ? AND LOWER(TRIM(unit_number)) = LOWER(TRIM(?))
+        `).all(row.property_id, row.unit_number) as any[];
+        const exactNameMatch = unitPeers.filter(
+          t => String(t.name || '').trim().toLowerCase() === String(row.tenant_name || '').trim().toLowerCase()
+        );
+        if (exactNameMatch.length > 0) {
+          matchedTenants = [exactNameMatch[0]];
+        } else if (unitPeers.length === 1) {
+          matchedTenants = unitPeers;
+        }
+      }
 
-      // Compute exact unpaid invoices across matched tenants
+      const matchedIds = new Set(matchedTenants.map(t => t.id));
+      const targetPropId = matchedTenants[0]?.property_id || row.property_id || '';
+      const targetUnitNum = matchedTenants[0]?.unit_number || row.unit_number || '';
+      const normalizeMoveOutUnit = (u: string) =>
+        String(u || '').trim().toLowerCase().replace(/^(unit|flat|room|suite|apt|apartment|bed|bay|shop|no\.?)\s*#?\s*/i, '').replace(/\s+/g, ' ').trim();
+      const targetUnitNorm = normalizeMoveOutUnit(targetUnitNum);
+
+      // Cross-check if ANY other roommate is STAYING in the same unit
+      const allSamePropActive = targetPropId
+        ? (this.sqlite.prepare(`
+            SELECT id, user_id, property_id, unit_number, name, email, deposit_paid, deposit_status,
+                   deposit_share_amount, deposit_reimburse_to_tenant_id, deposit_reimburse_status, roommate_group_id
+            FROM tenants
+            WHERE property_id = ? AND status != 'Moved Out'
+          `).all(targetPropId) as any[])
+        : [];
+
+      const stayingRoommates = allSamePropActive.filter(
+        t => !matchedIds.has(t.id) && normalizeMoveOutUnit(t.unit_number) === targetUnitNorm
+      );
+      const isLastOccupant = stayingRoommates.length === 0;
+
+      // Cross-check WHO paid the Owner directly vs who reimbursed a Primary Roommate
+      const primaryHoldersMovingOut = matchedTenants.filter(
+        t => !t.deposit_reimburse_to_tenant_id && t.deposit_status === 'PAID'
+      );
+      const reimbursedRoommatesMovingOut = matchedTenants.filter(
+        t => Boolean(t.deposit_reimburse_to_tenant_id)
+      );
+      const totalDepositHeld = primaryHoldersMovingOut.reduce((s, t) => s + Number(t.deposit_paid || 0), 0);
+      const roommateRefundDue = reimbursedRoommatesMovingOut
+        .filter(t => t.deposit_status === 'PAID' || t.deposit_reimburse_status === 'PAID')
+        .reduce((s, t) => s + Number(t.deposit_share_amount || t.deposit_paid || 0), 0);
+      const isRoommateShareExit = primaryHoldersMovingOut.length === 0 && reimbursedRoommatesMovingOut.length > 0;
+
+      // Compute exact unpaid invoices across matched tenants ONLY
       let totalUnpaidDues = 0;
       const unpaidInvoices: any[] = [];
       for (const t of matchedTenants) {
@@ -5215,7 +5264,7 @@ class DatabaseEngine {
         extra?.refundDestination || row.refund_destination || derivedBankDest || 'Verified Resident Bank / UPI on file'
       ).trim();
 
-      const defaultRefund = Math.max(0, totalDepositHeld - totalUnpaidDues);
+      const defaultRefund = isRoommateShareExit ? 0 : Math.max(0, totalDepositHeld - totalUnpaidDues);
       const settledAmt = extra?.depositSettledAmount !== undefined ? Math.max(0, Number(extra.depositSettledAmount)) : defaultRefund;
       const totalDeductedFromDeposit = Math.max(0, totalDepositHeld - settledAmt);
       const refundTxnRef = `SW-REF-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
@@ -5225,8 +5274,13 @@ class DatabaseEngine {
           : settledBy === 'AUTO_SLA_EXPIRY'
           ? 'Auto-SLA Escrow Release'
           : 'Owner Instant Approval';
+      const partialNote = stayingRoommates.length > 0
+        ? ` Staying roommate(s) KEPT ACTIVE: ${stayingRoommates.map(s => s.name).join(', ')}.`
+        : ' All occupants exited; unit marked VACANT.';
       const notes = extra?.inspectionNotes ||
-        `[${settlerLabel} • ${refundTxnRef}] Held ₹${totalDepositHeld.toLocaleString('en-IN')} − Dues ₹${totalUnpaidDues.toLocaleString('en-IN')} = Net Instant Refund ₹${settledAmt.toLocaleString('en-IN')} to ${refundDestination}.`;
+        (isRoommateShareExit
+          ? `[${settlerLabel} • ${refundTxnRef}] Roommate exit — owner deposit untouched (held for primary holder). Roommate share refund due: ₹${roommateRefundDue.toLocaleString('en-IN')}.${partialNote}`
+          : `[${settlerLabel} • ${refundTxnRef}] Held ₹${totalDepositHeld.toLocaleString('en-IN')} − Dues ₹${totalUnpaidDues.toLocaleString('en-IN')} = Net Instant Refund ₹${settledAmt.toLocaleString('en-IN')} to ${refundDestination}.${partialNote}`);
 
       // 2. Update connection request status & instant settlement receipt fields
       this.sqlite.prepare(`
@@ -5252,19 +5306,53 @@ class DatabaseEngine {
 
       const touchedPropIds = new Set<string>();
       for (const t of matchedTenants) {
-        this.sqlite.prepare(
-          "UPDATE tenants SET status = 'Moved Out', vacated_at = ?, deposit_status = CASE WHEN deposit_status = 'PAID' THEN 'REFUNDED' ELSE deposit_status END WHERE id = ?"
-        ).run(moveOutDate, t.id);
+        const isReimbursedRm = Boolean(t.deposit_reimburse_to_tenant_id);
+        if (isReimbursedRm) {
+          // Roommate who paid primary holder: mark Moved Out & flag roommate refund pending if paid
+          this.sqlite.prepare(
+            `UPDATE tenants SET
+               status = 'Moved Out',
+               vacated_at = ?,
+               deposit_reimburse_status = CASE WHEN deposit_reimburse_status = 'PAID' OR deposit_status = 'PAID' THEN 'REFUND_PENDING' ELSE deposit_reimburse_status END
+             WHERE id = ?`
+          ).run(moveOutDate, t.id);
+        } else {
+          // Primary deposit holder: mark Moved Out and REFUNDED
+          this.sqlite.prepare(
+            "UPDATE tenants SET status = 'Moved Out', vacated_at = ?, deposit_status = CASE WHEN deposit_status = 'PAID' THEN 'REFUNDED' ELSE deposit_status END WHERE id = ?"
+          ).run(moveOutDate, t.id);
+
+          // If owner refunded the primary holder and there are no staying roommates (all exited),
+          // flag every reimbursed roommate linked to this primary holder so the primary holder can pass back their share!
+          if (isLastOccupant && settledAmt > 0) {
+            try {
+              this.sqlite.prepare(`
+                UPDATE tenants
+                SET deposit_reimburse_status = 'OWNER_REFUNDED_PENDING_ROOMMATE'
+                WHERE deposit_reimburse_to_tenant_id = ?
+                  AND deposit_reimburse_status IN ('PAID', 'REFUND_PENDING')
+              `).run(t.id);
+            } catch {}
+          }
+        }
+
         if (t.property_id) {
           touchedPropIds.add(t.property_id);
           // 4. Free PG bed if occupied by this tenant
           this.sqlite.prepare(
             "UPDATE pg_beds SET status = 'Available', tenant_id = NULL, tenant_name = NULL, tenant_phone = NULL WHERE tenant_id = ? OR (LOWER(bed_code) = LOWER(?) AND room_id IN (SELECT id FROM pg_rooms WHERE property_id = ?))"
           ).run(t.id, t.unit_number || '', t.property_id);
-          // 5. Free property_unit
-          this.sqlite.prepare(
-            "UPDATE property_units SET status = 'VACANT', current_tenant_id = NULL, current_tenant_name = NULL, lease_end = NULL WHERE property_id = ? AND (current_tenant_id = ? OR LOWER(unit_number) = LOWER(?))"
-          ).run(t.property_id, t.id, t.unit_number || '');
+          // 5. ONLY free property_unit when NO staying roommates remain!
+          if (isLastOccupant) {
+            this.sqlite.prepare(
+              "UPDATE property_units SET status = 'VACANT', current_tenant_id = NULL, current_tenant_name = NULL, lease_end = NULL WHERE property_id = ? AND (current_tenant_id = ? OR LOWER(TRIM(unit_number)) = LOWER(TRIM(?)))"
+            ).run(t.property_id, t.id, t.unit_number || '');
+          } else {
+            const keeper = stayingRoommates[0];
+            this.sqlite.prepare(
+              "UPDATE property_units SET status = 'OCCUPIED', current_tenant_id = ?, current_tenant_name = ? WHERE property_id = ? AND (current_tenant_id = ? OR LOWER(TRIM(unit_number)) = LOWER(TRIM(?)))"
+            ).run(keeper.id, keeper.name, t.property_id, t.id, t.unit_number || '');
+          }
         }
       }
 
@@ -5317,10 +5405,16 @@ class DatabaseEngine {
         ).run(row.unit_number || '', row.property_id);
       }
 
-      // 6. Recompute occupied_units accurately for touched properties
+      // 6. Recompute DISTINCT occupied_units accurately for touched properties
       for (const pid of touchedPropIds) {
-        const cntRow = this.sqlite.prepare("SELECT COUNT(*) as c FROM tenants WHERE property_id = ? AND status != 'Moved Out'").get(pid) as any;
-        this.sqlite.prepare('UPDATE properties SET occupied_units = ? WHERE id = ?').run(Number(cntRow?.c || 0), pid);
+        const pRow = this.sqlite.prepare('SELECT type FROM properties WHERE id = ?').get(pid) as any;
+        const activeRows = this.sqlite.prepare("SELECT unit_number FROM tenants WHERE property_id = ? AND status != 'Moved Out'").all(pid) as Array<{ unit_number?: string }>;
+        if (pRow && isPgPropertyType(pRow.type)) {
+          this.sqlite.prepare('UPDATE properties SET occupied_units = ? WHERE id = ?').run(activeRows.length, pid);
+        } else {
+          const distinctUnits = new Set(activeRows.map(r => normalizeMoveOutUnit(r.unit_number || '')));
+          this.sqlite.prepare('UPDATE properties SET occupied_units = ? WHERE id = ?').run(distinctUnits.size, pid);
+        }
       }
 
       this.syncRootDb();

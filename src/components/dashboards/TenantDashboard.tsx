@@ -459,6 +459,39 @@ export default function TenantDashboard() {
         });
       }
 
+      // Include exited roommates ONLY when their deposit share refund is still pending/processed for the primary holder
+      const pendingRefundRoommates = tenants.filter(
+        t =>
+          t.id !== currentTenant.id &&
+          t.status === 'Moved Out' &&
+          t.depositReimburseToTenantId === currentTenant.id &&
+          (t.depositReimburseStatus === 'REFUND_PENDING' ||
+            t.depositReimburseStatus === 'OWNER_REFUNDED_PENDING_ROOMMATE' ||
+            t.depositReimburseStatus === 'REFUNDED')
+      );
+      for (const prm of pendingRefundRoommates) {
+        const dShare = Number(prm.depositShareAmount || prm.depositPaid || 0);
+        matchedRoommates.push({
+          id: prm.id,
+          name: `${prm.name} (Moved Out)`,
+          phone: prm.phone,
+          email: prm.email,
+          splitPercentage: 0,
+          rentShare: 0,
+          maintenanceShare: 0,
+          depositShare: dShare,
+          depositReimburseStatus: prm.depositReimburseStatus,
+          depositReimburseToTenantId: prm.depositReimburseToTenantId,
+          roommateGroupId: prm.roommateGroupId || currentTenant.roommateGroupId,
+          utilityShare: 0,
+          totalPayable: 0,
+          status: prm.depositReimburseStatus === 'REFUNDED' ? 'Paid' : 'Pending',
+          inviteStatus: 'Active',
+          kycVerified: Boolean(prm.kycVerified),
+          isPrimary: false
+        });
+      }
+
       if (currentTenant.coTenantName) {
         const alreadyIncluded = matchedRoommates.some(
           m =>
@@ -572,6 +605,7 @@ export default function TenantDashboard() {
     depositAmount: number;
     originalUnitDeposit: number;
     ownerDepositAlreadyHeld: boolean;
+    ownerOptionLocked?: boolean;
     recommendedRecipient: 'OWNER_ESCROW' | 'PRIMARY_ROOMMATE';
     ownerOption: {
       recipientType: 'OWNER_ESCROW';
@@ -635,7 +669,9 @@ export default function TenantDashboard() {
         const json = await res.json();
         if (!cancelled && res.ok && json?.success && json.data) {
           setDepositRoutingOptions(json.data);
-          if (depositRecipientOverride === 'PRIMARY_ROOMMATE' && json.data.roommateOption) {
+          if (json.data.ownerOptionLocked && json.data.roommateOption) {
+            setDepositRecipientType('PRIMARY_ROOMMATE');
+          } else if (depositRecipientOverride === 'PRIMARY_ROOMMATE' && json.data.roommateOption) {
             setDepositRecipientType('PRIMARY_ROOMMATE');
           } else if (depositRecipientOverride === 'OWNER_ESCROW') {
             setDepositRecipientType('OWNER_ESCROW');
@@ -2806,6 +2842,78 @@ export default function TenantDashboard() {
                             </button>
                           </div>
                         )}
+                        {(rm.depositReimburseStatus === 'REFUND_PENDING' || rm.depositReimburseStatus === 'OWNER_REFUNDED_PENDING_ROOMMATE') &&
+                          rm.depositReimburseToTenantId === currentTenant.id && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded-full">
+                              {rm.depositReimburseStatus === 'OWNER_REFUNDED_PENDING_ROOMMATE'
+                                ? `Owner Refunded Full Deposit — Return ₹${(rm.depositShare || 0).toLocaleString('en-IN')}`
+                                : `Roommate Exiting — Refund Share ₹${(rm.depositShare || 0).toLocaleString('en-IN')}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const token = typeof window !== 'undefined'
+                                  ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+                                  : null;
+                                const res = await fetch('/api/tenants/deposit-payment', {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                                  },
+                                  body: JSON.stringify({
+                                    action: 'REFUND_ROOMMATE_SHARE',
+                                    roommateTenantId: rm.id,
+                                    amount: rm.depositShare || 0
+                                  })
+                                });
+                                const d = await res.json().catch(() => ({}));
+                                if (res.ok && d?.success) {
+                                  addNotification('Roommate Share Refunded', d.message || `Refunded ₹${(rm.depositShare || 0).toLocaleString('en-IN')} to ${rm.name}.`, 'RENT');
+                                  await refreshData();
+                                } else {
+                                  addNotification('Refund Failed', d?.error || 'Could not process roommate refund.', 'SYSTEM');
+                                }
+                              }}
+                              className="px-2.5 py-0.5 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              Refund ₹{(rm.depositShare || 0).toLocaleString('en-IN')} via Escrow
+                            </button>
+                          </div>
+                        )}
+                        {rm.depositReimburseStatus === 'REFUNDED' && rm.depositReimburseToTenantId === currentTenant.id && (
+                          <div className="mt-1">
+                            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              ✓ Share Refunded via Escrow
+                            </span>
+                          </div>
+                        )}
+                        {(() => {
+                          const rmMoveOutReq = (tenantConnectionRequests || []).find(
+                            r =>
+                              r.status === 'MOVE_OUT_PENDING' &&
+                              ((rm.email && r.tenantEmail?.toLowerCase() === rm.email.toLowerCase()) ||
+                                (r.propertyId === currentTenant.propertyId &&
+                                  String(r.unitNumber || '').trim().toLowerCase() === String(currentTenant.unitNumber || '').trim().toLowerCase() &&
+                                  r.tenantName?.toLowerCase() === rm.name.toLowerCase()))
+                          );
+                          if (!rmMoveOutReq) return null;
+                          return (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full">
+                                Move-Out Pending ({rmMoveOutReq.moveOutDate || 'Requested'})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setIsMoveOutModalOpen(true)}
+                                className="px-2 py-0.5 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Sync My Move-Out Too
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -3623,20 +3731,33 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     return (
                       <div className="mt-2 space-y-2">
                         {unitAdv > 0 && (
-                          <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer text-[10px]">
-                            <input
-                              type="checkbox"
-                              checked={newRoommate.requestAdvanceShare}
-                              onChange={(e) => setNewRoommate({ ...newRoommate, requestAdvanceShare: e.target.checked })}
-                              className="mt-0.5 accent-[#06110c] cursor-pointer"
-                            />
-                            <span className="text-amber-950 leading-snug">
-                              <b>Request equal advance share (₹{eachAdv.toLocaleString('en-IN')})</b> from roommate
-                              {currentTenant?.depositStatus === 'PAID'
-                                ? ` (since you already paid ₹${unitAdv.toLocaleString('en-IN')}, they reimburse ₹${eachAdv.toLocaleString('en-IN')} to you).`
-                                : ` (of ₹${unitAdv.toLocaleString('en-IN')} total deposit).`}
-                            </span>
-                          </label>
+                          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-[10px]">
+                            <div className="font-black text-amber-950">Payment Routing (Default: Pay Roommate)</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              <div className="p-2 rounded-lg bg-[#06110c] text-white font-bold flex items-center justify-between gap-1">
+                                <span>✓ Pay to Primary Roommate</span>
+                                <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Default</span>
+                              </div>
+                              <div className="p-2 rounded-lg bg-slate-100 text-slate-400 border border-slate-200 font-semibold flex items-center justify-between gap-1 opacity-75 cursor-not-allowed">
+                                <span>Pay Owner Directly</span>
+                                <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-500">Disabled</span>
+                              </div>
+                            </div>
+                            <label className="flex items-start gap-2 cursor-pointer pt-0.5">
+                              <input
+                                type="checkbox"
+                                checked={newRoommate.requestAdvanceShare}
+                                onChange={(e) => setNewRoommate({ ...newRoommate, requestAdvanceShare: e.target.checked })}
+                                className="mt-0.5 accent-[#06110c] cursor-pointer"
+                              />
+                              <span className="text-amber-950 leading-snug">
+                                <b>Request equal advance share (₹{eachAdv.toLocaleString('en-IN')})</b> from roommate
+                                {currentTenant?.depositStatus === 'PAID'
+                                  ? ` (since you already paid ₹${unitAdv.toLocaleString('en-IN')}, they reimburse ₹${eachAdv.toLocaleString('en-IN')} to you).`
+                                  : ` (of ₹${unitAdv.toLocaleString('en-IN')} total deposit).`}
+                              </span>
+                            </label>
+                          </div>
                         )}
                         <div className="p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[10px] space-y-1">
                           <div className="font-black text-[#171717]">
@@ -3946,29 +4067,50 @@ Official copy registered in the Staywise Tenancy Portal.`;
               </div>
 
               <div className={`grid gap-2 ${rmOpt ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                <button
-                  type="button"
-                  onClick={() => setDepositRecipientType('OWNER_ESCROW')}
-                  className={`p-2.5 rounded-2xl border text-left transition cursor-pointer ${
-                    depositRecipientType === 'OWNER_ESCROW' || !rmOpt
-                      ? 'bg-[#06110c] text-white border-[#06110c]'
-                      : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7] hover:border-[#06110c]/40'
-                  }`}
-                >
-                  <div className="text-[11px] font-black flex items-center justify-between gap-1">
-                    <span>Property Owner</span>
-                    {depositRoutingOptions?.recommendedRecipient === 'OWNER_ESCROW' && (
-                      <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
-                        Rec
-                      </span>
-                    )}
-                  </div>
-                  <div className={`text-[10px] truncate mt-0.5 ${
-                    depositRecipientType === 'OWNER_ESCROW' || !rmOpt ? 'text-white/75' : 'text-[#546E7A]'
-                  }`}>
-                    {ownerOpt?.recipientName || 'Owner Escrow'}
-                  </div>
-                </button>
+                {(() => {
+                  const ownerLocked = Boolean(depositRoutingOptions?.ownerOptionLocked && rmOpt);
+                  return (
+                    <button
+                      type="button"
+                      disabled={ownerLocked}
+                      onClick={() => {
+                        if (!ownerLocked) setDepositRecipientType('OWNER_ESCROW');
+                      }}
+                      title={ownerLocked ? `Disabled: ${rmOpt?.recipientName} already paid the full deposit to the owner` : 'Route payment to property owner'}
+                      className={`p-2.5 rounded-2xl border text-left transition ${
+                        ownerLocked
+                          ? 'bg-slate-100 text-slate-400 border-slate-200 opacity-70 cursor-not-allowed'
+                          : depositRecipientType === 'OWNER_ESCROW' || !rmOpt
+                          ? 'bg-[#06110c] text-white border-[#06110c] cursor-pointer'
+                          : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7] hover:border-[#06110c]/40 cursor-pointer'
+                      }`}
+                    >
+                      <div className="text-[11px] font-black flex items-center justify-between gap-1">
+                        <span>Property Owner</span>
+                        {ownerLocked ? (
+                          <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 font-bold">
+                            Disabled
+                          </span>
+                        ) : depositRoutingOptions?.recommendedRecipient === 'OWNER_ESCROW' && (
+                          <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                            Rec
+                          </span>
+                        )}
+                      </div>
+                      <div className={`text-[10px] truncate mt-0.5 ${
+                        ownerLocked
+                          ? 'text-slate-400'
+                          : depositRecipientType === 'OWNER_ESCROW' || !rmOpt
+                          ? 'text-white/75'
+                          : 'text-[#546E7A]'
+                      }`}>
+                        {ownerLocked
+                          ? `Held via ${rmOpt?.recipientName}`
+                          : (ownerOpt?.recipientName || 'Owner Escrow')}
+                      </div>
+                    </button>
+                  );
+                })()}
 
                 {rmOpt && (
                   <button

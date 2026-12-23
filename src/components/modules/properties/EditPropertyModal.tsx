@@ -682,7 +682,7 @@ export default function EditPropertyModal() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 mb-1">
                     Expected Monthly Rent (₹)
@@ -735,7 +735,7 @@ export default function EditPropertyModal() {
 
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                    Total Units / Keys
+                    Total Units / Suites / Bays
                   </label>
                   <input
                     type="text"
@@ -751,17 +751,17 @@ export default function EditPropertyModal() {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label className="block text-[10px] font-bold text-slate-500">
                       Occupied Units
                     </label>
-                    <span className="text-[9px] font-extrabold text-[#06110c] bg-[#E8F0EC] px-1.5 py-0.5 rounded border border-[#D2DDD7]">
-                      🔒 Auto-Calculated
+                    <span className="text-[9px] font-extrabold text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded border border-[#D2DDD7] whitespace-nowrap">
+                      Auto-Calculated
                     </span>
                   </div>
-                  <div className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-[#E8F0EC]/60 text-slate-800 flex items-center justify-between">
-                    <span>{realOccupiedUnits} of {formData.totalUnits || 1} Occupied</span>
-                    <span className="text-[10px] text-slate-500 font-medium">
+                  <div className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-[#E8F0EC]/60 text-slate-800 flex items-center justify-between gap-2">
+                    <span className="whitespace-nowrap">{realOccupiedUnits} / {formData.totalUnits || 1} Occupied</span>
+                    <span className="text-[10px] text-slate-500 font-medium whitespace-nowrap">
                       {realOccupiedUnits} active resident{realOccupiedUnits === 1 ? '' : 's'}
                     </span>
                   </div>

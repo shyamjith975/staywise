@@ -214,6 +214,10 @@ export default function AddPropertyModal() {
   const remainingRoomsAllowance = planLimits.isUnlimited ? 999999 : Math.max(0, planLimits.maxRooms - usedRoomsCount);
 
   // === C. WAREHOUSE / INDUSTRIAL SPECIFIC ===
+  const [whUnitsCount, setWhUnitsCount] = useState<string | number>(1);
+  const [whMonthlyRent, setWhMonthlyRent] = useState<string | number>('');
+  const [whSecurityDeposit, setWhSecurityDeposit] = useState<string | number>('');
+  const [whMaintenanceFee, setWhMaintenanceFee] = useState<string | number>('');
   const [whCarpetAreaSqFt, setWhCarpetAreaSqFt] = useState<string | number>('');
   const [whClearHeightFt, setWhClearHeightFt] = useState<string | number>('');
   const [whFlooringType, setWhFlooringType] = useState('FM2 Heavy Duty Laser Screed (5T/sq.m)');
@@ -230,6 +234,10 @@ export default function AddPropertyModal() {
   const [whCamRateSqFt, setWhCamRateSqFt] = useState<string | number>('');
 
   // === D. COMMERCIAL / OFFICE SPECIFIC ===
+  const [commUnitsCount, setCommUnitsCount] = useState<string | number>(1);
+  const [commMonthlyRent, setCommMonthlyRent] = useState<string | number>('');
+  const [commSecurityDeposit, setCommSecurityDeposit] = useState<string | number>('');
+  const [commMaintenanceFee, setCommMaintenanceFee] = useState<string | number>('');
   const [commCarpetSqFt, setCommCarpetSqFt] = useState<string | number>('');
   const [commSuperBuiltUpSqFt, setCommSuperBuiltUpSqFt] = useState<string | number>('');
   const [commFitOutStatus, setCommFitOutStatus] = useState<'Plug & Play Furnished' | 'Warm Shell' | 'Bare Shell'>('Plug & Play Furnished');
@@ -610,11 +618,10 @@ export default function AddPropertyModal() {
       return Math.max(1, Number(flatUnitsCount) || 1);
     }
     if (selectedAsset.type === 'Warehouse') {
-      return Math.max(1, Number(whLoadingDocks) || 1);
+      return Math.max(1, Number(whUnitsCount) || Number(whLoadingDocks) || 1);
     }
     if (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office') {
-      const carpet = Number(commCarpetSqFt) || 0;
-      return Math.max(1, Math.round(carpet / 1000) || 1);
+      return Math.max(1, Number(commUnitsCount) || 1);
     }
     if (selectedAsset.type === 'Farmhouse' || selectedAsset.type === 'Independent House' || selectedAsset.type === 'Villa') {
       return Math.max(1, Number(villaBedrooms) || 1);
@@ -644,15 +651,14 @@ export default function AddPropertyModal() {
       return Math.max(1000, units * rentPerUnit);
     }
     if (selectedAsset.type === 'Warehouse') {
-      const carpet = Number(whCarpetAreaSqFt) || 2000;
-      const rate = Number(whBaseRentSqFt) || 35;
-      return Math.max(1000, carpet * rate);
+      const units = Math.max(1, Number(whUnitsCount) || Number(whLoadingDocks) || 1);
+      const rent = Number(whMonthlyRent) || 0;
+      return rent > 0 ? units * rent : 25000;
     }
     if (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office') {
-      const carpet = Number(commCarpetSqFt) || 1000;
-      const base = Number(commBaseRentSqFt) || 65;
-      const cam = Number(commCamSqFt) || 15;
-      return Math.max(1000, (carpet * base) + (carpet * cam));
+      const units = Math.max(1, Number(commUnitsCount) || 1);
+      const rent = Number(commMonthlyRent) || 0;
+      return rent > 0 ? units * rent : 25000;
     }
     if (selectedAsset.type === 'Farmhouse' || selectedAsset.type === 'Independent House' || selectedAsset.type === 'Villa') {
       return Math.max(1000, Number(villaMonthlyRent) || 45000);
@@ -725,30 +731,24 @@ export default function AddPropertyModal() {
           }
         }
       } else if (selectedAsset.type === 'Warehouse') {
-        if (!whCarpetAreaSqFt || Number(whCarpetAreaSqFt) <= 0) {
-          errors.whCarpetAreaSqFt = 'Enter carpet area in sq.ft';
+        if (!whUnitsCount || Number(whUnitsCount) < 1) {
+          errors.whUnitsCount = 'Enter total units / bays (min 1)';
         }
-        if (!whClearHeightFt || Number(whClearHeightFt) <= 0) {
-          errors.whClearHeightFt = 'Enter clear height (feet)';
+        if (!whMonthlyRent || Number(whMonthlyRent) <= 0) {
+          errors.whMonthlyRent = 'Enter monthly rent (₹)';
         }
-        if (!whBaseRentSqFt || Number(whBaseRentSqFt) <= 0) {
-          errors.whBaseRentSqFt = 'Enter base rent (₹/sq.ft)';
-        }
-        if (!whLoadingDocks || Number(whLoadingDocks) < 1) {
-          errors.whLoadingDocks = 'Enter dock count';
+        if (whSecurityDeposit === '' || Number(whSecurityDeposit) < 0) {
+          errors.whSecurityDeposit = 'Enter security deposit (₹)';
         }
       } else if (selectedAsset.type === 'Office' || selectedAsset.type === 'Commercial') {
-        if (!commCarpetSqFt || Number(commCarpetSqFt) <= 0) {
-          errors.commCarpetSqFt = 'Enter usable carpet area (sq.ft)';
+        if (!commUnitsCount || Number(commUnitsCount) < 1) {
+          errors.commUnitsCount = 'Enter total units / suites (min 1)';
         }
-        if (!commBaseRentSqFt || Number(commBaseRentSqFt) <= 0) {
-          errors.commBaseRentSqFt = 'Enter base rent (₹/sq.ft)';
+        if (!commMonthlyRent || Number(commMonthlyRent) <= 0) {
+          errors.commMonthlyRent = 'Enter monthly rent (₹)';
         }
-        if (commCamSqFt === '' || Number(commCamSqFt) < 0) {
-          errors.commCamSqFt = 'Enter CAM charges (₹/sq.ft)';
-        }
-        if (!commWorkstations || Number(commWorkstations) < 1) {
-          errors.commWorkstations = 'Enter workstation capacity';
+        if (commSecurityDeposit === '' || Number(commSecurityDeposit) < 0) {
+          errors.commSecurityDeposit = 'Enter security deposit (₹)';
         }
       } else if (selectedAsset.type === 'Independent House' || selectedAsset.type === 'Villa' || selectedAsset.type === 'Farmhouse') {
         if (!villaBedrooms || Number(villaBedrooms) < 1) {
@@ -890,7 +890,9 @@ export default function AddPropertyModal() {
       maintenanceFee: (selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment')
         ? Math.max(0, Number(flatMaintenanceFee) || 0)
         : (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office')
-        ? Math.max(0, Math.round((Number(commCarpetSqFt) || 0) * (Number(commCamSqFt) || 0)))
+        ? Math.max(0, Number(commMaintenanceFee) || 0)
+        : selectedAsset.type === 'Warehouse'
+        ? Math.max(0, Number(whMaintenanceFee) || 0)
         : 0,
       amenities: amenitiesMap[selectedAsset.type] || ['24/7 Security', 'Elevator', 'Power Backup'],
       submittedDocs: submittedDocsPayload,
@@ -921,6 +923,28 @@ export default function AddPropertyModal() {
             bedrooms: 2,
             bathrooms: 2
           }))
+        : !isPgAsset && (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse')
+        ? Array.from({ length: totalUnits }, (_, idx) => {
+            const isWh = selectedAsset.type === 'Warehouse';
+            const floor = Math.ceil((idx + 1) / 2);
+            const unitNumber = isWh ? `Bay ${idx + 1}` : `Suite ${floor}0${(idx % 2) + 1}`;
+            const perUnitRent = Math.max(0, Number(isWh ? whMonthlyRent : commMonthlyRent) || 0);
+            const perUnitDeposit = Math.max(0, Number(isWh ? whSecurityDeposit : commSecurityDeposit) || 0);
+            const perUnitArea = Math.max(100, Number(isWh ? whCarpetAreaSqFt : commCarpetSqFt) || (isWh ? 5000 : 1000));
+            return {
+              id: `unit-${Date.now()}-${idx}-${unitNumber.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+              propertyId: '',
+              unitNumber,
+              floor,
+              type: selectedAsset.type,
+              rentAmount: perUnitRent,
+              depositAmount: perUnitDeposit,
+              status: 'VACANT' as const,
+              areaSqFt: perUnitArea,
+              bedrooms: 0,
+              bathrooms: 1
+            };
+          })
         : !isPgAsset && (selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment') && flatUnitNumber.trim()
         ? [
             {
@@ -2199,153 +2223,145 @@ export default function AddPropertyModal() {
                 </div>
               )}
 
-              {/* WAREHOUSE ONLY */}
+              {/* WAREHOUSE ONLY — Simplified Monthly Rent & Deposit Form */}
               {selectedAsset.type === 'Warehouse' && (
                 <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#D2DDD7] space-y-4 shadow-2xs">
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <label className="text-[11px] font-bold text-[#171717]">
-                          Clear Carpet Area (sq.ft) <span className="text-rose-600">*</span>
+                          Units / Loading Bays <span className="text-rose-600">*</span>
                         </label>
-                        {fieldErrors.whCarpetAreaSqFt && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.whCarpetAreaSqFt}
-                          </span>
+                        {fieldErrors.whUnitsCount && (
+                          <span className="text-[9px] font-bold text-rose-600">{fieldErrors.whUnitsCount}</span>
                         )}
                       </div>
                       <input
-                        type="number"
-                        placeholder="e.g. 25000"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 1"
+                        value={whUnitsCount === 0 ? '' : String(whUnitsCount)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setWhUnitsCount(clean === '' ? '' : Math.max(1, Number(clean)));
+                          clearFieldError('whUnitsCount');
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
+                          fieldErrors.whUnitsCount ? 'border-rose-500 bg-rose-50/20' : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="text-[11px] font-bold text-[#171717]">
+                          Monthly Rent per Bay (₹) <span className="text-rose-600">*</span>
+                        </label>
+                        {fieldErrors.whMonthlyRent && (
+                          <span className="text-[9px] font-bold text-rose-600">{fieldErrors.whMonthlyRent}</span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 50000"
+                        value={whMonthlyRent === 0 ? '' : String(whMonthlyRent)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setWhMonthlyRent(clean === '' ? '' : Number(clean));
+                          clearFieldError('whMonthlyRent');
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
+                          fieldErrors.whMonthlyRent ? 'border-rose-500 bg-rose-50/20' : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="text-[11px] font-bold text-[#171717]">
+                          Security Deposit (₹) <span className="text-rose-600">*</span>
+                        </label>
+                        {fieldErrors.whSecurityDeposit && (
+                          <span className="text-[9px] font-bold text-rose-600">{fieldErrors.whSecurityDeposit}</span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 150000"
+                        value={whSecurityDeposit === '' ? '' : String(whSecurityDeposit)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setWhSecurityDeposit(clean === '' ? '' : Number(clean));
+                          clearFieldError('whSecurityDeposit');
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
+                          fieldErrors.whSecurityDeposit ? 'border-rose-500 bg-rose-50/20' : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-[#171717]">Monthly Maintenance (₹) (Optional)</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 5000"
+                        value={whMaintenanceFee === '' ? '' : String(whMaintenanceFee)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setWhMaintenanceFee(clean === '' ? '' : Number(clean));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs font-bold text-[#171717] focus:outline-none focus:border-[#171717]"
+                      />
+                    </div>
+                  </div>
+
+                  {Number(whMonthlyRent) > 0 && (
+                    <div className="p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-[#171717]">
+                        Total Monthly: ₹{((Math.max(1, Number(whUnitsCount) || 1) * Number(whMonthlyRent)) + (Number(whMaintenanceFee) || 0)).toLocaleString('en-IN')}/mo
+                      </span>
+                      <span className="text-[#546E7A] font-semibold">
+                        Deposit: ₹{(Number(whSecurityDeposit) || 0).toLocaleString('en-IN')}/bay
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#E0E0E0]">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-[#546E7A]">Area (sq.ft) (Optional)</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 5000"
                         value={whCarpetAreaSqFt}
-                        onChange={(e) => {
-                          setWhCarpetAreaSqFt(e.target.value);
-                          clearFieldError('whCarpetAreaSqFt');
-                        }}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.whCarpetAreaSqFt
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
-                        }`}
+                        onChange={(e) => setWhCarpetAreaSqFt(e.target.value.replace(/[^0-9]/g, ''))}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
                       />
                     </div>
-
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-[#171717]">
-                          Clear Height (Feet) <span className="text-rose-600">*</span>
-                        </label>
-                        {fieldErrors.whClearHeightFt && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.whClearHeightFt}
-                          </span>
-                        )}
-                      </div>
+                      <label className="text-[11px] font-bold text-[#546E7A]">Clear Height (ft) (Optional)</label>
                       <input
-                        type="number"
-                        placeholder="e.g. 32"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 24"
                         value={whClearHeightFt}
-                        onChange={(e) => {
-                          setWhClearHeightFt(e.target.value);
-                          clearFieldError('whClearHeightFt');
-                        }}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.whClearHeightFt
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-[#171717]">
-                          Base Rent (₹/sq.ft/month) <span className="text-rose-600">*</span>
-                        </label>
-                        {fieldErrors.whBaseRentSqFt && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.whBaseRentSqFt}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="number"
-                        placeholder="e.g. 28"
-                        value={whBaseRentSqFt}
-                        onChange={(e) => {
-                          setWhBaseRentSqFt(e.target.value);
-                          clearFieldError('whBaseRentSqFt');
-                        }}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.whBaseRentSqFt
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] focus:border-[#171717]'
-                        }`}
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-[#171717]">
-                          Loading Docks <span className="text-rose-600">*</span>
-                        </label>
-                        {fieldErrors.whLoadingDocks && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.whLoadingDocks}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="number"
-                        placeholder="e.g. 4"
-                        value={whLoadingDocks}
-                        onChange={(e) => {
-                          setWhLoadingDocks(e.target.value);
-                          clearFieldError('whLoadingDocks');
-                        }}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.whLoadingDocks
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] focus:border-[#171717]'
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5 pt-1 border-t border-[#E0E0E0]">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-[#171717]">Deposit (Months)</label>
-                      <input
-                        type="number"
-                        placeholder="e.g. 6"
-                        value={whSecurityDepositMonths}
-                        onChange={(e) => setWhSecurityDepositMonths(e.target.value)}
+                        onChange={(e) => setWhClearHeightFt(e.target.value.replace(/[^0-9]/g, ''))}
                         className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-[#171717]">Lock-in (Months)</label>
+                      <label className="text-[11px] font-bold text-[#546E7A]">Lock-in (Months)</label>
                       <input
-                        type="number"
-                        placeholder="e.g. 36"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 11"
                         value={whLockInMonths}
-                        onChange={(e) => setWhLockInMonths(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-[#171717]">Annual Escalation %</label>
-                      <input
-                        type="number"
-                        placeholder="e.g. 5"
-                        value={whEscalationPercent}
-                        onChange={(e) => setWhEscalationPercent(e.target.value)}
+                        onChange={(e) => setWhLockInMonths(e.target.value.replace(/[^0-9]/g, ''))}
                         className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
                       />
                     </div>
@@ -2353,148 +2369,146 @@ export default function AddPropertyModal() {
                 </div>
               )}
 
-              {/* COMMERCIAL / OFFICE ONLY */}
+              {/* COMMERCIAL / OFFICE ONLY — Simplified Monthly Rent & Deposit Form (No per-sq.ft CAM trap) */}
               {(selectedAsset.type === 'Office' || selectedAsset.type === 'Commercial') && (
                 <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#D2DDD7] space-y-4 shadow-2xs">
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <label className="text-[11px] font-bold text-[#171717]">
-                          Carpet Area (sq.ft) <span className="text-rose-600">*</span>
+                          Units / Office Suites <span className="text-rose-600">*</span>
                         </label>
-                        {fieldErrors.commCarpetSqFt && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.commCarpetSqFt}
-                          </span>
+                        {fieldErrors.commUnitsCount && (
+                          <span className="text-[9px] font-bold text-rose-600">{fieldErrors.commUnitsCount}</span>
                         )}
                       </div>
                       <input
-                        type="number"
-                        placeholder="e.g. 6500"
-                        value={commCarpetSqFt}
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 1"
+                        value={commUnitsCount === 0 ? '' : String(commUnitsCount)}
                         onChange={(e) => {
-                          setCommCarpetSqFt(e.target.value);
-                          clearFieldError('commCarpetSqFt');
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setCommUnitsCount(clean === '' ? '' : Math.max(1, Number(clean)));
+                          clearFieldError('commUnitsCount');
                         }}
                         className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.commCarpetSqFt
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
+                          fieldErrors.commUnitsCount ? 'border-rose-500 bg-rose-50/20' : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
                         }`}
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-[#171717]">Fit-Out Status</label>
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="text-[11px] font-bold text-[#171717]">
+                          Monthly Rent per Suite (₹) <span className="text-rose-600">*</span>
+                        </label>
+                        {fieldErrors.commMonthlyRent && (
+                          <span className="text-[9px] font-bold text-rose-600">{fieldErrors.commMonthlyRent}</span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 12000"
+                        value={commMonthlyRent === 0 ? '' : String(commMonthlyRent)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setCommMonthlyRent(clean === '' ? '' : Number(clean));
+                          clearFieldError('commMonthlyRent');
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
+                          fieldErrors.commMonthlyRent ? 'border-rose-500 bg-rose-50/20' : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="text-[11px] font-bold text-[#171717]">
+                          Security Deposit (₹) <span className="text-rose-600">*</span>
+                        </label>
+                        {fieldErrors.commSecurityDeposit && (
+                          <span className="text-[9px] font-bold text-rose-600">{fieldErrors.commSecurityDeposit}</span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 50000"
+                        value={commSecurityDeposit === '' ? '' : String(commSecurityDeposit)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setCommSecurityDeposit(clean === '' ? '' : Number(clean));
+                          clearFieldError('commSecurityDeposit');
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
+                          fieldErrors.commSecurityDeposit ? 'border-rose-500 bg-rose-50/20' : 'border-[#D2DDD7] text-[#171717] focus:border-[#171717]'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-[#171717]">Monthly Maintenance (₹) (Optional)</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 2000"
+                        value={commMaintenanceFee === '' ? '' : String(commMaintenanceFee)}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+                          setCommMaintenanceFee(clean === '' ? '' : Number(clean));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs font-bold text-[#171717] focus:outline-none focus:border-[#171717]"
+                      />
+                    </div>
+                  </div>
+
+                  {Number(commMonthlyRent) > 0 && (
+                    <div className="p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-[#171717]">
+                        Total Monthly: ₹{((Math.max(1, Number(commUnitsCount) || 1) * Number(commMonthlyRent)) + (Number(commMaintenanceFee) || 0)).toLocaleString('en-IN')}/mo
+                      </span>
+                      <span className="text-[#546E7A] font-semibold">
+                        Deposit: ₹{(Number(commSecurityDeposit) || 0).toLocaleString('en-IN')}/suite
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#E0E0E0]">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-[#546E7A]">Fit-Out Status</label>
                       <select
                         value={commFitOutStatus}
                         onChange={(e) => setCommFitOutStatus(e.target.value as any)}
                         className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs bg-white font-bold"
                       >
-                        <option value="Plug & Play Furnished">Plug & Play Furnished</option>
+                        <option value="Plug & Play Furnished">Plug &amp; Play Furnished</option>
                         <option value="Warm Shell">Warm Shell</option>
                         <option value="Bare Shell">Bare Shell</option>
                       </select>
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-[#171717]">
-                          Base Rent (₹/sq.ft/month) <span className="text-rose-600">*</span>
-                        </label>
-                        {fieldErrors.commBaseRentSqFt && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.commBaseRentSqFt}
-                          </span>
-                        )}
-                      </div>
+                      <label className="text-[11px] font-bold text-[#546E7A]">Area (sq.ft) (Optional)</label>
                       <input
-                        type="number"
-                        placeholder="e.g. 95"
-                        value={commBaseRentSqFt}
-                        onChange={(e) => {
-                          setCommBaseRentSqFt(e.target.value);
-                          clearFieldError('commBaseRentSqFt');
-                        }}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.commBaseRentSqFt
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] focus:border-[#171717]'
-                        }`}
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-[#171717]">
-                          CAM Charges (₹/sq.ft) <span className="text-rose-600">*</span>
-                        </label>
-                        {fieldErrors.commCamSqFt && (
-                          <span className="text-[9px] font-bold text-rose-600 flex items-center gap-0.5 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
-                            <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
-                            {fieldErrors.commCamSqFt}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="number"
-                        placeholder="e.g. 18"
-                        value={commCamSqFt}
-                        onChange={(e) => {
-                          setCommCamSqFt(e.target.value);
-                          clearFieldError('commCamSqFt');
-                        }}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none ${
-                          fieldErrors.commCamSqFt
-                            ? 'border-rose-500 bg-rose-50/20 ring-1 ring-rose-500/30'
-                            : 'border-[#D2DDD7] focus:border-[#171717]'
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5 pt-1 border-t border-[#E0E0E0]">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-[#171717]">Workstations</label>
-                        {fieldErrors.commWorkstations && (
-                          <span className="text-[9px] font-bold text-rose-600">
-                            {fieldErrors.commWorkstations}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="number"
-                        placeholder="e.g. 85"
-                        value={commWorkstations}
-                        onChange={(e) => {
-                          setCommWorkstations(e.target.value);
-                          clearFieldError('commWorkstations');
-                        }}
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 600"
+                        value={commCarpetSqFt}
+                        onChange={(e) => setCommCarpetSqFt(e.target.value.replace(/[^0-9]/g, ''))}
                         className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-[#171717]">Car Bays</label>
+                      <label className="text-[11px] font-bold text-[#546E7A]">Lock-in (Months)</label>
                       <input
-                        type="number"
-                        placeholder="e.g. 12"
-                        value={commCarBays}
-                        onChange={(e) => setCommCarBays(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-[#171717]">Lock-in (Mo)</label>
-                      <input
-                        type="number"
-                        placeholder="e.g. 36"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="e.g. 11"
                         value={commLockInMonths}
-                        onChange={(e) => setCommLockInMonths(e.target.value)}
+                        onChange={(e) => setCommLockInMonths(e.target.value.replace(/[^0-9]/g, ''))}
                         className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
                       />
                     </div>

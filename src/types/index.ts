@@ -219,7 +219,7 @@ export interface Tenant {
   originalUnitDeposit?: number;
   depositShareAmount?: number;
   depositReimburseToTenantId?: string;
-  depositReimburseStatus?: 'NONE' | 'REQUESTED' | 'PAID';
+  depositReimburseStatus?: 'NONE' | 'REQUESTED' | 'PAID' | 'REFUND_PENDING' | 'OWNER_REFUNDED_PENDING_ROOMMATE' | 'REFUNDED';
   coTenantId?: string;
   coTenantName?: string;
   coTenantPhone?: string;
@@ -412,7 +412,7 @@ export interface Roommate {
   rentShare: number;
   maintenanceShare?: number;
   depositShare?: number;
-  depositReimburseStatus?: 'NONE' | 'REQUESTED' | 'PAID';
+  depositReimburseStatus?: 'NONE' | 'REQUESTED' | 'PAID' | 'REFUND_PENDING' | 'OWNER_REFUNDED_PENDING_ROOMMATE' | 'REFUNDED';
   depositReimburseToTenantId?: string;
   roommateGroupId?: string;
   utilityShare: number;
