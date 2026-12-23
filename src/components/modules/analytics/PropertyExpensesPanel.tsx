@@ -8,6 +8,7 @@ import { Plus, Trash2, X, Wrench, Receipt, Building2, AlertCircle } from 'lucide
 
 const EXPENSE_CATEGORIES: PropertyExpenseCategory[] = [
   'Owner Maintenance',
+  'Electricity Bill (PG / Common)',
   'Repairs & Plumbing',
   'Electrical & Wiring',
   'Painting & Cleaning',
@@ -23,19 +24,25 @@ interface PropertyExpensesPanelProps {
   title?: string;
   subtitle?: string;
   externalOpenTrigger?: number;
+  defaultCategory?: PropertyExpenseCategory;
+  pgOnly?: boolean;
 }
 
 export default function PropertyExpensesPanel({
   title = 'Actual Building, PG & Room Expenses',
   subtitle = 'Log real owner maintenance & manager operating expenses straight into your database',
-  externalOpenTrigger = 0
+  externalOpenTrigger = 0,
+  defaultCategory = 'Owner Maintenance',
+  pgOnly = false
 }: PropertyExpensesPanelProps) {
   const { properties, pgRooms, tickets, currentUser, activeRole, addNotification } = useAppState();
 
   const accessibleProperties = useMemo(() => {
-    if (activeRole === 'admin' || activeRole === 'manager') return properties;
-    return properties.filter(p => p.ownerId === currentUser?.id);
-  }, [properties, activeRole, currentUser?.id]);
+    const scoped = (activeRole === 'admin' || activeRole === 'manager')
+      ? properties
+      : properties.filter(p => p.ownerId === currentUser?.id);
+    return pgOnly ? scoped.filter(p => isPgPropertyType(p.type)) : scoped;
+  }, [properties, activeRole, currentUser?.id, pgOnly]);
 
   const accessiblePropIds = useMemo(
     () => new Set(accessibleProperties.map(p => p.id)),
@@ -53,7 +60,7 @@ export default function PropertyExpensesPanel({
   const [form, setForm] = useState({
     propertyId: '',
     unitOrRoom: '',
-    category: 'Owner Maintenance' as PropertyExpenseCategory,
+    category: defaultCategory as PropertyExpenseCategory,
     title: '',
     amount: '',
     expenseDate: new Date().toISOString().split('T')[0],
@@ -177,7 +184,7 @@ export default function PropertyExpensesPanel({
       setForm({
         propertyId: form.propertyId,
         unitOrRoom: '',
-        category: 'Owner Maintenance',
+        category: defaultCategory,
         title: '',
         amount: '',
         expenseDate: new Date().toISOString().split('T')[0],
@@ -218,10 +225,12 @@ export default function PropertyExpensesPanel({
   };
 
   const filteredExpenses = useMemo(() => {
-    return filterPropertyId === 'ALL'
-      ? expenses
-      : expenses.filter(e => e.propertyId === filterPropertyId);
-  }, [expenses, filterPropertyId]);
+    return expenses.filter(e => {
+      if (pgOnly && !accessiblePropIds.has(e.propertyId)) return false;
+      if (filterPropertyId !== 'ALL' && e.propertyId !== filterPropertyId) return false;
+      return true;
+    });
+  }, [expenses, filterPropertyId, pgOnly, accessiblePropIds]);
 
   const ownerMaintenanceTickets = useMemo(() => {
     return tickets.filter(t => {

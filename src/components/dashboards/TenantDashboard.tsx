@@ -3371,7 +3371,8 @@ Official copy registered in the Staywise Tenancy Portal.`;
         {/* Right Span 4: Power Bill & Service Requests */}
         <div className="lg:col-span-4 space-y-5">
           
-          {/* Unit Electricity Bill */}
+          {/* Unit Electricity Bill (Hidden for PG — PG electricity is paid as a building expense by the owner) */}
+          {normalizedCategory !== 'PG' && (
           <div className="rounded-3xl bg-[#E8F0EC] border border-[#D2DDD7] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[#171717] flex items-center gap-1.5">
@@ -3413,6 +3414,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
               </div>
             )}
           </div>
+          )}
 
           {/* Service Requests */}
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 space-y-3 shadow-xs">

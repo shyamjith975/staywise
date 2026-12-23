@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../lib/db';
 import { invalidateBootstrapCache } from '../../../lib/cache/apiCache';
+import { isPgPropertyType } from '../../../lib/occupancy/calculator';
 
 export async function GET() {
   try {
@@ -15,6 +16,19 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    if (body.propertyId) {
+      const prop = await db.properties.findById(String(body.propertyId));
+      if (prop && isPgPropertyType(prop.type)) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'PG_ELECTRICITY_IS_EXPENSE',
+            error: 'Electricity bills for PG properties are recorded as property expenses (via /api/expenses), not billed to individual bed tenants.'
+          },
+          { status: 400 }
+        );
+      }
+    }
     const newBill = await db.bills.create({
       ...body,
       id: body.id || `ebill-${Date.now()}`,

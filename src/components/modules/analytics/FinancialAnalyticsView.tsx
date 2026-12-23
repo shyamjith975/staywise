@@ -352,13 +352,23 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         const unpaidInvoiceCount = propInvs.filter(i => i.status !== 'Paid').length;
 
         // Real expenses from SQLite ONLY (zero flat 12% estimate!):
-        // logged property_expenses (owner maintenance + manager/building/room) + tickets + electricity + CAM
+        // logged property_expenses (owner maintenance + PG electricity + manager/building/room) + tickets + electricity_bills + CAM
         const propLoggedExps = ownerCustomExpenses.filter(e => e.propertyId === p.id);
+        const loggedElecExpense = propLoggedExps
+          .filter(e => String(e.category || '').toLowerCase().includes('electricity'))
+          .reduce((s, e) => s + Number(e.amount || 0), 0);
         const ownerMaintExpense = propLoggedExps
-          .filter(e => e.category === 'Owner Maintenance' || String(e.paidBy).toLowerCase() === 'owner')
+          .filter(e =>
+            !String(e.category || '').toLowerCase().includes('electricity') &&
+            (e.category === 'Owner Maintenance' || String(e.paidBy).toLowerCase() === 'owner')
+          )
           .reduce((s, e) => s + Number(e.amount || 0), 0);
         const managerOpsExpense = propLoggedExps
-          .filter(e => e.category !== 'Owner Maintenance' && String(e.paidBy).toLowerCase() !== 'owner')
+          .filter(e =>
+            !String(e.category || '').toLowerCase().includes('electricity') &&
+            e.category !== 'Owner Maintenance' &&
+            String(e.paidBy).toLowerCase() !== 'owner'
+          )
           .reduce((s, e) => s + Number(e.amount || 0), 0);
         const loggedExpenseTotal = propLoggedExps.reduce((s, e) => s + Number(e.amount || 0), 0);
 
@@ -368,9 +378,9 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           0
         );
         const propBills = ownerBills.filter(b => b.propertyId === p.id);
-        const electricityExpense = propBills.reduce((s, b) => s + Number(b.totalAmount || 0), 0);
+        const electricityExpense = loggedElecExpense + propBills.reduce((s, b) => s + Number(b.totalAmount || 0), 0);
         const camExpense = isCommercialPropertyType(p.type) ? camSharePerCommProp : 0;
-        const monthlyOpex = loggedExpenseTotal + ticketExpense + electricityExpense + camExpense;
+        const monthlyOpex = loggedExpenseTotal + ticketExpense + propBills.reduce((s, b) => s + Number(b.totalAmount || 0), 0) + camExpense;
 
         const monthlyNoi = collectedRent - monthlyOpex;
         const inflow = expectedMonthly * 12;

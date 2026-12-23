@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
+import PropertyExpensesPanel from '../analytics/PropertyExpensesPanel';
 import { PGBed, PGBedStatus } from '../../../types';
 import { 
   BedDouble, 
@@ -623,7 +624,7 @@ export default function PGBedManagementView() {
             }`}
           >
             <Zap className="h-3.5 w-3.5" />
-            <span>Electricity Split</span>
+            <span>Electricity Expense</span>
           </button>
           <button
             onClick={() => setActiveTab('MEALS')}
@@ -1535,229 +1536,25 @@ export default function PGBedManagementView() {
         </div>
       )}
 
-      {/* TAB 2: PG ELECTRICITY MANAGEMENT */}
+      {/* TAB 2: PG ELECTRICITY EXPENSE (Paid as building expense, NOT billed to individual bed tenants) */}
       {activeTab === 'ELECTRICITY' && (
         <div className="space-y-4">
-          
-          {/* Active Room Filter Banner */}
-          {selectedRoomFilter && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 shadow-sm">
-              <div className="flex items-center gap-2.5">
-                <Zap className="h-5 w-5 text-amber-700 shrink-0" />
-                <div>
-                  <span className="text-xs font-bold text-amber-950">
-                    Showing Power &amp; Sub-meter Details for: <span className="font-black text-amber-900">Room {selectedRoomFilter}</span>
-                  </span>
-                  <span className="text-[11px] text-amber-700 ml-2 font-mono font-semibold">
-                    (Asset ID: ROOM-{selectedRoomFilter} • Sub-Meter: SUB-{selectedRoomFilter})
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedRoomFilter(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-900 text-xs font-bold border border-amber-300 shadow-sm transition shrink-0"
-              >
-                Clear Filter / Show All Rooms
-              </button>
-            </div>
-          )}
-
-          <div className="bg-white p-5 rounded-3xl border border-[#D2DDD7] space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
-                  Sub-Meter Billing Architecture
-                </span>
-                <h2 className="text-base font-extrabold text-[#171717] mt-1">PG Electricity Multi-Method Split Engine</h2>
-                <p className="text-xs text-[#546E7A]">
-                  Supports Equal Split (entire building), Sub-meter per room kWh, and Roommate-level splits feeding directly into monthly tenant invoices.
-                </p>
-              </div>
-
-              <button
-                onClick={() => {
-                  if (activePgRooms.length > 0) {
-                    setMeterModalRoomId(activePgRooms[0].roomNumber);
-                    setMeterModalReading(activePgRooms[0].submeterReading || 0);
-                    setMeterModalSplitMethod(activePgRooms[0].electricitySplitMethod || 'Submeter');
-                  }
-                  setIsUpdateSubmeterModalOpen(true);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition self-start sm:self-auto cursor-pointer"
-              >
-                <Plus className="h-4 w-4 text-[#a31c1b]" />
-                <span>+ Update Room Sub-Meter</span>
-              </button>
-            </div>
-
-            {/* Bill Input / Config Bar */}
-            <div className="p-3.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2">
-                <Zap className="h-4 w-4 text-[#06110c]" />
-                <span className="font-bold text-[#171717]">Total Building Electricity Bill (₹):</span>
-                <input
-                  type="number"
-                  value={totalBuildingBill}
-                  onChange={(e) => setTotalBuildingBill(Number(e.target.value) || 0)}
-                  placeholder="e.g. 20000"
-                  className="w-32 px-3 py-1.5 rounded-xl border border-[#D2DDD7] bg-white font-mono font-bold text-[#171717] text-xs"
-                />
-              </div>
-              <div className="text-[11px] text-[#546E7A]">
-                Active Occupied Tenants: <b className="text-[#171717]">{occupiedBeds}</b> • Configured Rooms: <b className="text-[#171717]">{activePgRooms.length}</b>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Method 1: Equal Split */}
-              <div className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#F7F8F6] space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-xs text-[#171717]">
-                  <Zap className="h-4 w-4 text-amber-500" />
-                  <span>1. Equal Split Across Tenants</span>
-                </div>
-                <div className="text-xs text-[#171717] bg-white p-3 rounded-xl border border-[#D2DDD7] font-mono">
-                  Total Bill: ₹{totalBuildingBill.toLocaleString('en-IN')}<br/>
-                  ÷ {occupiedBeds} Occupied Tenants<br/>
-                  = <span className="font-bold text-emerald-700">
-                    ₹{occupiedBeds > 0 && totalBuildingBill > 0 ? Math.round(totalBuildingBill / occupiedBeds).toLocaleString('en-IN') : 0} each
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#546E7A]">
-                  Standard baseline mode for hostels without submetering. Split is computed on 1st of each month.
-                </p>
-              </div>
-
-              {/* Method 2: Sub-meter per room */}
-              <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-xs text-indigo-900">
-                  <Zap className="h-4 w-4 text-indigo-600" />
-                  <span>2. Sub-Meter kWh Precision</span>
-                </div>
-                {activePgRooms.length > 0 ? (
-                  <div className="text-xs text-[#171717] bg-white p-3 rounded-xl border border-indigo-100 font-mono">
-                    Room {activePgRooms[0].roomNumber}: {roomOverrides[activePgRooms[0].roomNumber]?.submeterReading ?? (activePgRooms[0].submeterReading || 0)} kWh<br/>
-                    Rate: ₹8.5/kWh<br/>
-                    = <span className="font-bold text-indigo-700">
-                      ₹{Math.round((roomOverrides[activePgRooms[0].roomNumber]?.submeterReading ?? (activePgRooms[0].submeterReading || 0)) * 8.5).toLocaleString('en-IN')} billed to Room {activePgRooms[0].roomNumber}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="text-xs text-[#546E7A] bg-white p-3 rounded-xl border border-indigo-100">
-                    No rooms onboarded yet
-                  </div>
-                )}
-                <p className="text-[11px] text-[#546E7A]">
-                  AC rooms equipped with IoT sub-meters bill according to actual energy consumption.
-                </p>
-              </div>
-
-              {/* Method 3: Roommate Split */}
-              <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/50 space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-xs text-emerald-900">
-                  <Zap className="h-4 w-4 text-emerald-600" />
-                  <span>3. Room-Level Split</span>
-                </div>
-                <div className="text-xs text-[#171717] bg-white p-3 rounded-xl border border-emerald-100 font-mono">
-                  Sub-meter room bill<br/>
-                  ÷ Active Roommates in Room<br/>
-                  = <span className="font-bold text-emerald-700">Equally divided per occupant</span>
-                </div>
-                <p className="text-[11px] text-[#546E7A]">
-                  Equal divide among occupants in quadruple sharing dorm rooms.
-                </p>
-              </div>
-            </div>
-
-            {/* Room Level Sub-meter Readings Table */}
-            <div className="mt-4 border-t border-[#D2DDD7] pt-4">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-bold text-[#171717]">Live Room Sub-meter Log &amp; Split Method</h3>
-                {selectedRoomFilter && (
-                  <span className="text-[11px] text-amber-700 font-bold">
-                    Filtered to Room {selectedRoomFilter} (ROOM-{selectedRoomFilter})
-                  </span>
-                )}
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead>
-                    <tr className="border-b border-[#D2DDD7] text-[#546E7A] uppercase text-[10px]">
-                      <th className="py-2">Room &amp; Asset ID</th>
-                      <th className="py-2">Floor</th>
-                      <th className="py-2">Sharing</th>
-                      <th className="py-2">Split Method</th>
-                      <th className="py-2">Latest Sub-meter</th>
-                      <th className="py-2">Billed Amount</th>
-                      <th className="py-2">Status</th>
-                      <th className="py-2 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#D2DDD7]/50">
-                    {activePgRooms.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="py-8 text-center text-[#546E7A]">
-                          <p className="font-bold">No rooms configured for this property.</p>
-                          <p className="text-[11px] mt-0.5">Add PG rooms or units in Listings to begin logging electricity sub-meter readings.</p>
-                        </td>
-                      </tr>
-                    ) : (
-                      (selectedRoomFilter ? activePgRooms.filter(r => r.roomNumber === selectedRoomFilter) : activePgRooms).map((room) => {
-                        const override = roomOverrides[room.roomNumber];
-                        const reading = override?.submeterReading ?? room.submeterReading;
-                        const splitMethod = override?.electricitySplitMethod ?? room.electricitySplitMethod;
-                        const billed = reading !== undefined ? Math.round(reading * 8.5) : (occupiedBeds > 0 && totalBuildingBill > 0 ? Math.round(totalBuildingBill / occupiedBeds) : 0);
-
-                        return (
-                          <tr key={room.id} className="hover:bg-slate-50">
-                            <td className="py-2.5 font-bold text-[#171717]">
-                              <div>Room {room.roomNumber}</div>
-                              <div className="text-[10px] text-indigo-700 font-mono">ROOM-{room.roomNumber}</div>
-                            </td>
-                            <td className="py-2.5 text-[#546E7A]">Floor {room.floor}</td>
-                            <td className="py-2.5 text-[#546E7A]">{room.sharingType}</td>
-                            <td className="py-2.5">
-                              <span className="font-semibold px-2 py-0.5 rounded-md bg-[#E8F0EC] text-[#06110c] text-[10px]">
-                                {splitMethod}
-                              </span>
-                            </td>
-                            <td className="py-2.5 font-mono text-[#171717]">
-                              {reading !== undefined ? `${reading} kWh (SUB-${room.roomNumber})` : 'Shared main line'}
-                            </td>
-                            <td className="py-2.5 font-black text-[#171717]">
-                              ₹{billed.toLocaleString('en-IN')}
-                            </td>
-                            <td className="py-2.5 text-[#06110c] font-bold">
-                              {reading !== undefined ? (
-                                <span className="inline-flex items-center gap-1 text-emerald-700">
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                  <span>Reading Logged</span>
-                                </span>
-                              ) : (
-                                <span className="text-amber-700">Pending Reading</span>
-                              )}
-                            </td>
-                            <td className="py-2.5 text-right">
-                              <button
-                                onClick={() => {
-                                  setMeterModalRoomId(room.roomNumber);
-                                  setMeterModalReading(reading || 0);
-                                  setMeterModalSplitMethod(splitMethod || 'Submeter');
-                                  setIsUpdateSubmeterModalOpen(true);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#D2DDD7] text-[#06110c] text-[11px] font-bold transition"
-                              >
-                                Update
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-950">
+            <Zap className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-extrabold text-sm">PG Electricity Bills Are Recorded as Expenses</h3>
+              <p className="text-[11px] text-amber-900 mt-0.5">
+                Electricity bills for PG properties are no longer billed to individual bed tenants. Record each monthly PG electricity bill below as a real property expense — it syncs directly into your SQLite database and Financial Analytics.
+              </p>
             </div>
           </div>
+
+          <PropertyExpensesPanel
+            title="PG Electricity Bills & Building Expenses"
+            subtitle="Log monthly electricity bills and actual PG operating costs paid by owner or manager"
+            defaultCategory="Electricity Bill (PG / Common)"
+            pgOnly={true}
+          />
         </div>
       )}
 

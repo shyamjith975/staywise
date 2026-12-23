@@ -525,6 +525,7 @@ export interface CAMExpenseItem {
 
 export type PropertyExpenseCategory =
   | 'Owner Maintenance'
+  | 'Electricity Bill (PG / Common)'
   | 'Repairs & Plumbing'
   | 'Electrical & Wiring'
   | 'Painting & Cleaning'
