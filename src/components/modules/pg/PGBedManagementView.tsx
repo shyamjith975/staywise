@@ -94,18 +94,24 @@ export default function PGBedManagementView() {
   const [isMealModalOpen, setIsMealModalOpen] = useState(false);
   const [editingMealId, setEditingMealId] = useState<string | null>(null);
   const [mealForm, setMealForm] = useState<{
-    mealType: 'Breakfast' | 'Lunch' | 'Dinner';
+    propertyId: string;
+    mealType: 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks';
     menu: string;
     vendor: string;
     costPerMeal: number;
     optedInCount: number;
   }>({
+    propertyId: '',
     mealType: 'Breakfast',
     menu: '',
     vendor: '',
-    costPerMeal: 60,
+    costPerMeal: 0,
     optedInCount: 0
   });
+  const [isSavingMeal, setIsSavingMeal] = useState(false);
+  const [mealError, setMealError] = useState('');
+  const [confirmDeleteMealId, setConfirmDeleteMealId] = useState<string | null>(null);
+  const [deletingMealId, setDeletingMealId] = useState<string | null>(null);
 
   // Submeter modal state
   const [isUpdateSubmeterModalOpen, setIsUpdateSubmeterModalOpen] = useState(false);
@@ -124,14 +130,19 @@ export default function PGBedManagementView() {
   // Daily Food Menu Item Modal State
   const [isFoodModalOpen, setIsFoodModalOpen] = useState(false);
   const [foodItemForm, setFoodItemForm] = useState({
+    propertyId: '',
     name: '',
     category: 'Standard' as 'Standard' | 'Special' | 'Add-on',
     mealType: 'Breakfast' as 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks',
     dietaryTag: 'Vegetarian' as 'Vegetarian' | 'Non-Vegetarian' | 'Jain',
-    price: 60,
+    price: 0,
     availableTimings: '07:30 - 10:00 AM',
     description: ''
   });
+  const [isSavingFood, setIsSavingFood] = useState(false);
+  const [foodError, setFoodError] = useState('');
+  const [confirmDeleteFoodId, setConfirmDeleteFoodId] = useState<string | null>(null);
+  const [deletingFoodId, setDeletingFoodId] = useState<string | null>(null);
 
   // Check demo account vs real new onboarded owner
   const isDemoAccount = currentUser?.email === 'owner@staywise.com' || currentUser?.id === 'user-owner-vikram' || activeRole === 'admin';
@@ -1576,36 +1587,51 @@ export default function PGBedManagementView() {
               <button
                 onClick={() => {
                   setEditingMealId(null);
+                  setMealError('');
                   setMealForm({
+                    propertyId: pgPropertiesList[0]?.id || '',
                     mealType: 'Breakfast',
                     menu: '',
-                    vendor: 'Annapoorna Kitchens',
-                    costPerMeal: 60,
-                    optedInCount: 40
+                    vendor: '',
+                    costPerMeal: 0,
+                    optedInCount: 0
                   });
                   setIsMealModalOpen(true);
                 }}
                 className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition self-start sm:self-auto cursor-pointer"
               >
                 <Plus className="h-4 w-4 text-[#a31c1b]" />
-                <span>+ Add Meal Plan</span>
+                <span>Add Meal Plan</span>
               </button>
             </div>
+
+            {mealError && !isMealModalOpen && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {mealError}
+              </div>
+            )}
 
             {pgMeals.length === 0 ? (
               <div className="py-10 text-center border border-dashed border-[#D2DDD7] rounded-2xl p-6">
                 <Utensils className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
                 <h4 className="text-xs font-bold text-[#171717]">No Meal Plans Configured</h4>
-                <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;+ Add Meal Plan&rdquo; above to setup daily breakfast, lunch, or dinner menus.</p>
+                <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;Add Meal Plan&rdquo; above to add daily breakfast, lunch, or dinner menus.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {pgMeals.map((meal) => (
+                {pgMeals.map((meal) => {
+                  const propName = meal.propertyId ? pgPropertiesList.find(p => p.id === meal.propertyId)?.name : undefined;
+                  return (
                   <div key={meal.id} className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#ffffff] space-y-3 flex flex-col justify-between hover:shadow-sm transition">
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-[#171717]">{meal.mealType}</span>
-                        <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-md border border-[#D2DDD7]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-black text-[#171717]">{meal.mealType}</span>
+                          {propName && (
+                            <div className="text-[10px] font-medium text-[#546E7A]">{propName}</div>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-md border border-[#D2DDD7] shrink-0">
                           {meal.optedInCount} Students Opted-in
                         </span>
                       </div>
@@ -1621,36 +1647,71 @@ export default function PGBedManagementView() {
                       </div>
 
                       <div className="flex items-center justify-end gap-2 pt-1">
-                        <button
-                          onClick={() => {
-                            setEditingMealId(meal.id);
-                            setMealForm({
-                              mealType: meal.mealType,
-                              menu: meal.menu,
-                              vendor: meal.vendor,
-                              costPerMeal: meal.costPerMeal,
-                              optedInCount: meal.optedInCount
-                            });
-                            setIsMealModalOpen(true);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (confirm(`Remove the ${meal.mealType} meal plan?`)) {
-                              deletePgMeal(meal.id);
-                            }
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition"
-                        >
-                          Delete
-                        </button>
+                        {confirmDeleteMealId === meal.id ? (
+                          <>
+                            <span className="text-[10px] font-semibold text-rose-700 mr-auto">Delete plan?</span>
+                            <button
+                              type="button"
+                              disabled={deletingMealId === meal.id}
+                              onClick={async () => {
+                                setDeletingMealId(meal.id);
+                                setMealError('');
+                                const res = await deletePgMeal(meal.id);
+                                setDeletingMealId(null);
+                                if (res.success) {
+                                  setConfirmDeleteMealId(null);
+                                } else {
+                                  setMealError(res.error || 'Failed to delete meal plan.');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-bold transition cursor-pointer"
+                            >
+                              {deletingMealId === meal.id ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingMealId === meal.id}
+                              onClick={() => setConfirmDeleteMealId(null)}
+                              className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMealId(meal.id);
+                                setMealError('');
+                                setMealForm({
+                                  propertyId: meal.propertyId || '',
+                                  mealType: meal.mealType,
+                                  menu: meal.menu,
+                                  vendor: meal.vendor,
+                                  costPerMeal: meal.costPerMeal,
+                                  optedInCount: meal.optedInCount
+                                });
+                                setIsMealModalOpen(true);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteMealId(meal.id)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1683,28 +1744,54 @@ export default function PGBedManagementView() {
                 </div>
 
                 <button
-                  onClick={() => setIsFoodModalOpen(true)}
+                  onClick={() => {
+                    setFoodError('');
+                    setFoodItemForm({
+                      propertyId: pgPropertiesList[0]?.id || '',
+                      name: '',
+                      category: 'Standard',
+                      mealType: 'Breakfast',
+                      dietaryTag: 'Vegetarian',
+                      price: 0,
+                      availableTimings: '07:30 - 10:00 AM',
+                      description: ''
+                    });
+                    setIsFoodModalOpen(true);
+                  }}
                   className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition self-start sm:self-auto cursor-pointer"
                 >
                   <Plus className="h-4 w-4 text-[#a31c1b]" />
-                  <span>+ Add Food Menu Item</span>
+                  <span>Add Food Menu Item</span>
                 </button>
               </div>
+
+              {foodError && !isFoodModalOpen && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {foodError}
+                </div>
+              )}
 
               {foodMenuItems.length === 0 ? (
                 <div className="py-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl p-6 bg-[#F7F8F6]">
                   <Utensils className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
                   <h4 className="text-xs font-bold text-[#171717]">No Daily Menu Items Published</h4>
-                  <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;+ Add Food Menu Item&rdquo; above to publish dishes for breakfast, lunch, or dinner.</p>
+                  <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;Add Food Menu Item&rdquo; above to publish dishes for breakfast, lunch, or dinner.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {foodMenuItems.map((item) => (
+                  {foodMenuItems.map((item) => {
+                    const propName = item.propertyId ? pgPropertiesList.find(p => p.id === item.propertyId)?.name : undefined;
+                    return (
                     <div key={item.id} className="p-4 rounded-2xl border border-[#D2DDD7] bg-white space-y-2.5 flex flex-col justify-between hover:shadow-sm transition">
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black text-[#171717]">{item.name}</span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-black text-[#171717]">{item.name}</span>
+                            {propName && (
+                              <div className="text-[10px] font-medium text-[#546E7A]">{propName}</div>
+                            )}
+                          </div>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0 ${
                             item.dietaryTag === 'Vegetarian' 
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
                               : item.dietaryTag === 'Non-Vegetarian'
@@ -1724,21 +1811,52 @@ export default function PGBedManagementView() {
                         )}
                       </div>
 
-                      <div className="pt-2 border-t border-[#D2DDD7] flex items-center justify-between">
+                      <div className="pt-2 border-t border-[#D2DDD7] flex items-center justify-between gap-2">
                         <span className="text-xs font-black text-[#06110c] font-tabular">
                           ₹{item.price} / serving
                         </span>
-                        <button
-                          onClick={() => {
-                            if (confirm(`Delete menu item ${item.name}?`)) deleteFoodMenuItem(item.id);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition"
-                        >
-                          Delete
-                        </button>
+                        {confirmDeleteFoodId === item.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingFoodId === item.id}
+                              onClick={async () => {
+                                setDeletingFoodId(item.id);
+                                setFoodError('');
+                                const res = await deleteFoodMenuItem(item.id);
+                                setDeletingFoodId(null);
+                                if (res.success) {
+                                  setConfirmDeleteFoodId(null);
+                                } else {
+                                  setFoodError(res.error || 'Failed to delete menu item.');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-bold transition cursor-pointer"
+                            >
+                              {deletingFoodId === item.id ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingFoodId === item.id}
+                              onClick={() => setConfirmDeleteFoodId(null)}
+                              className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFoodId(item.id)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1858,24 +1976,60 @@ export default function PGBedManagementView() {
             </div>
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (editingMealId) {
-                  updatePgMeal(editingMealId, mealForm);
-                } else {
-                  addPgMeal({
-                    mealType: mealForm.mealType,
-                    menu: mealForm.menu,
-                    vendor: mealForm.vendor,
-                    costPerMeal: Number(mealForm.costPerMeal),
-                    optedInCount: Number(mealForm.optedInCount),
-                    date: new Date().toISOString().split('T')[0]
-                  });
+                setMealError('');
+                if (!mealForm.vendor.trim()) {
+                  setMealError('Please enter the kitchen / catering vendor name.');
+                  return;
                 }
-                setIsMealModalOpen(false);
+                if (Number(mealForm.costPerMeal) <= 0) {
+                  setMealError('Cost per plate must be greater than ₹0.');
+                  return;
+                }
+                setIsSavingMeal(true);
+                const payload = {
+                  propertyId: mealForm.propertyId || undefined,
+                  mealType: mealForm.mealType,
+                  menu: mealForm.menu.trim(),
+                  vendor: mealForm.vendor.trim(),
+                  costPerMeal: Number(mealForm.costPerMeal),
+                  optedInCount: Math.max(0, Number(mealForm.optedInCount) || 0)
+                };
+                const res = editingMealId
+                  ? await updatePgMeal(editingMealId, payload)
+                  : await addPgMeal({ ...payload, date: new Date().toISOString().split('T')[0] });
+                setIsSavingMeal(false);
+                if (res.success) {
+                  setIsMealModalOpen(false);
+                } else {
+                  setMealError(res.error || 'Failed to save meal plan.');
+                }
               }}
               className="space-y-3 text-xs"
             >
+              {mealError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                  {mealError}
+                </div>
+              )}
+
+              {pgPropertiesList.length > 0 && (
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">PG Property</label>
+                  <select
+                    value={mealForm.propertyId}
+                    onChange={(e) => setMealForm({ ...mealForm, propertyId: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                  >
+                    <option value="">All My PG Properties</option>
+                    {pgPropertiesList.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[#546E7A] font-semibold mb-1">Meal Timing / Type</label>
                 <select
@@ -1886,6 +2040,7 @@ export default function PGBedManagementView() {
                   <option value="Breakfast">Breakfast (Morning 7:30 - 9:30 AM)</option>
                   <option value="Lunch">Lunch (Afternoon 12:30 - 2:30 PM)</option>
                   <option value="Dinner">Dinner (Night 7:30 - 9:30 PM)</option>
+                  <option value="Snacks">Snacks &amp; Beverages</option>
                 </select>
               </div>
 
@@ -1896,7 +2051,7 @@ export default function PGBedManagementView() {
                   rows={3}
                   value={mealForm.menu}
                   onChange={(e) => setMealForm({ ...mealForm, menu: e.target.value })}
-                  placeholder="e.g. South Indian Idli, Vada, Sambar, Chutney &amp; Filter Coffee"
+                  placeholder="e.g. Idli, Vada, Sambar, Chutney & Coffee"
                   className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-medium focus:bg-white focus:outline-none"
                 />
               </div>
@@ -1908,8 +2063,9 @@ export default function PGBedManagementView() {
                     type="number"
                     required
                     min={1}
-                    value={mealForm.costPerMeal}
+                    value={mealForm.costPerMeal || ''}
                     onChange={(e) => setMealForm({ ...mealForm, costPerMeal: Number(e.target.value) })}
+                    placeholder="e.g. 65"
                     className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
                   />
                 </div>
@@ -1932,16 +2088,17 @@ export default function PGBedManagementView() {
                   required
                   value={mealForm.vendor}
                   onChange={(e) => setMealForm({ ...mealForm, vendor: e.target.value })}
-                  placeholder="e.g. Annapoorna Kitchens"
+                  placeholder="e.g. In-house Kitchen or Vendor Name"
                   className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-full bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer"
+                disabled={isSavingMeal}
+                className="w-full py-3 rounded-full bg-[#06110c] hover:bg-[#171717] disabled:opacity-50 text-white font-bold text-xs transition shadow-xs cursor-pointer"
               >
-                {editingMealId ? 'Save Changes' : 'Create Meal Plan'}
+                {isSavingMeal ? 'Saving to Database...' : (editingMealId ? 'Save Changes' : 'Create Meal Plan')}
               </button>
             </form>
           </div>
@@ -2233,28 +2390,59 @@ export default function PGBedManagementView() {
               </button>
             </div>
 
-            <form onSubmit={(e) => {
+            <form onSubmit={async (e) => {
               e.preventDefault();
-              addFoodMenuItem({
-                name: foodItemForm.name,
+              setFoodError('');
+              setIsSavingFood(true);
+              const res = await addFoodMenuItem({
+                propertyId: foodItemForm.propertyId || undefined,
+                name: foodItemForm.name.trim(),
                 category: foodItemForm.category,
                 mealType: foodItemForm.mealType,
                 dietaryTag: foodItemForm.dietaryTag,
-                price: Number(foodItemForm.price) || 60,
-                availableTimings: foodItemForm.availableTimings,
-                description: foodItemForm.description
+                price: Number(foodItemForm.price) || 0,
+                availableTimings: foodItemForm.availableTimings.trim(),
+                description: foodItemForm.description.trim()
               });
-              setIsFoodModalOpen(false);
-              setFoodItemForm({
-                name: '',
-                category: 'Standard',
-                mealType: 'Breakfast',
-                dietaryTag: 'Vegetarian',
-                price: 60,
-                availableTimings: '07:30 - 10:00 AM',
-                description: ''
-              });
+              setIsSavingFood(false);
+              if (res.success) {
+                setIsFoodModalOpen(false);
+                setFoodItemForm({
+                  propertyId: pgPropertiesList[0]?.id || '',
+                  name: '',
+                  category: 'Standard',
+                  mealType: 'Breakfast',
+                  dietaryTag: 'Vegetarian',
+                  price: 0,
+                  availableTimings: '07:30 - 10:00 AM',
+                  description: ''
+                });
+              } else {
+                setFoodError(res.error || 'Failed to publish menu item.');
+              }
             }} className="space-y-3.5 text-xs">
+              {foodError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                  {foodError}
+                </div>
+              )}
+
+              {pgPropertiesList.length > 0 && (
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">PG Property</label>
+                  <select
+                    value={foodItemForm.propertyId}
+                    onChange={(e) => setFoodItemForm({ ...foodItemForm, propertyId: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                  >
+                    <option value="">All My PG Properties</option>
+                    {pgPropertiesList.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="text-xs font-bold text-[#171717] block mb-1">Dish Name</label>
                 <input
@@ -2300,8 +2488,10 @@ export default function PGBedManagementView() {
                   <label className="text-xs font-bold text-[#171717] block mb-1">Price per Plate (₹)</label>
                   <input
                     type="number"
-                    value={foodItemForm.price}
+                    min={0}
+                    value={foodItemForm.price || ''}
                     onChange={(e) => setFoodItemForm({ ...foodItemForm, price: Number(e.target.value) || 0 })}
+                    placeholder="e.g. 60"
                     required
                     className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717] font-mono"
                   />
@@ -2330,9 +2520,10 @@ export default function PGBedManagementView() {
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-full bg-[#06110c] text-white text-xs font-black hover:bg-[#06110c] transition shadow-xs cursor-pointer"
+                disabled={isSavingFood}
+                className="w-full py-2.5 rounded-full bg-[#06110c] text-white text-xs font-black hover:bg-[#06110c] disabled:opacity-50 transition shadow-xs cursor-pointer"
               >
-                Publish to Food Menu
+                {isSavingFood ? 'Saving to Database...' : 'Publish to Food Menu'}
               </button>
             </form>
           </div>

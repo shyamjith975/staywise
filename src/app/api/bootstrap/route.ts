@@ -79,6 +79,7 @@ export async function GET(req: NextRequest) {
         pgBeds: [],
         pgRooms: [],
         pgMeals: [],
+        foodMenuItems: [],
         commercialUnits: [],
         camExpenses: [],
         commercialVisitors: [],
@@ -142,6 +143,7 @@ export async function GET(req: NextRequest) {
       allPgBeds,
       allPgRooms,
       allPgMeals,
+      allFoodMenuItems,
       allCommercialUnits,
       allCamExpenses,
       allCommercialVisitors,
@@ -173,6 +175,7 @@ export async function GET(req: NextRequest) {
       db.pg.getBeds(),
       db.pg.getRooms(),
       db.pg.getMeals(),
+      db.pg.getFoodMenuItems(),
       db.commercial.getUnits(),
       db.commercial.getExpenses(),
       db.commercial.getVisitors(),
@@ -218,6 +221,7 @@ export async function GET(req: NextRequest) {
         pgBeds: allPgBeds,
         pgRooms: allPgRooms,
         pgMeals: allPgMeals,
+        foodMenuItems: allFoodMenuItems,
         commercialUnits: allCommercialUnits,
         camExpenses: allCamExpenses,
         commercialVisitors: allCommercialVisitors,
@@ -327,6 +331,27 @@ export async function GET(req: NextRequest) {
     const userPgBeds = allPgBeds.filter(b =>
       userPgRoomIds.includes(b.roomId) || (b.propertyId && userPropIds.includes(b.propertyId))
     );
+    const userPropOwnerIds = Array.from(
+      new Set(allProperties.filter(p => userPropIds.includes(p.id)).map(p => p.ownerId).filter(Boolean) as string[])
+    );
+    const userPgMeals = (userRole === 'tenant')
+      ? allPgMeals.filter(m =>
+          (m.propertyId && userPropIds.includes(m.propertyId)) ||
+          (!m.propertyId && m.ownerId && userPropOwnerIds.includes(m.ownerId))
+        )
+      : allPgMeals.filter(m =>
+          (m.ownerId && m.ownerId === targetUserId) ||
+          (m.propertyId && userPropIds.includes(m.propertyId))
+        );
+    const userFoodMenuItems = (userRole === 'tenant')
+      ? allFoodMenuItems.filter(m =>
+          (m.propertyId && userPropIds.includes(m.propertyId)) ||
+          (!m.propertyId && m.ownerId && userPropOwnerIds.includes(m.ownerId))
+        )
+      : allFoodMenuItems.filter(m =>
+          (m.ownerId && m.ownerId === targetUserId) ||
+          (m.propertyId && userPropIds.includes(m.propertyId))
+        );
 
     const userCommercialUnits = allCommercialUnits.filter(u => userPropIds.includes(u.propertyId || ''));
 
@@ -345,7 +370,8 @@ export async function GET(req: NextRequest) {
         tickets: userTickets,
         pgBeds: userPgBeds,
         pgRooms: userPgRooms,
-        pgMeals: userPgRooms.length > 0 ? allPgMeals : [],
+        pgMeals: userPgMeals,
+        foodMenuItems: userFoodMenuItems,
         commercialUnits: userCommercialUnits,
         camExpenses: isDemoOwner ? allCamExpenses : [],
         commercialVisitors: userCommercialUnits.length > 0 ? allCommercialVisitors : [],

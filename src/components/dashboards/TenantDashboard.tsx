@@ -3215,7 +3215,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                         {foodOptedOut ? 'Opted Out / No Food' : 'Active Resident Plan'}
                       </span>
                       <span className="text-xs font-bold text-[#546E7A]">
-                        Vendor: Annapoorna Kitchens
+                        {pgMeals[0]?.vendor ? `Vendor: ${pgMeals[0].vendor}` : (foodMenuItems[0]?.vendor ? `Vendor: ${foodMenuItems[0].vendor}` : 'Managed by PG Owner')}
                       </span>
                     </div>
                     <p className="text-xs text-[#171717] mt-1 font-medium">
@@ -3951,7 +3951,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
               <div>
                 <h3 className="font-extrabold text-base text-[#171717]">Hostel &amp; Mess Dining Menu</h3>
                 <p className="text-xs text-[#546E7A]">
-                  {foodMenuItems.length > 0 ? `${foodMenuItems[0].vendor || 'Kitchen'} • Daily Rotation` : (isDemoTenant ? 'Catered by Annapoorna Kitchens • Quality Audited Weekly' : 'Daily Resident Menu')}
+                  {pgMeals[0]?.vendor ? `${pgMeals[0].vendor} • Daily Rotation` : (foodMenuItems[0]?.vendor ? `${foodMenuItems[0].vendor} • Daily Rotation` : 'Daily Resident Menu')}
                 </p>
               </div>
               <button onClick={() => setIsViewMenuModalOpen(false)} className="text-[#546E7A] hover:text-[#171717]">
@@ -3962,14 +3962,22 @@ Official copy registered in the Staywise Tenancy Portal.`;
             <div className="space-y-3 text-xs max-h-80 overflow-y-auto">
               {(() => {
                 const combinedMeals = foodMenuItems.length > 0 
-                  ? foodMenuItems 
-                  : (pgMeals.length > 0 
-                      ? pgMeals.map(m => ({ id: m.id, mealType: m.mealType, menu: m.menu, costPerMeal: m.costPerMeal, vendor: m.vendor, dietaryType: 'Veg' }))
-                      : (isDemoTenant ? [
-                          { id: '1', mealType: 'Breakfast', menu: 'Idli, Medu Vada, Coconut Chutney, Tomato Chutney, Piping Sambar & Coffee', costPerMeal: 60, vendor: 'Annapoorna Kitchens', dietaryType: 'Veg' },
-                          { id: '2', mealType: 'Lunch', menu: 'Steamed Basmati Rice, Chapati, Dal Tadka, Seasonal Mix Veg, Curd & Salad', costPerMeal: 80, vendor: 'Annapoorna Kitchens', dietaryType: 'Veg' },
-                          { id: '3', mealType: 'Dinner', menu: 'Wheat Phulkas, Paneer Butter Masala (Veg) / Egg Curry, Jeera Rice, Sweet Gulab Jamun', costPerMeal: 90, vendor: 'Annapoorna Kitchens', dietaryType: 'Veg' }
-                        ] : []));
+                  ? foodMenuItems.map(m => ({
+                      id: m.id,
+                      mealType: m.mealType,
+                      menu: m.description ? `${m.name ? `${m.name} — ` : ''}${m.description}` : (m.name || m.menu || ''),
+                      costPerMeal: m.price ?? m.costPerMeal ?? 0,
+                      vendor: m.vendor || '',
+                      dietaryType: m.dietaryTag || m.dietaryType || ''
+                    }))
+                  : pgMeals.map(m => ({
+                      id: m.id,
+                      mealType: m.mealType,
+                      menu: m.menu,
+                      costPerMeal: m.costPerMeal,
+                      vendor: m.vendor,
+                      dietaryType: ''
+                    }));
 
                 if (combinedMeals.length === 0) {
                   return (

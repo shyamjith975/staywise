@@ -485,12 +485,15 @@ export interface PGRoom {
 
 export interface PGMealPlan {
   id: string;
+  ownerId?: string;
+  propertyId?: string;
   date: string;
-  mealType: 'Breakfast' | 'Lunch' | 'Dinner';
+  mealType: 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks';
   menu: string;
   vendor: string;
   optedInCount: number;
   costPerMeal: number;
+  createdAt?: string;
 }
 
 // ----------------------------------------------------
@@ -834,6 +837,7 @@ export interface TenantConnectionRequest {
 
 export interface FoodMenuItem {
   id: string;
+  ownerId?: string;
   propertyId?: string;
   category?: string;
   dayOfWeek?: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday' | 'Sunday' | 'Daily';
@@ -847,6 +851,7 @@ export interface FoodMenuItem {
   vendor?: string;
   availableTimings?: string;
   description?: string;
+  createdAt?: string;
 }
 
 // ----------------------------------------------------

@@ -39,6 +39,7 @@ import {
   PGBed,
   PGRoom,
   PGMealPlan,
+  FoodMenuItem,
   CommercialUnit,
   CAMExpenseItem,
   CommercialVisitor,
@@ -619,12 +620,29 @@ class DatabaseEngine {
 
       CREATE TABLE IF NOT EXISTS pg_meals (
         id TEXT PRIMARY KEY,
+        owner_id TEXT,
+        property_id TEXT,
         date TEXT NOT NULL,
         meal_type TEXT NOT NULL,
         menu TEXT NOT NULL,
         vendor TEXT NOT NULL,
         opted_in_count INTEGER NOT NULL DEFAULT 0,
-        cost_per_meal REAL NOT NULL DEFAULT 0
+        cost_per_meal REAL NOT NULL DEFAULT 0,
+        created_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS pg_food_menu_items (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT,
+        property_id TEXT,
+        name TEXT NOT NULL,
+        category TEXT DEFAULT 'Standard',
+        meal_type TEXT NOT NULL,
+        dietary_tag TEXT DEFAULT 'Vegetarian',
+        price REAL NOT NULL DEFAULT 0,
+        available_timings TEXT DEFAULT '',
+        description TEXT DEFAULT '',
+        created_at TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS commercial_units (
@@ -1214,6 +1232,9 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN consumer_number TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN maintenance_fee REAL DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE platform_settings ADD COLUMN registered_address TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN owner_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN property_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN created_at TEXT;'); } catch (e) {}
 
     // High-performance secondary indexes for sub-millisecond query execution
     const indexStatements = [
@@ -1241,6 +1262,10 @@ class DatabaseEngine {
       'CREATE INDEX IF NOT EXISTS idx_tenant_connections_tenant_id ON tenant_connection_requests(tenant_id);',
       'CREATE INDEX IF NOT EXISTS idx_pg_beds_room_id ON pg_beds(room_id);',
       'CREATE INDEX IF NOT EXISTS idx_pg_beds_tenant_id ON pg_beds(tenant_id);',
+      'CREATE INDEX IF NOT EXISTS idx_pg_meals_owner_id ON pg_meals(owner_id);',
+      'CREATE INDEX IF NOT EXISTS idx_pg_meals_property_id ON pg_meals(property_id);',
+      'CREATE INDEX IF NOT EXISTS idx_pg_food_menu_owner_id ON pg_food_menu_items(owner_id);',
+      'CREATE INDEX IF NOT EXISTS idx_pg_food_menu_property_id ON pg_food_menu_items(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_commercial_units_property_id ON commercial_units(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_property_expenses_property_id ON property_expenses(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_property_expenses_owner_id ON property_expenses(owner_id);',
@@ -2782,6 +2807,8 @@ class DatabaseEngine {
         // Delete child PG beds before rooms
         this.sqlite.prepare('DELETE FROM pg_beds WHERE room_id IN (SELECT id FROM pg_rooms WHERE property_id = ?)').run(id);
         this.sqlite.prepare('DELETE FROM pg_rooms WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM pg_meals WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM pg_food_menu_items WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM property_units WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM commercial_units WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM property_expenses WHERE property_id = ?').run(id);
@@ -4560,17 +4587,246 @@ class DatabaseEngine {
         roomRentTotal: r.room_rent_total
       }));
     },
-    getMeals: async (): Promise<PGMealPlan[]> => {
-      const rows = this.sqlite.prepare('SELECT * FROM pg_meals').all();
+    getMeals: async (filter?: { ownerId?: string; propertyId?: string; propertyIds?: string[] }): Promise<PGMealPlan[]> => {
+      let query = 'SELECT * FROM pg_meals';
+      const clauses: string[] = [];
+      const params: any[] = [];
+
+      if (filter?.propertyId) {
+        clauses.push('property_id = ?');
+        params.push(filter.propertyId);
+      } else if (filter?.ownerId || (filter?.propertyIds && filter.propertyIds.length > 0)) {
+        const subClauses: string[] = [];
+        if (filter.ownerId) {
+          subClauses.push('owner_id = ?');
+          params.push(filter.ownerId);
+        }
+        if (filter.propertyIds && filter.propertyIds.length > 0) {
+          subClauses.push(`property_id IN (${filter.propertyIds.map(() => '?').join(',')})`);
+          params.push(...filter.propertyIds);
+        }
+        clauses.push(`(${subClauses.join(' OR ')})`);
+      }
+
+      if (clauses.length > 0) {
+        query += ` WHERE ${clauses.join(' AND ')}`;
+      }
+      query += ' ORDER BY COALESCE(created_at, date) DESC, id DESC';
+
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
       return rows.map(r => ({
         id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id || undefined,
         date: r.date,
         mealType: r.meal_type,
         menu: r.menu,
         vendor: r.vendor,
-        optedInCount: r.opted_in_count,
-        costPerMeal: r.cost_per_meal
+        optedInCount: Number(r.opted_in_count || 0),
+        costPerMeal: Number(r.cost_per_meal || 0),
+        createdAt: r.created_at || undefined
       }));
+    },
+    getMealById: async (id: string): Promise<PGMealPlan | null> => {
+      const r = this.sqlite.prepare('SELECT * FROM pg_meals WHERE id = ? LIMIT 1').get(id) as any;
+      if (!r) return null;
+      return {
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id || undefined,
+        date: r.date,
+        mealType: r.meal_type,
+        menu: r.menu,
+        vendor: r.vendor,
+        optedInCount: Number(r.opted_in_count || 0),
+        costPerMeal: Number(r.cost_per_meal || 0),
+        createdAt: r.created_at || undefined
+      };
+    },
+    createMeal: async (input: Omit<PGMealPlan, 'id'>): Promise<PGMealPlan> => {
+      const id = `meal-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+      const createdAt = new Date().toISOString();
+      const date = input.date || createdAt.split('T')[0];
+      this.sqlite.prepare(`
+        INSERT INTO pg_meals (id, owner_id, property_id, date, meal_type, menu, vendor, opted_in_count, cost_per_meal, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        input.ownerId || null,
+        input.propertyId || null,
+        date,
+        input.mealType,
+        input.menu,
+        input.vendor,
+        Math.max(0, Number(input.optedInCount) || 0),
+        Math.max(0, Number(input.costPerMeal) || 0),
+        createdAt
+      );
+      this.syncRootDb();
+      return {
+        id,
+        ownerId: input.ownerId || undefined,
+        propertyId: input.propertyId || undefined,
+        date,
+        mealType: input.mealType,
+        menu: input.menu,
+        vendor: input.vendor,
+        optedInCount: Math.max(0, Number(input.optedInCount) || 0),
+        costPerMeal: Math.max(0, Number(input.costPerMeal) || 0),
+        createdAt
+      };
+    },
+    updateMeal: async (id: string, updates: Partial<PGMealPlan>): Promise<PGMealPlan | null> => {
+      const existing = await this.pg.getMealById(id);
+      if (!existing) return null;
+      const next = {
+        propertyId: updates.propertyId !== undefined ? updates.propertyId : existing.propertyId,
+        date: updates.date ?? existing.date,
+        mealType: updates.mealType ?? existing.mealType,
+        menu: updates.menu ?? existing.menu,
+        vendor: updates.vendor ?? existing.vendor,
+        optedInCount: updates.optedInCount !== undefined ? Math.max(0, Number(updates.optedInCount) || 0) : existing.optedInCount,
+        costPerMeal: updates.costPerMeal !== undefined ? Math.max(0, Number(updates.costPerMeal) || 0) : existing.costPerMeal
+      };
+      this.sqlite.prepare(`
+        UPDATE pg_meals
+        SET property_id = ?, date = ?, meal_type = ?, menu = ?, vendor = ?, opted_in_count = ?, cost_per_meal = ?
+        WHERE id = ?
+      `).run(
+        next.propertyId || null,
+        next.date,
+        next.mealType,
+        next.menu,
+        next.vendor,
+        next.optedInCount,
+        next.costPerMeal,
+        id
+      );
+      this.syncRootDb();
+      return { ...existing, ...next };
+    },
+    deleteMeal: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM pg_meals WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
+    },
+    getFoodMenuItems: async (filter?: { ownerId?: string; propertyId?: string; propertyIds?: string[] }): Promise<FoodMenuItem[]> => {
+      let query = 'SELECT * FROM pg_food_menu_items';
+      const clauses: string[] = [];
+      const params: any[] = [];
+
+      if (filter?.propertyId) {
+        clauses.push('property_id = ?');
+        params.push(filter.propertyId);
+      } else if (filter?.ownerId || (filter?.propertyIds && filter.propertyIds.length > 0)) {
+        const subClauses: string[] = [];
+        if (filter.ownerId) {
+          subClauses.push('owner_id = ?');
+          params.push(filter.ownerId);
+        }
+        if (filter.propertyIds && filter.propertyIds.length > 0) {
+          subClauses.push(`property_id IN (${filter.propertyIds.map(() => '?').join(',')})`);
+          params.push(...filter.propertyIds);
+        }
+        clauses.push(`(${subClauses.join(' OR ')})`);
+      }
+
+      if (clauses.length > 0) {
+        query += ` WHERE ${clauses.join(' AND ')}`;
+      }
+      query += ' ORDER BY created_at DESC, id DESC';
+
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
+      return rows.map(r => ({
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id || undefined,
+        name: r.name,
+        category: r.category || 'Standard',
+        mealType: r.meal_type,
+        dietaryTag: r.dietary_tag || 'Vegetarian',
+        dietaryType: r.dietary_tag === 'Non-Vegetarian' ? 'Non-Veg' : (r.dietary_tag === 'Jain' ? 'Jain' : 'Veg'),
+        price: Number(r.price || 0),
+        costPerMeal: Number(r.price || 0),
+        availableTimings: r.available_timings || '',
+        description: r.description || '',
+        menu: r.description || r.name,
+        createdAt: r.created_at || undefined
+      }));
+    },
+    getFoodMenuItemById: async (id: string): Promise<FoodMenuItem | null> => {
+      const r = this.sqlite.prepare('SELECT * FROM pg_food_menu_items WHERE id = ? LIMIT 1').get(id) as any;
+      if (!r) return null;
+      return {
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id || undefined,
+        name: r.name,
+        category: r.category || 'Standard',
+        mealType: r.meal_type,
+        dietaryTag: r.dietary_tag || 'Vegetarian',
+        dietaryType: r.dietary_tag === 'Non-Vegetarian' ? 'Non-Veg' : (r.dietary_tag === 'Jain' ? 'Jain' : 'Veg'),
+        price: Number(r.price || 0),
+        costPerMeal: Number(r.price || 0),
+        availableTimings: r.available_timings || '',
+        description: r.description || '',
+        menu: r.description || r.name,
+        createdAt: r.created_at || undefined
+      };
+    },
+    createFoodMenuItem: async (input: Omit<FoodMenuItem, 'id'>): Promise<FoodMenuItem> => {
+      const id = `menu-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+      const createdAt = new Date().toISOString();
+      const name = String(input.name || input.menu || '').trim();
+      const category = String(input.category || 'Standard').trim();
+      const dietaryTag = String(input.dietaryTag || input.dietaryType || 'Vegetarian').trim();
+      const price = Math.max(0, Number(input.price ?? input.costPerMeal ?? 0) || 0);
+      const availableTimings = String(input.availableTimings || '').trim();
+      const description = String(input.description || '').trim();
+      this.sqlite.prepare(`
+        INSERT INTO pg_food_menu_items (id, owner_id, property_id, name, category, meal_type, dietary_tag, price, available_timings, description, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        input.ownerId || null,
+        input.propertyId || null,
+        name,
+        category,
+        input.mealType,
+        dietaryTag,
+        price,
+        availableTimings,
+        description,
+        createdAt
+      );
+      this.syncRootDb();
+      return {
+        id,
+        ownerId: input.ownerId || undefined,
+        propertyId: input.propertyId || undefined,
+        name,
+        category,
+        mealType: input.mealType,
+        dietaryTag,
+        dietaryType: dietaryTag === 'Non-Vegetarian' ? 'Non-Veg' : (dietaryTag === 'Jain' ? 'Jain' : 'Veg'),
+        price,
+        costPerMeal: price,
+        availableTimings,
+        description,
+        menu: description || name,
+        createdAt
+      };
+    },
+    deleteFoodMenuItem: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM pg_food_menu_items WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     },
     updateBedStatus: async (bedId: string, status: string): Promise<boolean> => {
       this.sqlite.prepare('UPDATE pg_beds SET status = ? WHERE id = ?').run(status, bedId);

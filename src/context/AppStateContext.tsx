@@ -287,9 +287,9 @@ interface AppStateContextType {
   pgBeds: PGBed[];
   pgRooms: PGRoom[];
   pgMeals: PGMealPlan[];
-  addPgMeal: (meal: Omit<PGMealPlan, 'id'>) => void;
-  updatePgMeal: (id: string, meal: Partial<PGMealPlan>) => void;
-  deletePgMeal: (id: string) => void;
+  addPgMeal: (meal: Omit<PGMealPlan, 'id'>) => Promise<{ success: boolean; error?: string }>;
+  updatePgMeal: (id: string, meal: Partial<PGMealPlan>) => Promise<{ success: boolean; error?: string }>;
+  deletePgMeal: (id: string) => Promise<{ success: boolean; error?: string }>;
   commercialUnits: CommercialUnit[];
   camExpenses: CAMExpenseItem[];
   commercialVisitors: CommercialVisitor[];
@@ -441,10 +441,10 @@ interface AppStateContextType {
   revokeDelegate: (id: string) => void;
   removeDelegate: (id: string) => void;
 
-  // Custom Food Menu (Zero stock data fallback)
+  // Custom Food Menu (SQLite-backed, zero mock fallback)
   foodMenuItems: FoodMenuItem[];
-  addFoodMenuItem: (item: Omit<FoodMenuItem, 'id'>) => void;
-  deleteFoodMenuItem: (id: string) => void;
+  addFoodMenuItem: (item: Omit<FoodMenuItem, 'id'>) => Promise<{ success: boolean; error?: string }>;
+  deleteFoodMenuItem: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // Campus Physical Assets & Staff CRUD
   addEstateAsset: (asset: Omit<EstateAsset, 'id'>) => void;
@@ -913,16 +913,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   });
 
-  // Food Menu Items (Zero stock data fallback)
-  const [foodMenuItems, setFoodMenuItems] = useState<FoodMenuItem[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const saved = localStorage.getItem('staywise_food_menu');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Food Menu Items (SQLite-backed, zero stock/mock data fallback)
+  const [foodMenuItems, setFoodMenuItems] = useState<FoodMenuItem[]>([]);
   const [influencerOffers, setInfluencerOffers] = useState<InfluencerOffer[]>([
     {
       id: 'inf-1',
@@ -1171,6 +1163,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (Array.isArray(d.pgBeds)) setPgBeds(d.pgBeds);
           if (Array.isArray(d.pgRooms)) setPgRooms(d.pgRooms);
           if (Array.isArray(d.pgMeals)) setPgMeals(d.pgMeals);
+          if (Array.isArray(d.foodMenuItems)) {
+            setFoodMenuItems(d.foodMenuItems);
+            try { localStorage.removeItem('staywise_food_menu'); } catch {}
+          }
           if (Array.isArray(d.commercialUnits)) setCommercialUnits(d.commercialUnits);
           if (Array.isArray(d.camExpenses)) setCamExpenses(d.camExpenses);
           if (Array.isArray(d.commercialVisitors)) setCommercialVisitors(d.commercialVisitors);
@@ -2201,23 +2197,92 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const addPgMeal = (mealData: Omit<PGMealPlan, 'id'>) => {
-    const newMeal: PGMealPlan = {
-      ...mealData,
-      id: `meal-${Date.now()}`
-    };
-    setPgMeals(prev => [newMeal, ...prev]);
-    addNotification('Meal Plan Created', `${newMeal.mealType} meal plan (${newMeal.vendor}) added successfully.`, 'SYSTEM');
+  const addPgMeal = async (mealData: Omit<PGMealPlan, 'id'>): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/pg/meals', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify(mealData)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = data.error || 'Failed to save meal plan to database.';
+        addNotification('Meal Plan Save Failed', msg, 'SYSTEM');
+        return { success: false, error: msg };
+      }
+      if (data.data) {
+        setPgMeals(prev => [data.data, ...prev]);
+      }
+      broadcastSync('PG_MEAL_CREATED', data.data);
+      addNotification('Meal Plan Created', `${mealData.mealType} meal plan (${mealData.vendor}) saved to database.`, 'SYSTEM');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while saving meal plan.';
+      addNotification('Meal Plan Save Failed', msg, 'SYSTEM');
+      return { success: false, error: msg };
+    }
   };
 
-  const updatePgMeal = (id: string, mealData: Partial<PGMealPlan>) => {
-    setPgMeals(prev => prev.map(m => m.id === id ? { ...m, ...mealData } : m));
-    addNotification('Meal Plan Updated', `Meal plan details updated.`, 'SYSTEM');
+  const updatePgMeal = async (id: string, mealData: Partial<PGMealPlan>): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/pg/meals', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({ id, ...mealData })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = data.error || 'Failed to update meal plan in database.';
+        addNotification('Meal Plan Update Failed', msg, 'SYSTEM');
+        return { success: false, error: msg };
+      }
+      if (data.data) {
+        setPgMeals(prev => prev.map(m => m.id === id ? data.data : m));
+      } else {
+        setPgMeals(prev => prev.map(m => m.id === id ? { ...m, ...mealData } : m));
+      }
+      broadcastSync('PG_MEAL_UPDATED', data.data || { id, ...mealData });
+      addNotification('Meal Plan Updated', 'Meal plan changes saved to database.', 'SYSTEM');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while updating meal plan.';
+      addNotification('Meal Plan Update Failed', msg, 'SYSTEM');
+      return { success: false, error: msg };
+    }
   };
 
-  const deletePgMeal = (id: string) => {
-    setPgMeals(prev => prev.filter(m => m.id !== id));
-    addNotification('Meal Plan Deleted', `Meal plan removed from mess operations.`, 'SYSTEM');
+  const deletePgMeal = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch(`/api/pg/meals?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = data.error || 'Failed to delete meal plan from database.';
+        addNotification('Meal Plan Delete Failed', msg, 'SYSTEM');
+        return { success: false, error: msg };
+      }
+      setPgMeals(prev => prev.filter(m => m.id !== id));
+      broadcastSync('PG_MEAL_DELETED', { id });
+      addNotification('Meal Plan Deleted', 'Meal plan removed from database.', 'SYSTEM');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while deleting meal plan.';
+      addNotification('Meal Plan Delete Failed', msg, 'SYSTEM');
+      return { success: false, error: msg };
+    }
   };
 
   const createTenantConnectionRequest = async (reqData: Omit<TenantConnectionRequest, 'id' | 'createdAt' | 'status'>): Promise<{ success: boolean; error?: string }> => {
@@ -2912,26 +2977,60 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     addNotification('Team Member Removed', 'The member has been removed from your organization team.', 'SYSTEM');
   };
 
-  const addFoodMenuItem = (itemData: Omit<FoodMenuItem, 'id'>) => {
-    const newItem: FoodMenuItem = {
-      ...itemData,
-      id: `menu-${Date.now()}`
-    };
-    setFoodMenuItems(prev => {
-      const updated = [newItem, ...prev];
-      try { localStorage.setItem('staywise_food_menu', JSON.stringify(updated)); } catch {}
-      return updated;
-    });
-    addNotification('Menu Item Added', `${newItem.mealType} (${newItem.dietaryType}) menu item added.`, 'RENT');
+  const addFoodMenuItem = async (itemData: Omit<FoodMenuItem, 'id'>): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/pg/food-menu', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify(itemData)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = data.error || 'Failed to publish menu item to database.';
+        addNotification('Menu Item Save Failed', msg, 'SYSTEM');
+        return { success: false, error: msg };
+      }
+      if (data.data) {
+        setFoodMenuItems(prev => [data.data, ...prev]);
+      }
+      broadcastSync('FOOD_MENU_CREATED', data.data);
+      addNotification('Menu Item Added', `${itemData.name || itemData.mealType} (${itemData.dietaryTag || itemData.dietaryType || 'Standard'}) saved to database.`, 'RENT');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while saving menu item.';
+      addNotification('Menu Item Save Failed', msg, 'SYSTEM');
+      return { success: false, error: msg };
+    }
   };
 
-  const deleteFoodMenuItem = (id: string) => {
-    setFoodMenuItems(prev => {
-      const updated = prev.filter(m => m.id !== id);
-      try { localStorage.setItem('staywise_food_menu', JSON.stringify(updated)); } catch {}
-      return updated;
-    });
-    addNotification('Menu Item Removed', 'Menu item removed.', 'SYSTEM');
+  const deleteFoodMenuItem = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch(`/api/pg/food-menu?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = data.error || 'Failed to delete menu item from database.';
+        addNotification('Menu Item Delete Failed', msg, 'SYSTEM');
+        return { success: false, error: msg };
+      }
+      setFoodMenuItems(prev => prev.filter(m => m.id !== id));
+      broadcastSync('FOOD_MENU_DELETED', { id });
+      addNotification('Menu Item Removed', 'Menu item deleted from database.', 'SYSTEM');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while deleting menu item.';
+      addNotification('Menu Item Delete Failed', msg, 'SYSTEM');
+      return { success: false, error: msg };
+    }
   };
 
   const addEstateAsset = (assetData: Omit<EstateAsset, 'id'>) => {
