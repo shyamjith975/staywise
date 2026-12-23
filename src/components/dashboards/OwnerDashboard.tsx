@@ -1351,9 +1351,9 @@ export default function OwnerDashboard() {
               {/* Card 1: Total Revenue & Inflow */}
               <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-xs font-semibold text-[#666666] leading-snug">Hospitality &amp; Rent Inflow</span>
+                  <span className="text-xs font-semibold text-[#666666] leading-snug">Total Rent Collected</span>
                   <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0 whitespace-nowrap">
-                    {activeProperties.length > 0 ? '+24% YoY' : '0%'}
+                    {ownerInvs.filter(i => i.status === 'Paid').length} Paid
                   </span>
                 </div>
                 <div 
@@ -1478,354 +1478,246 @@ export default function OwnerDashboard() {
               </div>
             )}
 
-            {/* Performance Chart Card (Human-Readable, Responsive with Clear Y-Axis & Tooltips) */}
-            {activeProperties.length > 0 && (
-            <div className="rounded-3xl bg-white border border-[#D2DDD7] p-4 sm:p-5 md:p-6 shadow-xs space-y-4">
-              
-              {/* Header & Range Controls */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#D1D5DB]">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base sm:text-lg font-black text-[#171717] tracking-tight">Collection &amp; Yield Performance</h3>
-                    <span className="text-[10px] sm:text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#06110c] text-white border border-[#171717]/20 shrink-0">
-                      +12% vs Last Month
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#666666] mt-1 font-medium">
-                    Real-time rent collection pace compared against prior month with live yield trajectory
-                  </p>
-                </div>
-                
-                {/* Legend & Cycle Toggle */}
-                <div className="flex items-center gap-2 flex-wrap text-xs self-start sm:self-auto">
-                  <div className="flex items-center gap-3 px-3 py-1.5 rounded-full bg-[#E8F0EC] border border-[#D2DDD7]">
-                    <span className="flex items-center gap-1.5 text-xs font-bold text-[#171717]">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#171717] shrink-0" />
-                      <span>{currentMonthYear} (Active)</span>
-                    </span>
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[#666666]">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#06110c]/40 border border-[#06110c] shrink-0" />
-                      <span>{prevMonthYear}</span>
-                    </span>
-                  </div>
+            {/* Real Database-Backed Collection & Yield Performance Card */}
+            {activeProperties.length > 0 && (() => {
+              const paidInvs = ownerInvs.filter(i => i.status === 'Paid');
+              const unpaidInvs = ownerInvs.filter(i => i.status !== 'Paid');
+              const bookedTotal = totalCollectedRent + totalPendingRent;
+              const bookedCollectionPct = bookedTotal > 0 ? Math.round((totalCollectedRent / bookedTotal) * 100) : 0;
 
-                  <div className="flex items-center rounded-full bg-[#E8F0EC] p-0.5 border border-[#D2DDD7]">
-                    {['01-07 May', 'Monthly', 'Quarterly'].map((range) => (
-                      <button
-                        key={range}
-                        onClick={() => setSelectedChartRange(range)}
-                        className={`px-3 py-1 rounded-full text-[11px] font-bold transition ${
-                          selectedChartRange === range
-                            ? 'bg-[#06110c] text-white shadow-2xs'
-                            : 'text-[#171717]/70 hover:text-[#171717]'
-                        }`}
-                      >
-                        {range}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              const perPropertyData = activeProperties.map(p => {
+                const pInvs = ownerInvs.filter(i => i.propertyId === p.id);
+                const pPaid = pInvs
+                  .filter(i => i.status === 'Paid')
+                  .reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+                const pCollected = Math.max(Number(p.collectedRent || 0), pPaid);
+                const pPending = pInvs
+                  .filter(i => i.status !== 'Paid')
+                  .reduce((s, i) => s + Math.max(0, Number(i.totalAmount || 0) - Number(i.paidAmount || 0)), 0);
+                const pExpected = Math.max(Number(p.expectedMonthlyRent || 0), pCollected + pPending);
+                const pPotential = Math.max(0, pExpected - (pCollected + pPending));
+                return {
+                  id: p.id,
+                  label: p.name,
+                  sublabel: `${p.type} • ${p.occupiedUnits}/${p.totalUnits}`,
+                  collected: pCollected,
+                  pending: pPending,
+                  potential: pPotential,
+                  totalScale: Math.max(1, pExpected)
+                };
+              });
 
-              {/* Summary Stats Row */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
-                <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] transition hover:border-[#171717]">
-                  <div className="text-[10px] sm:text-[11px] text-[#666666] font-semibold">Selected Day Collection</div>
-                  <div className="text-sm sm:text-base font-black text-[#171717] font-tabular mt-0.5">
-                    {hoveredDay === '01' ? '₹4.20 Lakhs' :
-                     hoveredDay === '02' ? '₹9.50 Lakhs' :
-                     hoveredDay === '03' ? '₹15.90 Lakhs' :
-                     hoveredDay === '04' ? '₹16.10 Lakhs' :
-                     hoveredDay === '05' ? '₹16.25 Lakhs' :
-                     hoveredDay === '06' ? '₹16.35 Lakhs' : '₹16.40 Lakhs'}
-                  </div>
-                  <span className="text-[10px] text-[#171717] font-bold mt-0.5 block">
-                    {hoveredDay === '03' ? '🔥 Peak Inflow (97% Met)' :
-                     hoveredDay === '01' ? 'Cycle start • 25.6% Met' :
-                     hoveredDay === '02' ? 'UPI Autopay • 57.9% Met' :
-                     hoveredDay === '07' ? '100% Target Achieved' : 'Reconciliation on track'}
-                  </span>
-                </div>
+              const maxPropScale = Math.max(1, ...perPropertyData.map(d => d.totalScale));
 
-                <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] transition hover:border-[#171717]">
-                  <div className="text-[10px] sm:text-[11px] text-[#666666] font-semibold">Monthly Peak Day</div>
-                  <div className="text-sm sm:text-base font-black text-[#171717] font-tabular mt-0.5">
-                    03 May (₹15.9L)
-                  </div>
-                  <span className="text-[10px] text-[#666666] font-medium mt-0.5 block">
-                    +₹1.70L vs Apr Peak Day
-                  </span>
-                </div>
+              // Group real invoices by period/month
+              const byPeriodMap = new Map<string, { label: string; collected: number; pending: number; count: number }>();
+              for (const inv of ownerInvs) {
+                const rawDate = String(inv.paidDate || inv.dueDate || inv.period || 'Current').trim();
+                const label = inv.period || (rawDate.length >= 7 ? rawDate.slice(0, 7) : rawDate);
+                const existing = byPeriodMap.get(label) || { label, collected: 0, pending: 0, count: 0 };
+                existing.count += 1;
+                if (inv.status === 'Paid') {
+                  existing.collected += Number(inv.paidAmount || inv.totalAmount || 0);
+                } else {
+                  existing.pending += Math.max(0, Number(inv.totalAmount || 0) - Number(inv.paidAmount || 0));
+                }
+                byPeriodMap.set(label, existing);
+              }
+              const periodData = Array.from(byPeriodMap.values());
+              const maxPeriodScale = Math.max(1, ...periodData.map(d => d.collected + d.pending));
+              const isPeriodMode = selectedChartRange === 'By Invoice Period';
 
-                <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] transition hover:border-[#171717]">
-                  <div className="text-[10px] sm:text-[11px] text-[#666666] font-semibold">On-Time Collection Rate</div>
-                  <div className="text-sm sm:text-base font-black text-[#171717] font-tabular mt-0.5">
-                    97.0% On-Time
-                  </div>
-                  <span className="text-[10px] text-[#06110c] font-bold mt-0.5 block">
-                    ₹50,000 pending reconciliation
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] transition hover:border-[#171717]">
-                  <div className="text-[10px] sm:text-[11px] text-[#666666] font-semibold">Realized Portfolio APY</div>
-                  <div className="text-sm sm:text-base font-black text-[#171717] font-tabular mt-0.5">
-                    8.4% Net Yield
-                  </div>
-                  <span className="text-[10px] text-[#666666] font-medium mt-0.5 block">
-                    +0.6% vs market benchmark
-                  </span>
-                </div>
-              </div>
-
-              {/* Human-Readable Chart Container (Y-Axis + SVG + X-Axis) */}
-              <div className="relative pt-1 sm:pt-2">
-                
-                {/* 2-Column Grid: Y-Axis labels (left) + SVG Chart Area (right) */}
-                <div className="flex items-stretch gap-2 sm:gap-3">
-                  
-                  {/* Y-Axis Currency Scale Labels */}
-                  <div className="flex flex-col justify-between text-[10px] sm:text-[11px] font-bold text-[#666666] font-tabular py-1 text-right select-none shrink-0 w-8 sm:w-10">
-                    <span>₹20L</span>
-                    <span>₹15L</span>
-                    <span>₹10L</span>
-                    <span>₹5L</span>
-                    <span>₹0L</span>
-                  </div>
-
-                  {/* SVG Canvas Area */}
-                  <div className="relative flex-1 h-48 sm:h-56 md:h-64 w-full">
-                    
-                    {/* Interactive Floating Popover Tooltip with Clamped Bounds */}
-                    <div 
-                      className="absolute top-1 z-30 bg-[#171717] text-white rounded-2xl p-2.5 sm:p-3 shadow-xl space-y-1 text-xs w-40 sm:w-48 transition-all duration-200 border border-[#06110c] pointer-events-none"
-                      style={{
-                        left: hoveredDay === '01' ? '12%' :
-                              hoveredDay === '02' ? '24%' :
-                              hoveredDay === '03' ? '37%' :
-                              hoveredDay === '04' ? '50%' :
-                              hoveredDay === '05' ? '63%' :
-                              hoveredDay === '06' ? '76%' : '88%',
-                        transform: 'translateX(-50%)'
-                      }}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] sm:text-xs font-black text-[#a31c1b]">
-                          {hoveredDay} May 2026 ({
-                            hoveredDay === '01' ? 'Fri' :
-                            hoveredDay === '02' ? 'Sat' :
-                            hoveredDay === '03' ? 'Sun' :
-                            hoveredDay === '04' ? 'Mon' :
-                            hoveredDay === '05' ? 'Tue' :
-                            hoveredDay === '06' ? 'Wed' : 'Thu'
-                          })
-                        </span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#06110c] text-white font-bold shrink-0">
-                          {hoveredDay === '03' ? '🔥 Peak' : 'Recorded'}
-                        </span>
-                      </div>
-                      
-                      <div className="pt-1 border-t border-white/10 space-y-1">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="flex items-center gap-1 text-[#E8F0EC]">
-                            <span className="w-1.5 h-3 rounded-full bg-[#06110c]" />
-                            May Inflow:
-                          </span>
-                          <span className="font-black text-white font-tabular">
-                            {hoveredDay === '01' ? '₹4.20L' :
-                             hoveredDay === '02' ? '₹9.50L' :
-                             hoveredDay === '03' ? '₹15.90L' :
-                             hoveredDay === '04' ? '₹16.10L' :
-                             hoveredDay === '05' ? '₹16.25L' :
-                             hoveredDay === '06' ? '₹16.35L' : '₹16.40L'}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="flex items-center gap-1 text-[#E8F0EC]/70">
-                            <span className="w-1.5 h-3 rounded-full bg-[#06110c]" />
-                            Apr Inflow:
-                          </span>
-                          <span className="font-semibold text-[#E8F0EC] font-tabular">
-                            {hoveredDay === '01' ? '₹3.80L' :
-                             hoveredDay === '02' ? '₹8.10L' :
-                             hoveredDay === '03' ? '₹14.20L' :
-                             hoveredDay === '04' ? '₹14.80L' :
-                             hoveredDay === '05' ? '₹15.10L' :
-                             hoveredDay === '06' ? '₹15.30L' : '₹15.50L'}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[10px] text-[#06110c] pt-0.5 border-t border-white/5">
-                          <span>Growth vs Apr:</span>
-                          <span className="font-bold">
-                            {hoveredDay === '01' ? '+₹40,000' :
-                             hoveredDay === '02' ? '+₹1,40,000' :
-                             hoveredDay === '03' ? '+₹1,70,000' :
-                             hoveredDay === '04' ? '+₹1,30,000' :
-                             hoveredDay === '05' ? '+₹1,15,000' :
-                             hoveredDay === '06' ? '+₹1,05,000' : '+₹90,000'}
-                          </span>
-                        </div>
-                      </div>
+              return (
+              <div className="rounded-3xl bg-white border border-[#D2DDD7] p-4 sm:p-5 md:p-6 shadow-xs space-y-4">
+                {/* Header & View Toggle */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#D1D5DB]">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base sm:text-lg font-black text-[#171717] tracking-tight">Collection &amp; Yield Performance</h3>
+                      <span className="text-[10px] sm:text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] border border-[#D2DDD7] shrink-0">
+                        Live from Database
+                      </span>
                     </div>
+                    <p className="text-xs text-[#666666] mt-1 font-medium">
+                      Real rent collected, booked pending invoices, and potential income from vacant rooms
+                    </p>
+                  </div>
 
-                    {/* SVG Chart Graphic */}
-                    <svg className="w-full h-full overflow-visible" viewBox="0 0 700 180" preserveAspectRatio="none">
-                      <defs>
-                        <linearGradient id="forestAreaGradient" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={color('charcoal')} stopOpacity="0.32" />
-                          <stop offset="50%" stopColor={color('charcoal')} stopOpacity="0.10" />
-                          <stop offset="100%" stopColor={color('charcoal')} stopOpacity="0.0" />
-                        </linearGradient>
-                      </defs>
+                  <div className="flex items-center rounded-full bg-[#E8F0EC] p-0.5 border border-[#D2DDD7] self-start sm:self-auto">
+                    {['By Property', 'By Invoice Period'].map((range) => {
+                      const active = (range === 'By Property' && !isPeriodMode) || (range === 'By Invoice Period' && isPeriodMode);
+                      return (
+                        <button
+                          key={range}
+                          type="button"
+                          onClick={() => setSelectedChartRange(range)}
+                          className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                            active
+                              ? 'bg-[#06110c] text-white shadow-2xs'
+                              : 'text-[#171717]/70 hover:text-[#171717]'
+                          }`}
+                        >
+                          {range}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-                      {/* Horizontal Gridlines matching Y-Axis Scale */}
-                      <line x1="0" y1="10" x2="700" y2="10" stroke="#D1D5DB" strokeWidth="1" strokeDasharray="4 4" />
-                      <line x1="0" y1="50" x2="700" y2="50" stroke="#D1D5DB" strokeWidth="1" strokeDasharray="4 4" />
-                      <line x1="0" y1="90" x2="700" y2="90" stroke="#D1D5DB" strokeWidth="1" strokeDasharray="4 4" />
-                      <line x1="0" y1="130" x2="700" y2="130" stroke="#D1D5DB" strokeWidth="1" strokeDasharray="4 4" />
-                      <line x1="0" y1="170" x2="700" y2="170" stroke="#D2DDD7" strokeWidth="1.5" />
+                {/* 4 Real Summary KPI Boxes */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+                  <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-[10px] sm:text-[11px] text-emerald-900 font-semibold">Total Rent Collected</div>
+                    <div className="text-sm sm:text-base font-black text-emerald-950 font-tabular mt-0.5">
+                      ₹{totalCollectedRent.toLocaleString('en-IN')}
+                    </div>
+                    <span className="text-[10px] text-emerald-800 font-bold mt-0.5 block">
+                      {paidInvs.length} paid invoice{paidInvs.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
 
-                      {/* Active Day Vertical Needle Line */}
-                      <line 
-                        x1={hoveredDay === '01' ? '50' :
-                            hoveredDay === '02' ? '150' :
-                            hoveredDay === '03' ? '250' :
-                            hoveredDay === '04' ? '350' :
-                            hoveredDay === '05' ? '450' :
-                            hoveredDay === '06' ? '550' : '650'}
-                        y1="10" 
-                        x2={hoveredDay === '01' ? '50' :
-                            hoveredDay === '02' ? '150' :
-                            hoveredDay === '03' ? '250' :
-                            hoveredDay === '04' ? '350' :
-                            hoveredDay === '05' ? '450' :
-                            hoveredDay === '06' ? '550' : '650'}
-                        y2="170" 
-                        stroke={color('charcoal')} 
-                        strokeWidth="1.5" 
-                        strokeDasharray="3 3" 
-                      />
+                  <div className="p-3 rounded-2xl bg-white border border-[#D2DDD7]">
+                    <div className="text-[10px] sm:text-[11px] text-[#666666] font-semibold">Pending (Booked Only)</div>
+                    <div className={`text-sm sm:text-base font-black font-tabular mt-0.5 ${totalPendingRent > 0 ? 'text-rose-700' : 'text-[#171717]'}`}>
+                      ₹{totalPendingRent.toLocaleString('en-IN')}
+                    </div>
+                    <span className="text-[10px] text-[#546E7A] font-medium mt-0.5 block">
+                      {unpaidInvs.length > 0 ? `${unpaidInvs.length} unpaid invoice${unpaidInvs.length === 1 ? '' : 's'}` : 'All booked rent clear'}
+                    </span>
+                  </div>
 
-                      {/* Secondary Curve (April 2026 - Dashed Olive) */}
-                      <path
-                        d="M 50,140 C 100,120 150,95 250,52 C 350,45 450,42 550,40 C 600,39 650,38 650,38"
-                        fill="none"
-                        stroke="#666666"
-                        strokeWidth="2"
-                        strokeDasharray="4 4"
-                      />
+                  <div className="p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7]">
+                    <div className="text-[10px] sm:text-[11px] text-[#666666] font-semibold">Booked Collection Rate</div>
+                    <div className="text-sm sm:text-base font-black text-[#171717] font-tabular mt-0.5">
+                      {bookedTotal > 0 ? `${bookedCollectionPct}%` : '—'}
+                    </div>
+                    <span className="text-[10px] text-[#06110c] font-bold mt-0.5 block">
+                      {bookedTotal > 0 ? `Of ₹${bookedTotal.toLocaleString('en-IN')} invoiced` : 'No booked invoices yet'}
+                    </span>
+                  </div>
 
-                      {/* Primary Area Fill (May 2026) */}
-                      <path
-                        d="M 50,135 C 100,105 150,85 250,38 C 350,34 450,31 550,29 C 600,28 650,26 650,26 L 650,170 L 50,170 Z"
-                        fill="url(#forestAreaGradient)"
-                      />
+                  <div className="p-3 rounded-2xl bg-teal-50/70 border border-teal-200">
+                    <div className="text-[10px] sm:text-[11px] text-teal-900 font-semibold">Vacant Potential / mo</div>
+                    <div className="text-sm sm:text-base font-black text-teal-950 font-tabular mt-0.5">
+                      +₹{totalPotentialExtraIncome.toLocaleString('en-IN')}
+                    </div>
+                    <span className="text-[10px] text-teal-800 font-medium mt-0.5 block">
+                      If empty rooms are rented out
+                    </span>
+                  </div>
+                </div>
 
-                      {/* Primary Curve (May 2026 - Solid Forest Green) */}
-                      <path
-                        d="M 50,135 C 100,105 150,85 250,38 C 350,34 450,31 550,29 C 600,28 650,26 650,26"
-                        fill="none"
-                        stroke={color('charcoal')}
-                        strokeWidth="3.5"
-                        strokeLinecap="round"
-                      />
+                {/* Legend */}
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-[#546E7A]">
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Collected
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Pending (Booked)
+                  </span>
+                  {!isPeriodMode && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-teal-300 border border-teal-500/40" /> Vacant Potential
+                    </span>
+                  )}
+                </div>
 
-                      {/* Interactive Circles / Data Dots */}
-                      {[
-                        { day: '01', cx: 50, cyThis: 135, cyLast: 140 },
-                        { day: '02', cx: 150, cyThis: 85, cyLast: 95 },
-                        { day: '03', cx: 250, cyThis: 38, cyLast: 52 },
-                        { day: '04', cx: 350, cyThis: 34, cyLast: 45 },
-                        { day: '05', cx: 450, cyThis: 31, cyLast: 42 },
-                        { day: '06', cx: 550, cyThis: 29, cyLast: 40 },
-                        { day: '07', cx: 650, cyThis: 26, cyLast: 38 },
-                      ].map((dot) => {
-                        const isHovered = hoveredDay === dot.day;
-                        return (
-                          <g key={dot.day} className="cursor-pointer" onClick={() => setHoveredDay(dot.day as any)}>
-                            {/* Broad touch & hover target */}
-                            <rect 
-                              x={dot.cx - 35} 
-                              y="0" 
-                              width="70" 
-                              height="170" 
-                              fill="transparent" 
-                              onMouseEnter={() => setHoveredDay(dot.day as any)}
-                            />
-                            
-                            {/* Apr dot */}
-                            <circle 
-                              cx={dot.cx} 
-                              cy={dot.cyLast} 
-                              r={isHovered ? 4 : 2.5} 
-                              fill="#FFFFFF" 
-                              stroke="#666666" 
-                              strokeWidth="1.5" 
-                            />
-
-                            {/* May dot with animated focus aura */}
-                            {isHovered && (
-                              <circle 
-                                cx={dot.cx} 
-                                cy={dot.cyThis} 
-                                r={10} 
-                                fill="#06110c" 
-                                opacity={0.4}
+                {/* Real Interactive Horizontal Bars */}
+                {!isPeriodMode ? (
+                  <div className="space-y-3">
+                    {perPropertyData.map(item => {
+                      const colPct = (item.collected / maxPropScale) * 100;
+                      const penPct = (item.pending / maxPropScale) * 100;
+                      const potPct = (item.potential / maxPropScale) * 100;
+                      return (
+                        <div key={item.id} className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <span className="font-extrabold text-[#171717]">{item.label}</span>
+                              <span className="text-[10px] text-[#666666] ml-2">{item.sublabel}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-tabular">
+                              <span className="font-black text-emerald-700">₹{item.collected.toLocaleString('en-IN')}</span>
+                              {item.pending > 0 && (
+                                <span className="font-bold text-rose-600">• ₹{item.pending.toLocaleString('en-IN')} due</span>
+                              )}
+                              {item.potential > 0 && (
+                                <span className="font-semibold text-teal-700">• +₹{item.potential.toLocaleString('en-IN')} open</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="w-full h-3.5 rounded-full bg-[#F1F5F3] border border-[#D2DDD7] overflow-hidden flex">
+                            {colPct > 0 && (
+                              <div
+                                className="h-full bg-emerald-600 transition-all"
+                                style={{ width: `${Math.max(colPct, 2)}%` }}
+                                title={`Collected: ₹${item.collected.toLocaleString('en-IN')}`}
                               />
                             )}
-
-                            <circle 
-                              cx={dot.cx} 
-                              cy={dot.cyThis} 
-                              r={isHovered ? 6.5 : 4} 
-                              fill={isHovered ? "#06110c" : "#171717"} 
-                              stroke="#171717" 
-                              strokeWidth={isHovered ? 2.5 : 1.5} 
-                            />
-                          </g>
-                        );
-                      })}
-                    </svg>
+                            {penPct > 0 && (
+                              <div
+                                className="h-full bg-rose-500 transition-all"
+                                style={{ width: `${Math.max(penPct, 2)}%` }}
+                                title={`Pending (Booked): ₹${item.pending.toLocaleString('en-IN')}`}
+                              />
+                            )}
+                            {potPct > 0 && (
+                              <div
+                                className="h-full bg-teal-300/80 transition-all"
+                                style={{ width: `${Math.max(potPct, 2)}%` }}
+                                title={`Potential (Vacant): +₹${item.potential.toLocaleString('en-IN')}`}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-
-                {/* X-Axis Date Selectors (Fully Responsive Pill Buttons with Day of Week) */}
-                <div className="grid grid-cols-7 gap-1 sm:gap-2 pt-2.5 sm:pt-3.5 ml-8 sm:ml-10 text-center font-tabular">
-                  {([
-                    { id: '01', dayOfWeek: 'Fri' },
-                    { id: '02', dayOfWeek: 'Sat' },
-                    { id: '03', dayOfWeek: 'Sun' },
-                    { id: '04', dayOfWeek: 'Mon' },
-                    { id: '05', dayOfWeek: 'Tue' },
-                    { id: '06', dayOfWeek: 'Wed' },
-                    { id: '07', dayOfWeek: 'Thu' }
-                  ] as const).map(({ id, dayOfWeek }) => {
-                    const isSelected = hoveredDay === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setHoveredDay(id)}
-                        className={`py-2 px-1 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-bold transition flex flex-col items-center justify-center min-h-[44px] ${
-                          isSelected
-                            ? 'bg-[#06110c] text-white shadow-sm ring-1 ring-[#06110c]'
-                            : 'text-[#171717]/70 hover:text-[#171717] hover:bg-[#E8F0EC] bg-transparent'
-                        }`}
-                      >
-                        <span className="font-extrabold">{id} May</span>
-                        <span className={`text-[9px] font-medium transition ${isSelected ? 'text-white/80' : 'text-[#171717]/60'}`}>
-                          {dayOfWeek}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
+                ) : periodData.length === 0 ? (
+                  <div className="py-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl text-xs text-[#546E7A]">
+                    No invoices recorded in the database yet. Once tenants are billed or pay rent, real period bars will appear here.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {periodData.map(item => {
+                      const colPct = (item.collected / maxPeriodScale) * 100;
+                      const penPct = (item.pending / maxPeriodScale) * 100;
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div>
+                              <span className="font-extrabold text-[#171717]">{item.label}</span>
+                              <span className="text-[10px] text-[#666666] ml-2">{item.count} invoice{item.count === 1 ? '' : 's'}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] font-tabular">
+                              <span className="font-black text-emerald-700">₹{item.collected.toLocaleString('en-IN')} paid</span>
+                              {item.pending > 0 && (
+                                <span className="font-bold text-rose-600">• ₹{item.pending.toLocaleString('en-IN')} due</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="w-full h-3.5 rounded-full bg-[#F1F5F3] border border-[#D2DDD7] overflow-hidden flex">
+                            {colPct > 0 && (
+                              <div
+                                className="h-full bg-emerald-600 transition-all"
+                                style={{ width: `${Math.max(colPct, 2)}%` }}
+                              />
+                            )}
+                            {penPct > 0 && (
+                              <div
+                                className="h-full bg-rose-500 transition-all"
+                                style={{ width: `${Math.max(penPct, 2)}%` }}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-            )}
+              );
+            })()}
 
             {/* Current Operations Tasks List */}
             <div className="space-y-3">
