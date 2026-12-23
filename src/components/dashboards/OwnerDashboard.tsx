@@ -772,8 +772,19 @@ export default function OwnerDashboard() {
     return acc + occ.activeOccupants;
   }, 0);
   const totalRentExpected = activeProperties.reduce((acc, p) => acc + p.expectedMonthlyRent, 0);
-  const totalPendingRent = activeProperties.reduce((acc, p) => acc + p.pendingRent, 0);
-  const totalCollectedRent = Math.max(0, totalRentExpected - totalPendingRent);
+  const ownerPropIdSet = new Set(activeProperties.map(p => p.id));
+  const ownerInvs = invoices.filter(i => ownerPropIdSet.has(i.propertyId));
+  const totalCollectedRent = activeProperties.reduce((acc, p) => {
+    const invPaid = ownerInvs
+      .filter(i => i.propertyId === p.id && i.status === 'Paid')
+      .reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+    return acc + Math.max(Number(p.collectedRent || 0), invPaid);
+  }, 0);
+  const totalPendingRent = ownerInvs
+    .filter(i => i.status !== 'Paid')
+    .reduce((s, i) => s + Math.max(0, Number(i.totalAmount || 0) - Number(i.paidAmount || 0)), 0);
+  const totalPotentialExtraIncome = Math.max(0, totalRentExpected - (totalCollectedRent + totalPendingRent));
+  const vacantUnitsCount = Math.max(0, totalUnitsCount - occupiedUnitsCount);
   const occupancyPercentage = totalUnitsCount > 0 ? ((occupiedUnitsCount / totalUnitsCount) * 100).toFixed(1) : '0.0';
 
   const formatCompactINR = (amount: number) => {
@@ -1391,22 +1402,26 @@ export default function OwnerDashboard() {
                 </span>
               </div>
 
-              {/* Card 4: Net Operating Cashflow (NOI) */}
-              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0">
+              {/* Card 4: Potential Extra Income from Unbooked / Vacant Rooms (NOT shown as loss!) */}
+              <div className="bg-teal-50/60 rounded-3xl p-4 sm:p-5 border border-teal-200 shadow-xs hover:shadow-md transition-shadow min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-xs font-semibold text-[#666666] leading-snug">Net Operating Cashflow</span>
-                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0 whitespace-nowrap">
-                    {activeProperties.length > 0 ? 'Net Surplus' : 'No Inflow'}
+                  <span className="text-xs font-semibold text-teal-900 leading-snug">Potential Extra Income</span>
+                  <span className="text-[10px] font-bold text-teal-800 bg-white px-2 py-0.5 rounded-full border border-teal-200 shrink-0 whitespace-nowrap">
+                    {vacantUnitsCount > 0 ? `${vacantUnitsCount} Open` : 'Full'}
                   </span>
                 </div>
                 <div 
-                  className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight leading-tight break-words"
-                  title={`+₹${Math.round(totalCollectedRent * 0.844).toLocaleString('en-IN')}`}
+                  className="text-xl sm:text-2xl font-black text-teal-900 font-tabular mt-2 tracking-tight leading-tight break-words"
+                  title={`+₹${totalPotentialExtraIncome.toLocaleString('en-IN')}/mo if vacant units are rented out`}
                 >
-                  +{formatCompactINR(Math.round(totalCollectedRent * 0.844))}
+                  +{formatCompactINR(totalPotentialExtraIncome)}
                 </div>
-                <span className="text-[11px] text-[#666666] mt-1.5 block leading-snug">
-                  {activeProperties.length > 0 ? '+84.4% Margin • In Flow' : '0% Margin • Clean Workspace'}
+                <span className="text-[11px] text-teal-800 mt-1.5 block leading-snug">
+                  {activeProperties.length > 0
+                    ? (totalPotentialExtraIncome > 0
+                        ? 'If vacant rooms are rented out / mo'
+                        : 'All configured units are booked')
+                    : 'Add properties to see upside'}
                 </span>
               </div>
 

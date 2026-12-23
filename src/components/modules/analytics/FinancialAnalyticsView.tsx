@@ -345,9 +345,10 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           .filter(i => i.status !== 'Paid')
           .reduce((s, i) => s + Math.max(0, Number(i.totalAmount || 0) - Number(i.paidAmount || 0)), 0);
         const collectedRent = Math.max(Number(p.collectedRent || 0), invoicedCollected);
-        const pendingRent = invoicedPending > 0
-          ? invoicedPending
-          : Math.max(0, expectedMonthly - collectedRent);
+        // Only count unpaid invoices from ACTUAL booked tenants as Pending Rent — never empty/unbooked rooms!
+        const pendingRent = invoicedPending;
+        const bookedMonthly = collectedRent + invoicedPending;
+        const potentialIncome = Math.max(0, expectedMonthly - bookedMonthly);
         const unpaidInvoiceCount = propInvs.filter(i => i.status !== 'Paid').length;
 
         // Real expenses from SQLite ONLY (zero flat 12% estimate!):
@@ -388,6 +389,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           monthlyInflow: expectedMonthly,
           collectedRent,
           pendingRent,
+          potentialIncome,
           unpaidInvoiceCount,
           ownerMaintExpense,
           managerOpsExpense,
@@ -411,6 +413,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
   const totalExpectedMonthly = propertyPerformances.reduce((acc, p) => acc + p.monthlyInflow, 0);
   const totalCollectedRent = propertyPerformances.reduce((acc, p) => acc + p.collectedRent, 0);
   const totalPendingRent = propertyPerformances.reduce((acc, p) => acc + p.pendingRent, 0);
+  const totalPotentialIncome = propertyPerformances.reduce((acc, p) => acc + p.potentialIncome, 0);
   const totalUnpaidInvoices = ownerInvoices.filter(i => i.status !== 'Paid').length;
   const totalOwnerMaintExpenses = propertyPerformances.reduce((acc, p) => acc + p.ownerMaintExpense, 0);
   const totalManagerOpsExpenses = propertyPerformances.reduce((acc, p) => acc + p.managerOpsExpense, 0);
@@ -523,18 +526,22 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
 
         <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#546E7A]">Pending Rent</span>
+            <span className="text-xs font-semibold text-[#546E7A]">Pending Rent (Booked)</span>
             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
               totalPendingRent > 0 ? 'text-rose-800 bg-rose-50 border-rose-200' : 'text-emerald-800 bg-[#E8F0EC] border-[#D2DDD7]'
             }`}>
-              {totalUnpaidInvoices > 0 ? `${totalUnpaidInvoices} Unpaid` : (totalPendingRent > 0 ? 'Uncollected' : 'All Clear')}
+              {totalUnpaidInvoices > 0 ? `${totalUnpaidInvoices} Unpaid` : 'All Clear'}
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-rose-700 font-tabular mt-2 break-words">
+          <div className={`text-2xl sm:text-3xl font-black font-tabular mt-2 break-words ${
+            totalPendingRent > 0 ? 'text-rose-700' : 'text-[#06110c]'
+          }`}>
             ₹{totalPendingRent.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {totalUnpaidInvoices > 0 ? `From ${totalUnpaidInvoices} unpaid invoice(s)` : 'Cross-checked with invoices & properties'}
+            {totalUnpaidInvoices > 0
+              ? `Due from ${totalUnpaidInvoices} booked tenant invoice(s)`
+              : 'Empty rooms are not counted as pending'}
           </span>
         </div>
 
@@ -553,20 +560,18 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           </span>
         </div>
 
-        <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
+        <div className="rounded-3xl bg-teal-50/60 border border-teal-200 p-5 shadow-xs min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#546E7A]">Net Cash Profit</span>
-            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
-              totalMonthlyNetCash >= 0 ? 'text-emerald-800 bg-[#E8F0EC] border-[#D2DDD7]' : 'text-rose-800 bg-rose-50 border-rose-200'
-            }`}>
-              {totalMonthlyNetCash >= 0 ? 'Surplus' : 'Deficit'}
+            <span className="text-xs font-semibold text-teal-900">Potential Extra Income</span>
+            <span className="text-[10px] font-bold text-teal-800 bg-white px-2 py-0.5 rounded-full border border-teal-200 shrink-0">
+              Upside
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-[#06110c] font-tabular mt-2 break-words">
-            ₹{totalMonthlyNetCash.toLocaleString('en-IN')}
+          <div className="text-2xl sm:text-3xl font-black text-teal-900 font-tabular mt-2 break-words">
+            +₹{totalPotentialIncome.toLocaleString('en-IN')}
           </div>
-          <span className="text-[11px] text-[#546E7A] mt-1 block">
-            Collected minus actual expenses
+          <span className="text-[11px] text-teal-800 mt-1 block">
+            If vacant / unbooked rooms are rented out / mo
           </span>
         </div>
       </div>
@@ -716,11 +721,11 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                 <thead className="bg-[#E8F0EC] text-[#546E7A] border-b border-[#D2DDD7] text-[10px] font-bold uppercase tracking-wide">
                   <tr>
                     <th className="py-2.5 px-3">Property</th>
-                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Expected</th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap">Collected</th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap">Pending</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Vacant Potential</th>
                     <th className="py-2.5 px-2 text-right whitespace-nowrap">Expenses</th>
-                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Net Profit</th>
+                    <th className="py-2.5 px-2 text-right whitespace-nowrap">Net Cash</th>
                     <th className="py-2.5 px-3 text-center whitespace-nowrap">Return</th>
                   </tr>
                 </thead>
@@ -732,30 +737,36 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                         <div className="text-[10px] text-[#546E7A]">{p.location} • {p.units}</div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
-                        <div className="font-bold text-[#171717]">₹{p.monthlyInflow.toLocaleString('en-IN')}</div>
-                        <div className="text-[9px] text-[#546E7A]">₹{p.inflow.toLocaleString('en-IN')}/yr</div>
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
                         <div className="font-black text-emerald-700">₹{p.collectedRent.toLocaleString('en-IN')}</div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
                         <div className={`font-bold ${p.pendingRent > 0 ? 'text-rose-600' : 'text-[#546E7A]'}`}>
                           ₹{p.pendingRent.toLocaleString('en-IN')}
                         </div>
-                        {p.unpaidInvoiceCount > 0 && (
+                        {p.unpaidInvoiceCount > 0 ? (
                           <div className="text-[9px] text-rose-500">{p.unpaidInvoiceCount} unpaid</div>
+                        ) : (
+                          <div className="text-[9px] text-emerald-700">Booked clear</div>
                         )}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
+                        <div className="font-bold text-teal-800">
+                          {p.potentialIncome > 0 ? `+₹${p.potentialIncome.toLocaleString('en-IN')}` : '₹0'}
+                        </div>
+                        <div className="text-[9px] text-teal-700">
+                          {p.potentialIncome > 0 ? 'if rented out' : 'Fully booked'}
+                        </div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
                         <div className={`font-semibold ${p.monthlyOpex > 0 ? 'text-rose-600' : 'text-[#546E7A]'}`}>
                           {p.monthlyOpex > 0 ? `-₹${p.monthlyOpex.toLocaleString('en-IN')}` : '₹0'}
                         </div>
                         <div className="text-[9px] text-[#546E7A]">
-                          {p.monthlyOpex > 0 ? `${p.expensePct}% of rent` : 'No bills'}
+                          {p.monthlyOpex > 0 ? `${p.expensePct}% of exp.` : 'No bills'}
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-tabular whitespace-nowrap">
-                        <div className={`font-black ${p.monthlyNoi >= 0 ? 'text-[#06110c]' : 'text-rose-700'}`}>
+                        <div className="font-black text-[#06110c]">
                           ₹{p.monthlyNoi.toLocaleString('en-IN')}
                         </div>
                       </td>
@@ -769,7 +780,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                 </tbody>
               </table>
               <div className="px-4 py-2.5 bg-[#F7F8F6] border-t border-[#D2DDD7] text-[10px] text-[#546E7A]">
-                <b>How figures are calculated:</b> Collected &amp; Pending Rent are cross-checked with your database <span className="font-semibold">invoices</span>. Expenses sum only your actual <span className="font-semibold">Owner Maintenance</span>, <span className="font-semibold">Building/PG/Room Expenses</span>, <span className="font-semibold">Maintenance Tickets</span>, and <span className="font-semibold">Electricity Bills</span>{totalCamMonthly > 0 ? ' (+ demo CAM pool)' : ''} — zero estimates or other owners&apos; expenses. Return = estimated yearly net ÷ estimated value.
+                <b>Note:</b> Unbooked / vacant rooms are <b>not</b> counted as pending rent or loss. <b>Vacant Potential</b> shows the extra monthly income you can earn if those rooms are rented out. Expenses sum only actual entries saved in your database.
               </div>
             </div>
           )}
