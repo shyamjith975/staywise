@@ -1234,23 +1234,23 @@ export default function OwnerDashboard() {
             {/* ========================================================================= */}
             {/* TOTAL PORTFOLIO GLANCE (DYNAMIC BASED ON ACTIVE PROPERTIES)              */}
             {/* ========================================================================= */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
               
               {/* Card 1: Total Revenue & Inflow */}
-              <div className="bg-white rounded-3xl p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0 overflow-hidden">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-semibold text-[#666666] truncate">Hospitality &amp; Rent Inflow</span>
-                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0">
+              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-[#666666] leading-snug">Hospitality &amp; Rent Inflow</span>
+                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0 whitespace-nowrap">
                     {activeProperties.length > 0 ? '+24% YoY' : '0%'}
                   </span>
                 </div>
                 <div 
-                  className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight truncate"
+                  className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight leading-tight break-words"
                   title={`₹${totalCollectedRent.toLocaleString('en-IN')}`}
                 >
                   {formatCompactINR(totalCollectedRent)}
                 </div>
-                <span className="text-[11px] text-[#666666] mt-1 block truncate">
+                <span className="text-[11px] text-[#666666] mt-1.5 block leading-snug">
                   {activeProperties.length > 0 
                     ? `₹${(totalRentExpected / 100000).toFixed(1)}L Expected • ${totalRentExpected > 0 ? Math.round((totalCollectedRent / totalRentExpected) * 100) : 0}% Collection Rate`
                     : '₹0 Expected • 0% Collection Rate'
@@ -1259,52 +1259,52 @@ export default function OwnerDashboard() {
               </div>
 
               {/* Card 2: Unit & Bed Occupancy */}
-              <div className="bg-white rounded-3xl p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0 overflow-hidden">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-semibold text-[#666666] truncate">Portfolio Unit Occupancy</span>
-                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0">
+              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-[#666666] leading-snug">Portfolio Unit Occupancy</span>
+                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0 whitespace-nowrap">
                     {activeProperties.length > 0 ? 'Active' : 'No Units'}
                   </span>
                 </div>
-                <div className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight truncate">
+                <div className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight leading-tight">
                   {occupancyPercentage}%
                 </div>
-                <span className="text-[11px] text-[#666666] mt-1 block truncate">
+                <span className="text-[11px] text-[#666666] mt-1.5 block leading-snug">
                   {occupiedUnitsCount}/{totalUnitsCount} Units • {activeProperties.filter(p => p.type === 'PG' || p.type === 'Hostel').reduce((acc, p) => acc + p.totalUnits, 0)} PG Beds Active
                 </span>
               </div>
 
               {/* Card 3: Active Stays & Leases */}
-              <div className="bg-white rounded-3xl p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0 overflow-hidden">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-semibold text-[#666666] truncate">Active Stays &amp; Leases</span>
-                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0">
+              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-[#666666] leading-snug">Active Stays &amp; Leases</span>
+                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0 whitespace-nowrap">
                     {occupiedUnitsCount} Leases
                   </span>
                 </div>
-                <div className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight truncate">
+                <div className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight leading-tight">
                   {occupiedUnitsCount} Stays Live
                 </div>
-                <span className="text-[11px] text-[#666666] mt-1 block truncate">
+                <span className="text-[11px] text-[#666666] mt-1.5 block leading-snug">
                   {activeProperties.length} Properties Configured
                 </span>
               </div>
 
               {/* Card 4: Net Operating Cashflow (NOI) */}
-              <div className="bg-white rounded-3xl p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0 overflow-hidden">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-semibold text-[#666666] truncate">Net Operating Cashflow</span>
-                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0">
+              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#D2DDD7] shadow-xs hover:shadow-md transition-shadow min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-[#666666] leading-snug">Net Operating Cashflow</span>
+                  <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#171717]/10 shrink-0 whitespace-nowrap">
                     {activeProperties.length > 0 ? 'Net Surplus' : 'No Inflow'}
                   </span>
                 </div>
                 <div 
-                  className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight truncate"
+                  className="text-xl sm:text-2xl font-black text-[#171717] font-tabular mt-2 tracking-tight leading-tight break-words"
                   title={`+₹${Math.round(totalCollectedRent * 0.844).toLocaleString('en-IN')}`}
                 >
                   +{formatCompactINR(Math.round(totalCollectedRent * 0.844))}
                 </div>
-                <span className="text-[11px] text-[#666666] mt-1 block truncate">
+                <span className="text-[11px] text-[#666666] mt-1.5 block leading-snug">
                   {activeProperties.length > 0 ? '+84.4% Margin • In Flow' : '0% Margin • Clean Workspace'}
                 </span>
               </div>

@@ -554,7 +554,30 @@ export default function TenantsDirectory() {
                   </td>
                 </tr>
               ) : (
-                filteredTenants.map((t) => (
+                filteredTenants.map((t) => {
+                  // Cross-check roommates by unique roommateGroupId (fallback: same propertyId + unitNumber)
+                  const groupPeers = t.status !== 'Moved Out'
+                    ? scopedTenants.filter(
+                        o =>
+                          o.status !== 'Moved Out' &&
+                          ((t.roommateGroupId && o.roommateGroupId === t.roommateGroupId) ||
+                            (o.propertyId === t.propertyId &&
+                              String(o.unitNumber || '').trim().toLowerCase() === String(t.unitNumber || '').trim().toLowerCase()))
+                      )
+                    : [];
+                  const isRoommateGroup = groupPeers.length > 1;
+                  const resolvedGroupId = t.roommateGroupId || (isRoommateGroup ? `RMG-${String(t.propertyId || '').slice(-6).toUpperCase()}-${String(t.unitNumber || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}` : undefined);
+                  const origRent = t.originalUnitRent || (isRoommateGroup ? groupPeers.reduce((s, p) => s + (Number(p.monthlyRent) || 0), 0) : t.monthlyRent);
+                  const origDep = t.originalUnitDeposit || (isRoommateGroup ? Math.max(...groupPeers.map(p => Number(p.depositPaid) || 0), groupPeers.reduce((s, p) => s + (Number(p.depositPaid) || 0), 0)) : (t.depositPaid || 0));
+                  const equalDepShare = t.depositShareAmount != null ? t.depositShareAmount : (isRoommateGroup && origDep > 0 ? Math.round(origDep / groupPeers.length) : (t.depositPaid || 0));
+                  const reimburseTarget = t.depositReimburseToTenantId
+                    ? scopedTenants.find(o => o.id === t.depositReimburseToTenantId)
+                    : undefined;
+                  const propObj = properties.find(p => p.id === t.propertyId);
+                  const unitMaint = Number(propObj?.maintenanceFee || 0);
+                  const maintShare = isRoommateGroup ? Math.round(unitMaint / groupPeers.length) : unitMaint;
+
+                  return (
                   <tr key={t.id} className="hover:bg-[#ffffff] transition">
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
@@ -565,21 +588,36 @@ export default function TenantsDirectory() {
                         >
                           {t.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div 
                             onClick={() => setSelectedTenantForDetails(t)}
-                            className="font-extrabold text-[#171717] hover:text-[#06110c] hover:underline flex items-center gap-1.5 cursor-pointer group"
+                            className="font-extrabold text-[#171717] hover:text-[#06110c] hover:underline flex flex-wrap items-center gap-1.5 cursor-pointer group"
                             title="Click to view full KYC, documents & lease details"
                           >
                             <span>{t.name}</span>
                             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                            {t.status === 'Pending' && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 font-bold border border-amber-200 whitespace-nowrap">
+                                Awaiting Confirm
+                              </span>
+                            )}
                             {t.status === 'Moved Out' && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-rose-50 text-rose-700 font-bold border border-rose-200">
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 font-bold border border-rose-200 whitespace-nowrap">
                                 Past Tenant
                               </span>
                             )}
                           </div>
                           <div className="text-[11px] text-[#666666]">{t.phone}</div>
+                          {isRoommateGroup && resolvedGroupId && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                ID: {resolvedGroupId}
+                              </span>
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                {groupPeers.length} Roommates
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -587,31 +625,58 @@ export default function TenantsDirectory() {
                     <td className="py-3.5 px-4">
                       <div className="font-bold text-[#171717]">{t.propertyName}</div>
                       <div className="text-[11px] text-[#666666]">Unit {t.unitNumber} • {t.tenancyType || 'Residential'}</div>
+                      {isRoommateGroup && (
+                        <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">
+                          Original Unit: ₹{origRent.toLocaleString('en-IN')}/mo • Adv: ₹{origDep.toLocaleString('en-IN')}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-4 font-tabular">
-                      <div className="font-black text-[#171717]">₹{t.monthlyRent.toLocaleString('en-IN')}</div>
-                      <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-bold">
-                        Autopay 5th
-                      </span>
+                      <div className="font-black text-[#171717]">
+                        ₹{(t.monthlyRent + maintShare).toLocaleString('en-IN')}
+                      </div>
+                      {maintShare > 0 && (
+                        <div className="text-[10px] text-emerald-700 font-semibold">
+                          ₹{t.monthlyRent.toLocaleString('en-IN')} + ₹{maintShare.toLocaleString('en-IN')} maint.
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-1 mt-0.5">
+                        <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold whitespace-nowrap">
+                          {isRoommateGroup ? `${t.rentSharePercentage || Math.round(100 / groupPeers.length)}% Equal Split` : 'Autopay 5th'}
+                        </span>
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4 font-tabular font-medium text-[#171717]">
-                      ₹{(t.depositPaid || 0).toLocaleString('en-IN')}
+                      <div>₹{equalDepShare.toLocaleString('en-IN')}</div>
+                      {isRoommateGroup && origDep > 0 && (
+                        <div className="text-[9px] text-slate-500 font-semibold">
+                          Share of ₹{origDep.toLocaleString('en-IN')} total
+                        </div>
+                      )}
                       <div className={`text-[10px] font-bold ${
-                        t.depositStatus === 'PAID'
+                        t.depositReimburseStatus === 'PAID'
+                          ? 'text-emerald-700'
+                          : t.depositReimburseStatus === 'REQUESTED' && reimburseTarget
+                          ? 'text-amber-700'
+                          : t.depositStatus === 'PAID'
                           ? 'text-emerald-700'
                           : t.depositStatus === 'REFUNDED'
                           ? 'text-indigo-700'
-                          : (t.depositPaid || 0) > 0
+                          : equalDepShare > 0
                           ? 'text-rose-700'
                           : 'text-[#666666]'
                       }`}>
-                        {t.depositStatus === 'PAID'
+                        {t.depositReimburseStatus === 'PAID' && reimburseTarget
+                          ? `Reimbursed to ${reimburseTarget.name} ✓`
+                          : t.depositReimburseStatus === 'REQUESTED' && reimburseTarget
+                          ? `Due to ${reimburseTarget.name}`
+                          : t.depositStatus === 'PAID'
                           ? 'Deposit Paid ✓'
                           : t.depositStatus === 'REFUNDED'
                           ? 'Deposit Refunded ↩'
-                          : (t.depositPaid || 0) > 0
+                          : equalDepShare > 0
                           ? 'Deposit Unpaid'
                           : 'No Deposit'}
                       </div>
@@ -727,7 +792,8 @@ This agreement is legally binding and digitally registered in the Staywise Escro
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

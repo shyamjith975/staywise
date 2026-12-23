@@ -176,7 +176,8 @@ export default function TenantDashboard() {
     name: '',
     phone: '',
     email: '',
-    splitPercentage: 50
+    splitPercentage: 50,
+    requestAdvanceShare: true
   });
 
   // Connect to Landlord Property Search State
@@ -405,24 +406,37 @@ export default function TenantDashboard() {
       const unitRoommates = tenants.filter(t => 
         t.id !== currentTenant.id && 
         t.status !== 'Moved Out' &&
-        t.propertyId === currentTenant.propertyId && 
-        String(t.unitNumber || '').trim().toLowerCase() === String(currentTenant.unitNumber || '').trim().toLowerCase()
+        ((currentTenant.roommateGroupId && t.roommateGroupId === currentTenant.roommateGroupId) ||
+          (t.propertyId === currentTenant.propertyId && 
+            String(t.unitNumber || '').trim().toLowerCase() === String(currentTenant.unitNumber || '').trim().toLowerCase()))
       );
-      const mySharePct = Number(currentTenant.rentSharePercentage) || 100;
+      const totalInUnit = 1 + unitRoommates.length;
+      const mySharePct = Number(currentTenant.rentSharePercentage) || Math.round(100 / totalInUnit);
       const myPendingInvForUnit = invoices.find(i => i.tenantId === currentTenant.id && i.status !== 'Paid');
-      const fullUnitMaintForDisplay = myPendingInvForUnit && Number(myPendingInvForUnit.camCharges) > 0
-        ? (mySharePct < 100 ? Math.round((Number(myPendingInvForUnit.camCharges) * 100) / mySharePct) : Number(myPendingInvForUnit.camCharges))
-        : Math.max(0, Number(matchedProp?.maintenanceFee || 0));
+      const fullUnitMaintForDisplay = Number(matchedProp?.maintenanceFee || 0) > 0
+        ? Number(matchedProp!.maintenanceFee)
+        : (myPendingInvForUnit && Number(myPendingInvForUnit.camCharges) > 0
+            ? (mySharePct < 100 ? Math.round((Number(myPendingInvForUnit.camCharges) * 100) / mySharePct) : Number(myPendingInvForUnit.camCharges))
+            : 0);
+      const fullUnitDepositForDisplay = Number(currentTenant.originalUnitDeposit) ||
+        Math.max(
+          Number(currentTenant.depositPaid || 0),
+          ...unitRoommates.map(u => Number(u.originalUnitDeposit || u.depositPaid || 0)),
+          0
+        );
 
       for (const urm of unitRoommates) {
         const rShare = Math.round(urm.monthlyRent || 0);
-        const rmSplitPct = Number(urm.rentSharePercentage) || 50;
+        const rmSplitPct = Number(urm.rentSharePercentage) || Math.round(100 / totalInUnit);
         const rmInv = invoices.find(i => i.tenantId === urm.id && i.status !== 'Paid');
         const mShare = rmInv && rmInv.camCharges !== undefined
           ? Math.round(Number(rmInv.camCharges) || 0)
           : Math.round((fullUnitMaintForDisplay * rmSplitPct) / 100);
+        const dShare = urm.depositShareAmount != null
+          ? Number(urm.depositShareAmount)
+          : (fullUnitDepositForDisplay > 0 ? Math.round(fullUnitDepositForDisplay / totalInUnit) : 0);
         const ownerUser = matchedProp?.ownerId ? users.find(u => u.id === matchedProp.ownerId) : undefined;
-        const inviteUrl = `${origin}/invite?propertyId=${encodeURIComponent(urm.propertyId)}&propertyName=${encodeURIComponent(urm.propertyName || matchedProp?.name || '')}&unitNumber=${encodeURIComponent(urm.unitNumber)}&rent=${rShare}&maintenance=${mShare}&deposit=0&name=${encodeURIComponent(urm.name)}&email=${encodeURIComponent(urm.email)}&phone=${encodeURIComponent(urm.phone || '')}&ownerId=${encodeURIComponent(matchedProp?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(urm.tenancyType || 'Residential')}&isCoTenant=true&roommateTenantId=${encodeURIComponent(urm.id)}`;
+        const inviteUrl = `${origin}/invite?propertyId=${encodeURIComponent(urm.propertyId)}&propertyName=${encodeURIComponent(urm.propertyName || matchedProp?.name || '')}&unitNumber=${encodeURIComponent(urm.unitNumber)}&rent=${rShare}&maintenance=${mShare}&deposit=${dShare}&name=${encodeURIComponent(urm.name)}&email=${encodeURIComponent(urm.email)}&phone=${encodeURIComponent(urm.phone || '')}&ownerId=${encodeURIComponent(matchedProp?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(urm.tenancyType || 'Residential')}&isCoTenant=true&roommateTenantId=${encodeURIComponent(urm.id)}`;
         matchedRoommates.push({
           id: urm.id,
           name: urm.name,
@@ -431,6 +445,10 @@ export default function TenantDashboard() {
           splitPercentage: rmSplitPct,
           rentShare: rShare,
           maintenanceShare: mShare,
+          depositShare: dShare,
+          depositReimburseStatus: urm.depositReimburseStatus || 'NONE',
+          depositReimburseToTenantId: urm.depositReimburseToTenantId,
+          roommateGroupId: urm.roommateGroupId || currentTenant.roommateGroupId,
           utilityShare: 0,
           totalPayable: rShare + mShare,
           status: urm.status === 'Pending' ? 'Pending' : (urm.kycVerified ? 'Paid' : 'Pending'),
@@ -2525,6 +2543,72 @@ export default function TenantDashboard() {
             </div>
 
             <div className="space-y-2.5">
+              {/* Original Unit Rent / Maintenance / Advance & Group ID Summary Strip (visible to ALL roommates) */}
+              {roommates.length > 0 && (() => {
+                const totalPeers = 1 + roommates.length;
+                const origUnitRentSummary = Number(currentTenant.originalUnitRent) ||
+                  Math.round(effectiveBaseRent + roommates.reduce((s, r) => s + r.rentShare, 0));
+                const origUnitMaintSummary = fullPropMaintenance > 0
+                  ? fullPropMaintenance
+                  : (effectiveMaintenance + roommates.reduce((s, r) => s + (r.maintenanceShare || 0), 0));
+                const origUnitDepositSummary = Number(currentTenant.originalUnitDeposit) ||
+                  Math.max(Number(currentTenant.depositPaid || 0), ...roommates.map(r => r.depositShare || 0), 0);
+                const eachDepositSummary = origUnitDepositSummary > 0 ? Math.round(origUnitDepositSummary / totalPeers) : 0;
+                const displayGroupId = currentTenant.roommateGroupId || roommates.find(r => r.roommateGroupId)?.roommateGroupId;
+                const myReimburseTarget = currentTenant.depositReimburseToTenantId
+                  ? roommates.find(r => r.id === currentTenant.depositReimburseToTenantId)
+                  : undefined;
+
+                return (
+                  <div className="p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-black text-[#171717]">
+                        Original Unit Totals ({totalPeers} Roommates • Equal Split)
+                      </span>
+                      {displayGroupId && (
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                          Group ID: {displayGroupId}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="p-2 rounded-xl bg-white border border-[#D2DDD7]">
+                        <span className="text-[10px] text-[#666666] block">Original Rent</span>
+                        <span className="font-black text-[#171717]">₹{origUnitRentSummary.toLocaleString('en-IN')}/mo</span>
+                        <span className="block text-[9px] font-bold text-emerald-700">
+                          Your Share: ₹{effectiveBaseRent.toLocaleString('en-IN')} ({tenantSharePct}%)
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white border border-[#D2DDD7]">
+                        <span className="text-[10px] text-[#666666] block">Maintenance</span>
+                        <span className="font-black text-[#171717]">₹{origUnitMaintSummary.toLocaleString('en-IN')}/mo</span>
+                        <span className="block text-[9px] font-bold text-emerald-700">
+                          Your Share: ₹{effectiveMaintenance.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white border border-[#D2DDD7]">
+                        <span className="text-[10px] text-[#666666] block">Original Advance</span>
+                        <span className="font-black text-[#171717]">₹{origUnitDepositSummary.toLocaleString('en-IN')}</span>
+                        <span className="block text-[9px] font-bold text-indigo-700">
+                          Equal Share: ₹{eachDepositSummary.toLocaleString('en-IN')} each
+                        </span>
+                      </div>
+                    </div>
+
+                    {currentTenant.depositReimburseStatus === 'REQUESTED' && myReimburseTarget && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold">
+                        Advance Share Due: Please pay your equal share of <b>₹{Number(currentTenant.depositShareAmount || eachDepositSummary).toLocaleString('en-IN')}</b> directly to <b>{myReimburseTarget.name}</b> (who paid the original ₹{origUnitDepositSummary.toLocaleString('en-IN')} advance).
+                      </div>
+                    )}
+                    {currentTenant.depositReimburseStatus === 'PAID' && myReimburseTarget && (
+                      <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold">
+                        ✓ Your equal advance share (₹{Number(currentTenant.depositShareAmount || eachDepositSummary).toLocaleString('en-IN')}) is marked reimbursed to {myReimburseTarget.name}.
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {roommates.length === 0 ? (
                 <div className="p-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
                   <Users className="h-7 w-7 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
@@ -2557,12 +2641,47 @@ export default function TenantDashboard() {
                         <div className="text-[11px] text-[#546E7A]">
                           Rent: ₹{rm.rentShare.toLocaleString('en-IN')}
                           {(rm.maintenanceShare || 0) > 0 && <> + Maint.: ₹{(rm.maintenanceShare || 0).toLocaleString('en-IN')}</>}
-                          /mo{rm.email ? ` • ${rm.email}` : ''}
+                          /mo
+                          {(rm.depositShare || 0) > 0 && <> • Adv. Share: ₹{(rm.depositShare || 0).toLocaleString('en-IN')}</>}
+                          {rm.email ? ` • ${rm.email}` : ''}
                         </div>
+                        {rm.depositReimburseStatus === 'REQUESTED' && rm.depositReimburseToTenantId === currentTenant.id && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full">
+                              Advance Due to You: ₹{(rm.depositShare || 0).toLocaleString('en-IN')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const token = typeof window !== 'undefined'
+                                  ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+                                  : null;
+                                const res = await fetch('/api/tenants/roommates/confirm', {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                                  },
+                                  body: JSON.stringify({ roommateTenantId: rm.id, action: 'MARK_ADVANCE_PAID' })
+                                });
+                                const d = await res.json().catch(() => ({}));
+                                if (res.ok && d?.success) {
+                                  addNotification('Advance Received', d.message || `Marked advance share from ${rm.name} as paid.`, 'SYSTEM');
+                                  await refreshData();
+                                } else {
+                                  addNotification('Failed', d?.error || 'Could not mark advance received.', 'SYSTEM');
+                                }
+                              }}
+                              className="px-2 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              ✓ Mark Advance Received
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#D2DDD7]">
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#D2DDD7]">
                       <span className="font-black text-sm text-[#171717] font-tabular">
                         ₹{rm.totalPayable.toLocaleString('en-IN')}
                       </span>
@@ -3272,7 +3391,9 @@ Official copy registered in the Staywise Tenancy Portal.`;
                         name: newRoommate.name.trim(),
                         phone: newRoommate.phone.trim(),
                         email: newRoommate.email.trim(),
-                        splitPercentage: newRoommate.splitPercentage
+                        splitPercentage: newRoommate.splitPercentage,
+                        splitMode: 'equal',
+                        requestAdvanceShare: newRoommate.requestAdvanceShare
                       })
                     });
                     const data = await res.json().catch(() => null);
@@ -3307,7 +3428,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                       ]);
                     }
                     setRoommateInviteResult({ name: newRoommate.name.trim(), inviteLink });
-                    setNewRoommate({ name: '', phone: '', email: '', splitPercentage: 50 });
+                    setNewRoommate({ name: '', phone: '', email: '', splitPercentage: 50, requestAdvanceShare: true });
                     addNotification('Confirmation Invite Sent', `Waiting for ${rm?.name || 'roommate'} to verify & accept the rent + maintenance split.`, 'SYSTEM');
                     await refreshData();
                   } catch {
@@ -3363,32 +3484,53 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     className="w-full accent-[#06110c]"
                   />
                   {(() => {
-                    const basePct = Number(currentTenant?.rentSharePercentage) || 100;
-                    const unitRent = basePct < 100 ? Math.round((effectiveBaseRent * 100) / basePct) : effectiveBaseRent;
-                    const unitMaint = basePct < 100 ? Math.round((effectiveMaintenance * 100) / basePct) : effectiveMaintenance;
-                    const rmRent = Math.round((unitRent * newRoommate.splitPercentage) / 100);
-                    const rmMaint = Math.round((unitMaint * newRoommate.splitPercentage) / 100);
-                    const myRent = Math.max(0, unitRent - rmRent);
-                    const myMaint = Math.max(0, unitMaint - rmMaint);
+                    const totalPeersAfter = 2 + roommates.length;
+                    const unitRent = Number(currentTenant?.originalUnitRent) ||
+                      (tenantSharePct < 100 ? Math.round((effectiveBaseRent * 100) / tenantSharePct) : effectiveBaseRent);
+                    const unitMaint = fullPropMaintenance > 0 ? fullPropMaintenance : effectiveMaintenance;
+                    const unitAdv = Number(currentTenant?.originalUnitDeposit) || Number(currentTenant?.depositPaid) || 0;
+                    const eachRent = Math.round(unitRent / totalPeersAfter);
+                    const eachMaint = Math.round(unitMaint / totalPeersAfter);
+                    const eachAdv = unitAdv > 0 ? Math.round(unitAdv / totalPeersAfter) : 0;
                     return (
-                      <div className="mt-2 p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[10px] space-y-1">
-                        <div className="flex justify-between font-bold text-[#171717]">
-                          <span>Roommate ({newRoommate.splitPercentage}%):</span>
-                          <span>
-                            ₹{(rmRent + rmMaint).toLocaleString('en-IN')}/mo
-                            {unitMaint > 0 && ` (₹${rmRent.toLocaleString('en-IN')} + ₹${rmMaint.toLocaleString('en-IN')} maint.)`}
-                          </span>
+                      <div className="mt-2 space-y-2">
+                        {unitAdv > 0 && (
+                          <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer text-[10px]">
+                            <input
+                              type="checkbox"
+                              checked={newRoommate.requestAdvanceShare}
+                              onChange={(e) => setNewRoommate({ ...newRoommate, requestAdvanceShare: e.target.checked })}
+                              className="mt-0.5 accent-[#06110c] cursor-pointer"
+                            />
+                            <span className="text-amber-950 leading-snug">
+                              <b>Request equal advance share (₹{eachAdv.toLocaleString('en-IN')})</b> from roommate
+                              {currentTenant?.depositStatus === 'PAID'
+                                ? ` (since you already paid ₹${unitAdv.toLocaleString('en-IN')}, they reimburse ₹${eachAdv.toLocaleString('en-IN')} to you).`
+                                : ` (of ₹${unitAdv.toLocaleString('en-IN')} total deposit).`}
+                            </span>
+                          </label>
+                        )}
+                        <div className="p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[10px] space-y-1">
+                          <div className="font-black text-[#171717]">
+                            Equal Split Across {totalPeersAfter} Roommates
+                          </div>
+                          <div className="flex flex-wrap justify-between gap-1 font-bold text-[#171717]">
+                            <span>Each Monthly Rent + Maint.:</span>
+                            <span>
+                              ₹{(eachRent + eachMaint).toLocaleString('en-IN')}/mo
+                              {unitMaint > 0 && ` (₹${eachRent.toLocaleString('en-IN')} + ₹${eachMaint.toLocaleString('en-IN')})`}
+                            </span>
+                          </div>
+                          {unitAdv > 0 && newRoommate.requestAdvanceShare && (
+                            <div className="flex flex-wrap justify-between gap-1 font-bold text-indigo-800">
+                              <span>Each Advance Share:</span>
+                              <span>₹{eachAdv.toLocaleString('en-IN')} (of ₹{unitAdv.toLocaleString('en-IN')})</span>
+                            </div>
+                          )}
+                          <p className="text-[9px] text-[#546E7A] pt-0.5">
+                            Original unit total: ₹{unitRent.toLocaleString('en-IN')} rent{unitMaint > 0 ? ` + ₹${unitMaint.toLocaleString('en-IN')} maint.` : ''} • Split applies after roommate verifies &amp; accepts.
+                          </p>
                         </div>
-                        <div className="flex justify-between font-bold text-[#171717]">
-                          <span>You ({100 - newRoommate.splitPercentage}%):</span>
-                          <span>
-                            ₹{(myRent + myMaint).toLocaleString('en-IN')}/mo
-                            {unitMaint > 0 && ` (₹${myRent.toLocaleString('en-IN')} + ₹${myMaint.toLocaleString('en-IN')} maint.)`}
-                          </span>
-                        </div>
-                        <p className="text-[9px] text-[#546E7A] pt-0.5">
-                          Requires roommate verification — split applies only after they accept.
-                        </p>
                       </div>
                     );
                   })()}

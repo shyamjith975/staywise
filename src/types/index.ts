@@ -211,6 +211,12 @@ export interface Tenant {
   depositScheme?: 'ZERO_DEPOSIT_PROTECT' | 'STANDARD_ADVANCE';
   vacatedAt?: string;
   roomSharing?: string;
+  roommateGroupId?: string;
+  originalUnitRent?: number;
+  originalUnitDeposit?: number;
+  depositShareAmount?: number;
+  depositReimburseToTenantId?: string;
+  depositReimburseStatus?: 'NONE' | 'REQUESTED' | 'PAID';
   coTenantId?: string;
   coTenantName?: string;
   coTenantPhone?: string;
@@ -402,6 +408,10 @@ export interface Roommate {
   splitPercentage: number;
   rentShare: number;
   maintenanceShare?: number;
+  depositShare?: number;
+  depositReimburseStatus?: 'NONE' | 'REQUESTED' | 'PAID';
+  depositReimburseToTenantId?: string;
+  roommateGroupId?: string;
   utilityShare: number;
   totalPayable: number;
   status: 'Paid' | 'Pending';

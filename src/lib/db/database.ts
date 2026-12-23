@@ -1162,6 +1162,12 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN vacated_at TEXT;'); } catch (e) {}
     try { this.sqlite.exec("ALTER TABLE tenants ADD COLUMN deposit_status TEXT DEFAULT 'PENDING';"); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_paid_at TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN roommate_group_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN original_unit_rent REAL;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN original_unit_deposit REAL;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_share_amount REAL;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_reimburse_to_tenant_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec("ALTER TABLE tenants ADD COLUMN deposit_reimburse_status TEXT DEFAULT 'NONE';"); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenants ADD COLUMN deposit_scheme TEXT DEFAULT "ZERO_DEPOSIT_PROTECT";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN deposit_scheme TEXT DEFAULT "ZERO_DEPOSIT_PROTECT";'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE tenant_connection_requests ADD COLUMN move_out_requested_at TEXT;'); } catch (e) {}
@@ -2559,6 +2565,12 @@ class DatabaseEngine {
         tenancyType: (r.tenancy_type as any) || 'Residential',
         hasFood: Boolean(r.has_food),
         roomSharing: (r.room_sharing as any) || 'Single',
+        roommateGroupId: r.roommate_group_id || undefined,
+        originalUnitRent: r.original_unit_rent != null ? Number(r.original_unit_rent) : undefined,
+        originalUnitDeposit: r.original_unit_deposit != null ? Number(r.original_unit_deposit) : undefined,
+        depositShareAmount: r.deposit_share_amount != null ? Number(r.deposit_share_amount) : undefined,
+        depositReimburseToTenantId: r.deposit_reimburse_to_tenant_id || undefined,
+        depositReimburseStatus: (r.deposit_reimburse_status as any) || 'NONE',
         coTenantId: r.co_tenant_id || undefined,
         coTenantName: r.co_tenant_name || undefined,
         coTenantPhone: r.co_tenant_phone || undefined,
@@ -2603,6 +2615,12 @@ class DatabaseEngine {
         tenancyType: (row.tenancy_type as any) || 'Residential',
         hasFood: Boolean(row.has_food),
         roomSharing: (row.room_sharing as any) || 'Single',
+        roommateGroupId: row.roommate_group_id || undefined,
+        originalUnitRent: row.original_unit_rent != null ? Number(row.original_unit_rent) : undefined,
+        originalUnitDeposit: row.original_unit_deposit != null ? Number(row.original_unit_deposit) : undefined,
+        depositShareAmount: row.deposit_share_amount != null ? Number(row.deposit_share_amount) : undefined,
+        depositReimburseToTenantId: row.deposit_reimburse_to_tenant_id || undefined,
+        depositReimburseStatus: (row.deposit_reimburse_status as any) || 'NONE',
         coTenantId: row.co_tenant_id || undefined,
         coTenantName: row.co_tenant_name || undefined,
         coTenantPhone: row.co_tenant_phone || undefined,
@@ -2626,9 +2644,9 @@ class DatabaseEngine {
           id, user_id, name, email, phone, property_id, property_name, unit_number,
           monthly_rent, deposit_paid, deposit_status, deposit_paid_at, lease_start, lease_end, rent_due_date, salary_date,
           autopay_active, reliability_score, kyc_verified, rewards_balance, emergency_contact,
-          tenancy_type, has_food, room_sharing, co_tenant_id, co_tenant_name, co_tenant_phone,
+          tenancy_type, has_food, room_sharing, roommate_group_id, original_unit_rent, original_unit_deposit, deposit_share_amount, deposit_reimburse_to_tenant_id, deposit_reimburse_status, co_tenant_id, co_tenant_name, co_tenant_phone,
           co_tenant_email, rent_share_percentage, aadhaar_number, pan_number, company_name, gstin, status, vacated_at, deposit_scheme, documents_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       insert.run(
@@ -2656,6 +2674,12 @@ class DatabaseEngine {
         tenant.tenancyType || 'Residential',
         tenant.hasFood ? 1 : 0,
         tenant.roomSharing || 'Single',
+        sb(tenant.roommateGroupId, null),
+        sb(tenant.originalUnitRent, null),
+        sb(tenant.originalUnitDeposit, null),
+        sb(tenant.depositShareAmount, null),
+        sb(tenant.depositReimburseToTenantId, null),
+        tenant.depositReimburseStatus || 'NONE',
         sb(tenant.coTenantId, null),
         sb(tenant.coTenantName, null),
         sb(tenant.coTenantPhone, null),
@@ -3119,7 +3143,9 @@ class DatabaseEngine {
             lease_start = ?, lease_end = ?,
             rent_due_date = ?, salary_date = ?,
             autopay_active = ?, kyc_verified = ?, emergency_contact = ?,
-            room_sharing = ?, co_tenant_id = ?, co_tenant_name = ?,
+            room_sharing = ?, roommate_group_id = ?, original_unit_rent = ?, original_unit_deposit = ?,
+            deposit_share_amount = ?, deposit_reimburse_to_tenant_id = ?, deposit_reimburse_status = ?,
+            co_tenant_id = ?, co_tenant_name = ?,
             co_tenant_phone = ?, co_tenant_email = ?, rent_share_percentage = ?,
             aadhaar_number = ?, pan_number = ?, documents_json = ?,
             status = ?, vacated_at = ?
@@ -3139,6 +3165,12 @@ class DatabaseEngine {
           merged.kycVerified ? 1 : 0,
           merged.emergencyContact,
           merged.roomSharing || 'Single',
+          sb(merged.roommateGroupId, null),
+          sb(merged.originalUnitRent, null),
+          sb(merged.originalUnitDeposit, null),
+          sb(merged.depositShareAmount, null),
+          sb(merged.depositReimburseToTenantId, null),
+          merged.depositReimburseStatus || 'NONE',
           sb(merged.coTenantId, null),
           sb(merged.coTenantName, null),
           sb(merged.coTenantPhone, null),

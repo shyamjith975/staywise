@@ -134,11 +134,40 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const requestAdvanceShare = body.requestAdvanceShare !== false;
+    const unitPeers = activeTenants.filter(
+      t =>
+        t.propertyId === primaryTenant.propertyId &&
+        String(t.unitNumber || '').trim().toLowerCase() === String(primaryTenant.unitNumber || '').trim().toLowerCase()
+    );
+    const totalRoommatesAfter = unitPeers.length + 1;
+    const effectiveSplitPct =
+      body.splitMode === 'custom' && body.splitPercentage
+        ? Math.min(90, Math.max(10, Number(body.splitPercentage) || Math.round(100 / totalRoommatesAfter)))
+        : Math.round(100 / totalRoommatesAfter);
+
+    const roommateGroupId =
+      unitPeers.find(p => p.roommateGroupId)?.roommateGroupId ||
+      `RMG-${String(primaryTenant.propertyId || '').slice(-6).toUpperCase()}-${String(primaryTenant.unitNumber || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
+
     const primarySharePct = Number(primaryTenant.rentSharePercentage) || 100;
     const baseUnitRent =
-      primarySharePct < 100 && primaryTenant.monthlyRent > 0
-        ? Math.round((primaryTenant.monthlyRent * 100) / primarySharePct)
-        : Number(primaryTenant.monthlyRent) || 15000;
+      Number(primaryTenant.originalUnitRent) ||
+      (unitPeers.length > 1
+        ? unitPeers.reduce((s, p) => s + (Number(p.monthlyRent) || 0), 0)
+        : (primarySharePct < 100 && primaryTenant.monthlyRent > 0
+            ? Math.round((primaryTenant.monthlyRent * 100) / primarySharePct)
+            : Number(primaryTenant.monthlyRent) || 15000));
+
+    // Fetch original full unit deposit/advance (e.g. ₹60,000 paid by primary tenant)
+    const depositHolder = unitPeers.find(p => p.depositStatus === 'PAID' && (Number(p.depositPaid) || 0) > 0) || null;
+    const originalUnitDeposit = Math.max(
+      0,
+      Number(primaryTenant.originalUnitDeposit) ||
+      Number(depositHolder?.depositPaid) ||
+      unitPeers.reduce((s, p) => s + (Number(p.depositPaid) || 0), 0)
+    );
+    const equalDepositShare = originalUnitDeposit > 0 ? Math.round(originalUnitDeposit / totalRoommatesAfter) : 0;
 
     // Fetch exact full unit monthly maintenance from unpaid invoice (scaled if already split) or property.maintenanceFee
     const allInvoices = await db.invoices.findMany();
@@ -146,18 +175,22 @@ export async function POST(req: NextRequest) {
       i => i.tenantId === primaryTenant.id && i.status !== 'Paid'
     );
     const baseUnitMaintenance = (() => {
+      if (Number(targetProperty?.maintenanceFee || 0) > 0) {
+        return Number(targetProperty!.maintenanceFee);
+      }
       if (primaryUnpaidInv && primaryUnpaidInv.camCharges !== undefined && primaryUnpaidInv.camCharges > 0) {
         return primarySharePct < 100
           ? Math.round((Number(primaryUnpaidInv.camCharges) * 100) / primarySharePct)
           : Number(primaryUnpaidInv.camCharges);
       }
-      return Math.max(0, Number(targetProperty?.maintenanceFee || 0));
+      return 0;
     })();
 
-    const roommateRent = Math.round((baseUnitRent * splitPct) / 100);
-    const roommateMaintenance = Math.round((baseUnitMaintenance * splitPct) / 100);
-    const primaryNewRent = Math.max(0, baseUnitRent - roommateRent);
-    const primaryNewMaintenance = Math.max(0, baseUnitMaintenance - roommateMaintenance);
+    const roommateRent = Math.round((baseUnitRent * effectiveSplitPct) / 100);
+    const roommateMaintenance = Math.round((baseUnitMaintenance * effectiveSplitPct) / 100);
+    const primaryNewRent = Math.max(0, Math.round((baseUnitRent * (100 - effectiveSplitPct * (totalRoommatesAfter - 1))) / 100) || (baseUnitRent - roommateRent));
+    const primaryNewMaintenance = Math.max(0, Math.round(baseUnitMaintenance / totalRoommatesAfter));
+    const shouldReimbursePrimary = Boolean(requestAdvanceShare && depositHolder && equalDepositShare > 0);
     const roommateId = `t-rm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const ownerUser = targetProperty?.ownerId ? await db.users.findById(targetProperty.ownerId) : null;
@@ -175,7 +208,7 @@ export async function POST(req: NextRequest) {
       tenancyType: primaryTenant.tenancyType,
       camCharges: roommateMaintenance,
       monthlyRent: roommateRent,
-      depositAmount: 0,
+      depositAmount: requestAdvanceShare ? equalDepositShare : 0,
       depositScheme: 'STANDARD_ADVANCE',
       leaseStartDate: primaryTenant.leaseStart,
       leaseEndDate: primaryTenant.leaseEnd,
@@ -194,7 +227,8 @@ export async function POST(req: NextRequest) {
       propertyName: primaryTenant.propertyName,
       unitNumber: primaryTenant.unitNumber,
       monthlyRent: roommateRent,
-      depositPaid: 0,
+      depositPaid: requestAdvanceShare ? equalDepositShare : 0,
+      depositStatus: shouldReimbursePrimary ? 'PENDING' : (requestAdvanceShare && equalDepositShare > 0 ? 'PENDING' : 'PAID'),
       depositScheme: 'STANDARD_ADVANCE',
       leaseStart: primaryTenant.leaseStart,
       leaseEnd: primaryTenant.leaseEnd,
@@ -206,18 +240,27 @@ export async function POST(req: NextRequest) {
       emergencyContact: `${primaryTenant.name} (Roommate)`,
       tenancyType: primaryTenant.tenancyType || 'Residential',
       hasFood: primaryTenant.hasFood,
-      roomSharing: '2_Sharing',
+      roomSharing: `${totalRoommatesAfter}_Sharing`,
+      roommateGroupId,
+      originalUnitRent: baseUnitRent,
+      originalUnitDeposit,
+      depositShareAmount: requestAdvanceShare ? equalDepositShare : 0,
+      depositReimburseToTenantId: shouldReimbursePrimary ? depositHolder!.id : undefined,
+      depositReimburseStatus: shouldReimbursePrimary ? 'REQUESTED' : 'NONE',
       coTenantId: primaryTenant.id,
       coTenantName: primaryTenant.name,
       coTenantPhone: primaryTenant.phone,
       coTenantEmail: primaryTenant.email,
-      rentSharePercentage: splitPct,
+      rentSharePercentage: effectiveSplitPct,
       documents: [agreementDoc],
       status: 'Pending'
     });
 
-    // Store pending roommate link on primary tenant (do NOT split primary invoice until roommate confirms!)
+    // Store group ID & pending roommate link on primary tenant (do NOT mutate primary invoice until roommate confirms!)
     await db.tenants.update(primaryTenant.id, {
+      roommateGroupId,
+      originalUnitRent: baseUnitRent,
+      originalUnitDeposit,
       coTenantId: roommateTenant.id,
       coTenantName: roommateTenant.name,
       coTenantPhone: roommateTenant.phone,
@@ -237,7 +280,7 @@ export async function POST(req: NextRequest) {
       propertyName: primaryTenant.propertyName,
       unitNumber: primaryTenant.unitNumber,
       monthlyRent: roommateRent,
-      depositAmount: 0,
+      depositAmount: requestAdvanceShare ? equalDepositShare : 0,
       leaseStartDate: primaryTenant.leaseStart || new Date().toISOString().split('T')[0],
       status: 'PENDING_APPROVAL',
       createdAt: new Date().toISOString(),
@@ -254,21 +297,27 @@ export async function POST(req: NextRequest) {
     invalidateBootstrapCache();
 
     const origin = req.headers.get('origin') || req.nextUrl.origin;
-    const inviteLink = `${origin}/invite?propertyId=${encodeURIComponent(primaryTenant.propertyId)}&propertyName=${encodeURIComponent(primaryTenant.propertyName)}&unitNumber=${encodeURIComponent(primaryTenant.unitNumber)}&rent=${roommateRent}&maintenance=${roommateMaintenance}&deposit=0&name=${encodeURIComponent(rawName)}&email=${encodeURIComponent(rawEmail)}&phone=${encodeURIComponent(rawPhone)}&ownerId=${encodeURIComponent(targetProperty?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(primaryTenant.tenancyType || 'Residential')}&isCoTenant=true&roommateTenantId=${encodeURIComponent(roommateTenant.id)}`;
+    const inviteLink = `${origin}/invite?propertyId=${encodeURIComponent(primaryTenant.propertyId)}&propertyName=${encodeURIComponent(primaryTenant.propertyName)}&unitNumber=${encodeURIComponent(primaryTenant.unitNumber)}&rent=${roommateRent}&maintenance=${roommateMaintenance}&deposit=${requestAdvanceShare ? equalDepositShare : 0}&name=${encodeURIComponent(rawName)}&email=${encodeURIComponent(rawEmail)}&phone=${encodeURIComponent(rawPhone)}&ownerId=${encodeURIComponent(targetProperty?.ownerId || '')}&ownerEmail=${encodeURIComponent(ownerUser?.email || '')}&type=${encodeURIComponent(primaryTenant.tenancyType || 'Residential')}&isCoTenant=true&roommateTenantId=${encodeURIComponent(roommateTenant.id)}&roommateGroupId=${encodeURIComponent(roommateGroupId)}`;
 
     return NextResponse.json(
       {
         success: true,
-        message: `Invite sent to ${rawName}. Split (Rent ₹${roommateRent.toLocaleString('en-IN')} + Maint. ₹${roommateMaintenance.toLocaleString('en-IN')}) will activate after ${rawName} confirms.`,
+        message: `Invite sent to ${rawName} (Group ${roommateGroupId}). Equal split across ${totalRoommatesAfter} roommates activates after confirmation.`,
         data: {
           roommate: roommateTenant,
+          roommateGroupId,
           inviteLink,
           splitPreview: {
+            roommateGroupId,
+            totalRoommates: totalRoommatesAfter,
             unitTotalRent: baseUnitRent,
             unitTotalMaintenance: baseUnitMaintenance,
-            splitPercentage: splitPct,
+            originalUnitDeposit,
+            splitPercentage: effectiveSplitPct,
             roommateRent,
             roommateMaintenance,
+            roommateDepositShare: requestAdvanceShare ? equalDepositShare : 0,
+            reimburseToName: shouldReimbursePrimary ? depositHolder?.name : undefined,
             roommateTotal: roommateRent + roommateMaintenance,
             primaryNewRent,
             primaryNewMaintenance,
