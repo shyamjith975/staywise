@@ -75,6 +75,7 @@ export default function EditPropertyModal() {
   const [pgRoomsDraft, setPgRoomsDraft] = useState<Array<PGRoomConfigItem & { id?: string; occupiedCount?: number }>>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isEditingPg = isPgPropertyType(formData.type || propertyToEdit?.type);
@@ -228,28 +229,33 @@ export default function EditPropertyModal() {
     const safeExpectedRent = usePgRooms ? Math.max(0, draftTotalPgRent) : (Number(formData.expectedMonthlyRent) || 0);
     const autoOccupiedUnits = Math.min(safeTotalUnits, realOccupiedUnits);
 
-    const result = await updateProperty(propertyToEdit.id, {
-      ...formData,
-      name: cleanName,
-      totalUnits: safeTotalUnits,
-      occupiedUnits: autoOccupiedUnits,
-      expectedMonthlyRent: safeExpectedRent,
-      maintenanceFee: Math.max(0, Number(formData.maintenanceFee) || 0),
-      healthScore: Number(formData.healthScore) || 90,
-      imageUrl: formData.imageUrl || propertyToEdit.imageUrl,
-      ...(usePgRooms
-        ? {
-            pgRoomsConfig: pgRoomsDraft.map(({ occupiedCount, ...r }) => r)
-          }
-        : {})
-    });
+    setIsSaving(true);
+    try {
+      const result = await updateProperty(propertyToEdit.id, {
+        ...formData,
+        name: cleanName,
+        totalUnits: safeTotalUnits,
+        occupiedUnits: autoOccupiedUnits,
+        expectedMonthlyRent: safeExpectedRent,
+        maintenanceFee: Math.max(0, Number(formData.maintenanceFee) || 0),
+        healthScore: Number(formData.healthScore) || 90,
+        imageUrl: formData.imageUrl || propertyToEdit.imageUrl,
+        ...(usePgRooms
+          ? {
+              pgRoomsConfig: pgRoomsDraft.map(({ occupiedCount, ...r }) => r)
+            }
+          : {})
+      });
 
-    if (!result?.success) {
-      setSaveError(result?.error || 'Failed to update property.');
-      return;
+      if (!result?.success) {
+        setSaveError(result?.error || 'Failed to update property.');
+        return;
+      }
+
+      handleClose();
+    } finally {
+      setIsSaving(false);
     }
-
-    handleClose();
   };
 
   const handleDelete = async () => {
@@ -695,6 +701,11 @@ export default function EditPropertyModal() {
                       className="w-full pl-7 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-black focus:outline-none focus:border-[#171717] bg-white"
                     />
                   </div>
+                  {(Number(formData.totalUnits) || 1) > 1 && (Number(formData.expectedMonthlyRent) || 0) > 0 && (
+                    <span className="text-[9px] font-bold text-[#546E7A] mt-0.5 block">
+                      ₹{Math.round((Number(formData.expectedMonthlyRent) || 0) / Math.max(1, Number(formData.totalUnits) || 1)).toLocaleString('en-IN')}/unit × {Number(formData.totalUnits)}
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -810,10 +821,11 @@ export default function EditPropertyModal() {
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-[#171717] hover:bg-[#171717] text-white text-xs font-black shadow-lg shadow-[#171717]/20 flex items-center gap-2 transition hover:scale-[1.02] active:scale-95"
+              disabled={isSaving}
+              className="px-5 py-2.5 rounded-xl bg-[#171717] hover:bg-[#171717] text-white text-xs font-black shadow-lg shadow-[#171717]/20 flex items-center gap-2 transition hover:scale-[1.02] active:scale-95 disabled:opacity-60 cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>Save Changes</span>
+              <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
             </button>
           </div>
         </form>

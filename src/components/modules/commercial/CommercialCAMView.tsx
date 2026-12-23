@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { CommercialUnit, CAMExpenseItem, CommercialVisitor } from '../../../types';
+import { isCommercialPropertyType } from '../../../lib/occupancy/calculator';
 import { 
   Briefcase, 
   Building2, 
@@ -42,7 +43,9 @@ export default function CommercialCAMView() {
     currentUser,
     activeRole,
     properties,
-    tenants
+    tenants,
+    setPropertyToEdit,
+    setIsEditPropertyModalOpen
   } = useAppState();
 
   const [activeTab, setActiveTab] = useState<'UNITS' | 'CAM_POOL' | 'FITOUT' | 'VISITORS' | 'PARKING'>('UNITS');
@@ -97,8 +100,8 @@ export default function CommercialCAMView() {
       });
 
   const commercialProps = (activeRole === 'admin')
-    ? properties.filter(p => p.type === 'Commercial' || p.type === 'Office' || p.type === 'Warehouse' || p.type === 'Commercial Building')
-    : properties.filter(p => p.ownerId === currentUser?.id && (p.type === 'Commercial' || p.type === 'Office' || p.type === 'Warehouse' || p.type === 'Commercial Building'));
+    ? properties.filter(p => isCommercialPropertyType(p.type))
+    : properties.filter(p => p.ownerId === currentUser?.id && isCommercialPropertyType(p.type));
 
   const synthesizedCommUnits: CommercialUnit[] = React.useMemo(() => {
     if (activeCommercialUnits.length > 0) return activeCommercialUnits;
@@ -339,27 +342,46 @@ export default function CommercialCAMView() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {effectiveCommercialUnits.map((unit) => (
+              {effectiveCommercialUnits.map((unit) => {
+                const parentProp = properties.find(p => p.id === unit.propertyId);
+                return (
                 <div 
                   key={unit.id}
                   className="bg-white rounded-3xl border border-[#D2DDD7] p-5 shadow-sm hover:border-[#171717] hover:shadow-md transition space-y-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-extrabold text-[#171717]">{unit.unitNumber}</span>
                         <span className="text-[10px] text-slate-500 font-medium">Floor {unit.floor}</span>
+                        {parentProp && (
+                          <span className="text-[10px] text-teal-700 font-bold">• {parentProp.name}</span>
+                        )}
                       </div>
                       <h3 className="text-base font-black text-slate-900 mt-1">{unit.businessName}</h3>
                       <p className="text-xs text-slate-500">{unit.businessType}</p>
                     </div>
-                    <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
-                      unit.status === 'Occupied' ? 'bg-emerald-50 text-emerald-700 border-emerald-300' :
-                      unit.status === 'Fit-out' ? 'bg-amber-50 text-amber-700 border-amber-300' :
-                      'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}>
-                      {unit.status}
-                    </span>
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
+                        unit.status === 'Occupied' ? 'bg-emerald-50 text-emerald-700 border-emerald-300' :
+                        unit.status === 'Fit-out' ? 'bg-amber-50 text-amber-700 border-amber-300' :
+                        'bg-slate-100 text-slate-700 border-slate-300'
+                      }`}>
+                        {unit.status}
+                      </span>
+                      {parentProp && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPropertyToEdit(parentProp);
+                            setIsEditPropertyModalOpen(true);
+                          }}
+                          className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-[#E8F0EC] hover:bg-[#06110c] text-[#06110c] hover:text-white border border-[#D2DDD7] transition cursor-pointer"
+                        >
+                          Edit Property
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Lease Breakdown Matrix (Section 15) */}
@@ -397,7 +419,8 @@ export default function CommercialCAMView() {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

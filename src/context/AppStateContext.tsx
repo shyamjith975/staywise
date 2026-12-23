@@ -1416,6 +1416,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: errMsg };
       }
 
+      // Immediately reflect authoritative updated property returned by SQLite API
+      if (data?.data?.id) {
+        setProperties(prev => prev.map(p => p.id === propertyId ? { ...p, ...data.data } : p));
+      }
+
       // Synchronize linked tenant rent & dues ONLY for single-unit non-PG properties
       // (Never overwrite per-bed PG tenant rents with the whole building's expectedMonthlyRent!)
       const isPgUpdated = (() => {

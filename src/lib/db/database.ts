@@ -20,7 +20,8 @@ import crypto from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
   computePropertyOccupancy,
-  isPgPropertyType
+  isPgPropertyType,
+  isCommercialPropertyType
 } from '../occupancy/calculator';
 import { 
   UserRole,
@@ -2446,10 +2447,196 @@ class DatabaseEngine {
       const merged = {
         ...existing,
         ...updates,
-        totalUnits: computedTotalUnits,
-        expectedMonthlyRent: computedExpectedRent,
+        totalUnits: Math.max(1, Number(computedTotalUnits) || 1),
+        expectedMonthlyRent: Math.max(0, Number(computedExpectedRent) || 0),
         maintenanceFee: updates.maintenanceFee !== undefined ? Math.max(0, Number(updates.maintenanceFee) || 0) : (existing.maintenanceFee || 0)
       };
+
+      // Synchronize non-PG property_units & commercial_units (Warehouse, Commercial, Office, Flat, etc.)
+      if (!isPgProp) {
+        const nextUnitCount = Math.max(1, Number(merged.totalUnits) || 1);
+        const rentPerUnit = nextUnitCount > 0 ? Math.round(merged.expectedMonthlyRent / nextUnitCount) : merged.expectedMonthlyRent;
+        const depositPerUnit = rentPerUnit * 2;
+        const isCommProp = isCommercialPropertyType(merged.type);
+        const lowerType = String(merged.type || '').toLowerCase();
+        const isWarehouseLike =
+          lowerType.includes('warehouse') ||
+          lowerType.includes('godown') ||
+          lowerType.includes('industrial') ||
+          lowerType.includes('factory') ||
+          lowerType.includes('workshop') ||
+          lowerType.includes('logistics');
+
+        // 1. Sync property_units table
+        try {
+          const existingPropUnits = this.sqlite
+            .prepare('SELECT id, unit_number, floor, status FROM property_units WHERE property_id = ? ORDER BY floor ASC, unit_number ASC')
+            .all(id) as Array<{ id: string; unit_number: string; floor: number; status: string }>;
+
+          const updateVacantUnit = this.sqlite.prepare(
+            `UPDATE property_units
+             SET type = ?, rent_amount = ?, deposit_amount = ?
+             WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
+          );
+          const updateOccupiedType = this.sqlite.prepare(
+            `UPDATE property_units SET type = ? WHERE id = ?`
+          );
+
+          for (const pu of existingPropUnits) {
+            if (String(pu.status || '').toUpperCase() === 'OCCUPIED') {
+              updateOccupiedType.run(merged.type || 'Standard', pu.id);
+            } else {
+              updateVacantUnit.run(merged.type || 'Standard', rentPerUnit, depositPerUnit, pu.id);
+            }
+          }
+
+          if (existingPropUnits.length < nextUnitCount) {
+            const usedNums = new Set(existingPropUnits.map(u => String(u.unit_number || '').trim().toLowerCase()));
+            const insertUnit = this.sqlite.prepare(`
+              INSERT OR REPLACE INTO property_units (
+                id, property_id, unit_number, floor, type, rent_amount, deposit_amount,
+                status, current_tenant_id, current_tenant_name, lease_end, area_sq_ft, bedrooms, bathrooms
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, 'VACANT', NULL, NULL, NULL, ?, ?, ?)
+            `);
+            let seq = 1;
+            let added = 0;
+            const need = nextUnitCount - existingPropUnits.length;
+            while (added < need && seq < 5000) {
+              const floor = Math.ceil(seq / 4);
+              const unitNum = `${floor}0${((seq - 1) % 4) + 1}`;
+              seq++;
+              if (usedNums.has(unitNum.toLowerCase())) continue;
+              usedNums.add(unitNum.toLowerCase());
+              insertUnit.run(
+                generateUnitId(id, unitNum),
+                id,
+                unitNum,
+                floor,
+                merged.type || 'Standard',
+                rentPerUnit,
+                depositPerUnit,
+                isWarehouseLike ? 5000 : isCommProp ? 2500 : 1000,
+                isCommProp ? 0 : 2,
+                isCommProp ? 1 : 2
+              );
+              added++;
+            }
+          } else if (existingPropUnits.length > nextUnitCount) {
+            let excess = existingPropUnits.length - nextUnitCount;
+            for (let i = existingPropUnits.length - 1; i >= 0 && excess > 0; i--) {
+              const pu = existingPropUnits[i];
+              if (String(pu.status || '').toUpperCase() !== 'OCCUPIED') {
+                this.sqlite.prepare('DELETE FROM property_units WHERE id = ?').run(pu.id);
+                excess--;
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('[DB] Failed to sync property_units on update:', e);
+        }
+
+        // 2. Sync commercial_units table for Commercial / Office / Warehouse / Industrial
+        try {
+          const existingCommUnits = this.sqlite
+            .prepare('SELECT id, unit_number, status FROM commercial_units WHERE property_id = ? ORDER BY floor ASC, id ASC')
+            .all(id) as Array<{ id: string; unit_number: string; status: string }>;
+
+          if (isCommProp) {
+            const area = isWarehouseLike ? 5000 : 2500;
+            const camRate = isWarehouseLike ? 12 : 18;
+            const camAmount = area * camRate;
+            const bizType = isWarehouseLike ? 'Logistics / Supply Chain' : 'Corporate / Tech Office';
+            const labelPrefix = isWarehouseLike ? 'Bay' : 'Suite';
+
+            const updateComm = this.sqlite.prepare(`
+              UPDATE commercial_units
+              SET unit_number = ?, floor = ?, business_name = ?, business_type = ?,
+                  area_sq_ft = ?, base_rent = ?, cam_rate_per_sqft = ?, cam_amount = ?
+              WHERE id = ?
+            `);
+            const insertComm = this.sqlite.prepare(`
+              INSERT OR REPLACE INTO commercial_units (
+                id, property_id, unit_number, floor, business_name, business_type,
+                area_sq_ft, base_rent, cam_rate_per_sqft, cam_amount, parking_slots,
+                lock_in_period_months, notice_period_months, escalation_percent, fit_out_status, status
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 4, 24, 3, 5, 'Ready for Opening', 'Vacant')
+            `);
+
+            // Update existing commercial units up to nextUnitCount (preserve occupied tenant business names)
+            const keptIds = new Set<string>();
+            for (let cIdx = 1; cIdx <= Math.min(existingCommUnits.length, nextUnitCount); cIdx++) {
+              const cu = existingCommUnits[cIdx - 1];
+              keptIds.add(cu.id);
+              const isOccupied = String(cu.status || '').toUpperCase() === 'OCCUPIED';
+              const floor = Math.ceil(cIdx / 2);
+              const unitNumber = isWarehouseLike ? `Loading Bay ${cIdx}` : `Suite ${floor}0${((cIdx - 1) % 2) + 1}`;
+              if (!isOccupied) {
+                updateComm.run(
+                  unitNumber,
+                  floor,
+                  `${merged.name} ${labelPrefix} ${cIdx}`,
+                  bizType,
+                  area,
+                  rentPerUnit,
+                  camRate,
+                  camAmount,
+                  cu.id
+                );
+              }
+            }
+
+            // Add missing commercial units if count increased
+            if (existingCommUnits.length < nextUnitCount) {
+              for (let cIdx = existingCommUnits.length + 1; cIdx <= nextUnitCount; cIdx++) {
+                const floor = Math.ceil(cIdx / 2);
+                const unitNumber = isWarehouseLike ? `Loading Bay ${cIdx}` : `Suite ${floor}0${((cIdx - 1) % 2) + 1}`;
+                const commId = `comm-${id}-${cIdx}`;
+                insertComm.run(
+                  commId,
+                  id,
+                  unitNumber,
+                  floor,
+                  `${merged.name} ${labelPrefix} ${cIdx}`,
+                  bizType,
+                  area,
+                  rentPerUnit,
+                  camRate,
+                  camAmount
+                );
+              }
+            }
+
+            // Remove excess vacant commercial units if count decreased (never delete occupied!)
+            if (existingCommUnits.length > nextUnitCount) {
+              for (let i = existingCommUnits.length - 1; i >= nextUnitCount; i--) {
+                const cu = existingCommUnits[i];
+                if (String(cu.status || '').toUpperCase() !== 'OCCUPIED') {
+                  this.sqlite.prepare('DELETE FROM commercial_units WHERE id = ?').run(cu.id);
+                }
+              }
+            }
+          } else if (existingCommUnits.length > 0) {
+            // Converted away from commercial/warehouse -> clean up vacant commercial_units rows
+            for (const cu of existingCommUnits) {
+              if (String(cu.status || '').toUpperCase() !== 'OCCUPIED') {
+                this.sqlite.prepare('DELETE FROM commercial_units WHERE id = ?').run(cu.id);
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('[DB] Failed to sync commercial_units on update:', e);
+        }
+      }
+
+      // Propagate property rename to linked tenants, invoices, and electricity bills
+      if (merged.name && merged.name !== existing.name) {
+        try {
+          this.sqlite.prepare('UPDATE tenants SET property_name = ? WHERE property_id = ?').run(merged.name, id);
+          this.sqlite.prepare('UPDATE invoices SET property_name = ? WHERE property_id = ?').run(merged.name, id);
+          this.sqlite.prepare('UPDATE electricity_bills SET property_name = ? WHERE property_id = ?').run(merged.name, id);
+        } catch {}
+      }
+
       const updateStmt = this.sqlite.prepare(`
         UPDATE properties SET
           owner_id = COALESCE(?, owner_id),
