@@ -523,6 +523,38 @@ export interface CAMExpenseItem {
   vendorName: string;
 }
 
+export type PropertyExpenseCategory =
+  | 'Owner Maintenance'
+  | 'Repairs & Plumbing'
+  | 'Electrical & Wiring'
+  | 'Painting & Cleaning'
+  | 'Security & Staff Salary'
+  | 'Water / Tanker'
+  | 'Wi-Fi / Internet'
+  | 'Property Tax / Municipal'
+  | 'Insurance'
+  | 'Other Expense';
+
+export interface PropertyExpense {
+  id: string;
+  ownerId?: string;
+  propertyId: string;
+  propertyName: string;
+  unitOrRoom?: string;
+  category: PropertyExpenseCategory | string;
+  title: string;
+  vendorName?: string;
+  amount: number;
+  expenseDate: string;
+  paymentMethod: string;
+  paidBy: 'Owner' | 'Manager' | 'Admin' | string;
+  notes?: string;
+  addedById?: string;
+  addedByName?: string;
+  addedByRole?: string;
+  createdAt: string;
+}
+
 export interface CommercialVisitor {
   id: string;
   visitorName: string;

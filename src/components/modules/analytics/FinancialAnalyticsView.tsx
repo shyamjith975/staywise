@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { isCommercialPropertyType } from '../../../lib/occupancy/calculator';
+import { PropertyExpense } from '../../../types';
+import PropertyExpensesPanel from './PropertyExpensesPanel';
 import { 
   BarChart2, 
   TrendingUp, 
@@ -40,6 +42,35 @@ export default function FinancialAnalyticsView() {
   } = useAppState();
 
   const [timeframe, setTimeframe] = useState<'FY26-27' | '12M' | 'Q2' | 'MTD'>('FY26-27');
+  const [propertyExpenses, setPropertyExpenses] = useState<PropertyExpense[]>([]);
+  const [openExpenseModalTrigger, setOpenExpenseModalTrigger] = useState(0);
+
+  const loadPropertyExpenses = useCallback(async () => {
+    const token =
+      typeof window !== 'undefined'
+        ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+        : null;
+    if (!token) return;
+    try {
+      const res = await fetch('/api/expenses', {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success && Array.isArray(json.data)) {
+        setPropertyExpenses(json.data);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (activeRole === 'tenant') return;
+    loadPropertyExpenses();
+    if (typeof window === 'undefined') return;
+    const onUpdated = () => loadPropertyExpenses();
+    window.addEventListener('staywise:expenses-updated', onUpdated);
+    return () => window.removeEventListener('staywise:expenses-updated', onUpdated);
+  }, [activeRole, loadPropertyExpenses]);
 
   const handleExportPL = () => {
     const csvContent = [
@@ -296,6 +327,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
   const ownerInvoices = invoices.filter(i => userPropIds.has(i.propertyId));
   const ownerTickets = tickets.filter(t => userPropIds.has(t.propertyId));
   const ownerBills = electricityBills.filter(b => userPropIds.has(b.propertyId));
+  const ownerCustomExpenses = propertyExpenses.filter(e => userPropIds.has(e.propertyId));
   const commPropCount = userProperties.filter(p => isCommercialPropertyType(p.type)).length;
   const totalCamMonthly = commPropCount > 0 ? camExpenses.reduce((sum, c) => sum + Number(c.monthlyCost || 0), 0) : 0;
   const camSharePerCommProp = commPropCount > 0 ? Math.round(totalCamMonthly / commPropCount) : 0;
@@ -316,7 +348,17 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           : Math.max(0, expectedMonthly - collectedRent);
         const unpaidInvoiceCount = propInvs.filter(i => i.status !== 'Paid').length;
 
-        // Real expenses from SQLite: maintenance tickets + electricity bills + commercial CAM
+        // Real expenses from SQLite ONLY (zero flat 12% estimate!):
+        // logged property_expenses (owner maintenance + manager/building/room) + tickets + electricity + CAM
+        const propLoggedExps = ownerCustomExpenses.filter(e => e.propertyId === p.id);
+        const ownerMaintExpense = propLoggedExps
+          .filter(e => e.category === 'Owner Maintenance' || String(e.paidBy).toLowerCase() === 'owner')
+          .reduce((s, e) => s + Number(e.amount || 0), 0);
+        const managerOpsExpense = propLoggedExps
+          .filter(e => e.category !== 'Owner Maintenance' && String(e.paidBy).toLowerCase() !== 'owner')
+          .reduce((s, e) => s + Number(e.amount || 0), 0);
+        const loggedExpenseTotal = propLoggedExps.reduce((s, e) => s + Number(e.amount || 0), 0);
+
         const propTickets = ownerTickets.filter(t => t.propertyId === p.id);
         const ticketExpense = propTickets.reduce(
           (s, t) => s + Number(t.actualCost !== undefined && t.actualCost !== null && t.actualCost > 0 ? t.actualCost : (t.estimatedCost || 0)),
@@ -325,7 +367,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         const propBills = ownerBills.filter(b => b.propertyId === p.id);
         const electricityExpense = propBills.reduce((s, b) => s + Number(b.totalAmount || 0), 0);
         const camExpense = isCommercialPropertyType(p.type) ? camSharePerCommProp : 0;
-        const monthlyOpex = ticketExpense + electricityExpense + camExpense;
+        const monthlyOpex = loggedExpenseTotal + ticketExpense + electricityExpense + camExpense;
 
         const monthlyNoi = collectedRent - monthlyOpex;
         const inflow = expectedMonthly * 12;
@@ -345,6 +387,9 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           collectedRent,
           pendingRent,
           unpaidInvoiceCount,
+          ownerMaintExpense,
+          managerOpsExpense,
+          loggedExpenseTotal,
           ticketExpense,
           electricityExpense,
           camExpense,
@@ -365,9 +410,16 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
   const totalCollectedRent = propertyPerformances.reduce((acc, p) => acc + p.collectedRent, 0);
   const totalPendingRent = propertyPerformances.reduce((acc, p) => acc + p.pendingRent, 0);
   const totalUnpaidInvoices = ownerInvoices.filter(i => i.status !== 'Paid').length;
+  const totalOwnerMaintExpenses = propertyPerformances.reduce((acc, p) => acc + p.ownerMaintExpense, 0);
+  const totalManagerOpsExpenses = propertyPerformances.reduce((acc, p) => acc + p.managerOpsExpense, 0);
   const totalTicketExpenses = propertyPerformances.reduce((acc, p) => acc + p.ticketExpense, 0);
   const totalElectricityExpenses = propertyPerformances.reduce((acc, p) => acc + p.electricityExpense, 0);
-  const totalExpensesActual = totalTicketExpenses + totalElectricityExpenses + totalCamMonthly;
+  const totalExpensesActual =
+    totalOwnerMaintExpenses +
+    totalManagerOpsExpenses +
+    totalTicketExpenses +
+    totalElectricityExpenses +
+    totalCamMonthly;
   const totalMonthlyNetCash = totalCollectedRent - totalExpensesActual;
   const totalAnnualNOI = totalCollectedRent * 12 - totalExpensesActual * 12;
   const collectionRatePct = totalExpectedMonthly > 0
@@ -378,7 +430,9 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
     : '0.0';
 
   const expensesBreakdown = [
-    { category: 'Maintenance & Repairs (Tickets)', amount: totalTicketExpenses, color: 'bg-[#06110c]' },
+    { category: 'Owner Maintenance & Direct Paid', amount: totalOwnerMaintExpenses, color: 'bg-[#06110c]' },
+    { category: 'Building / PG / Room (Manager)', amount: totalManagerOpsExpenses, color: 'bg-indigo-600' },
+    { category: 'Maintenance & Repairs (Tickets)', amount: totalTicketExpenses, color: 'bg-[#a31c1b]' },
     { category: 'Electricity & Utility Bills', amount: totalElectricityExpenses, color: 'bg-amber-600' },
     { category: 'Commercial Facility Costs (CAM)', amount: totalCamMonthly, color: 'bg-emerald-600' }
   ]
@@ -421,6 +475,14 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setOpenExpenseModalTrigger(v => v + 1)}
+            className="px-3.5 py-2 rounded-2xl bg-[#E8F0EC] hover:bg-[#DCE8E1] border border-[#D2DDD7] text-[#06110c] text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
+          >
+            <span>+ Add Expense</span>
+          </button>
 
           <button
             onClick={handleExportPL}
@@ -705,7 +767,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                 </tbody>
               </table>
               <div className="px-4 py-2.5 bg-[#F7F8F6] border-t border-[#D2DDD7] text-[10px] text-[#546E7A]">
-                <b>How figures are calculated:</b> Collected &amp; Pending Rent are cross-checked with your database <span className="font-semibold">invoices</span>. Expenses sum only real <span className="font-semibold">Maintenance Tickets</span>, <span className="font-semibold">Electricity Bills</span>, and <span className="font-semibold">Commercial CAM</span> records (no flat 12% estimate). Return = estimated yearly net ÷ estimated value.
+                <b>How figures are calculated:</b> Collected &amp; Pending Rent are cross-checked with your database <span className="font-semibold">invoices</span>. Expenses sum real <span className="font-semibold">Owner Maintenance</span>, <span className="font-semibold">Building/PG/Room Expenses</span>, <span className="font-semibold">Maintenance Tickets</span>, <span className="font-semibold">Electricity Bills</span>, and <span className="font-semibold">Commercial CAM</span> records (no flat 12% estimate). Return = estimated yearly net ÷ estimated value.
               </div>
             </div>
           )}
@@ -800,6 +862,13 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           </button>
         </div>
       </div>
+
+      {/* Row 4: Real Building, PG & Room Expenses Section (Owner Maintenance + Manager Logged) */}
+      <PropertyExpensesPanel
+        title="Actual Building, PG, Room & Owner Maintenance Expenses"
+        subtitle="Add real expenses incurred by Owner or Manager — automatically synced to database and profit totals above"
+        externalOpenTrigger={openExpenseModalTrigger}
+      />
     </div>
   );
 }

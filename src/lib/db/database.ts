@@ -654,6 +654,26 @@ class DatabaseEngine {
         vendor_name TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS property_expenses (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT,
+        property_id TEXT NOT NULL,
+        property_name TEXT,
+        unit_or_room TEXT DEFAULT '',
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        vendor_name TEXT DEFAULT '',
+        amount REAL NOT NULL DEFAULT 0,
+        expense_date TEXT NOT NULL,
+        payment_method TEXT DEFAULT 'UPI',
+        paid_by TEXT DEFAULT 'Owner',
+        notes TEXT DEFAULT '',
+        added_by_id TEXT,
+        added_by_name TEXT,
+        added_by_role TEXT,
+        created_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS commercial_visitors (
         id TEXT PRIMARY KEY,
         visitor_name TEXT NOT NULL,
@@ -1222,6 +1242,8 @@ class DatabaseEngine {
       'CREATE INDEX IF NOT EXISTS idx_pg_beds_room_id ON pg_beds(room_id);',
       'CREATE INDEX IF NOT EXISTS idx_pg_beds_tenant_id ON pg_beds(tenant_id);',
       'CREATE INDEX IF NOT EXISTS idx_commercial_units_property_id ON commercial_units(property_id);',
+      'CREATE INDEX IF NOT EXISTS idx_property_expenses_property_id ON property_expenses(property_id);',
+      'CREATE INDEX IF NOT EXISTS idx_property_expenses_owner_id ON property_expenses(owner_id);',
       'CREATE INDEX IF NOT EXISTS idx_estate_assets_estate_name ON estate_assets(estate_name);',
       'CREATE INDEX IF NOT EXISTS idx_deposit_disputes_property_id ON deposit_disputes(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_rewards_ledger_user ON rewards_ledger(user_id);',
@@ -2762,6 +2784,7 @@ class DatabaseEngine {
         this.sqlite.prepare('DELETE FROM pg_rooms WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM property_units WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM commercial_units WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM property_expenses WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM tenants WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM invoices WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM tickets WHERE property_id = ?').run(id);
@@ -4066,6 +4089,163 @@ class DatabaseEngine {
   // ==========================================
   // TICKETS REPOSITORY
   // ==========================================
+  // ==========================================
+  // PROPERTY / PG / ROOM ACTUAL EXPENSES REPOSITORY
+  // ==========================================
+  public expenses = {
+    findMany: async (filter?: { propertyId?: string; ownerId?: string; propertyIds?: string[] }) => {
+      let query = 'SELECT * FROM property_expenses';
+      const conditions: string[] = [];
+      const params: any[] = [];
+
+      if (filter?.propertyId) {
+        conditions.push('property_id = ?');
+        params.push(filter.propertyId);
+      }
+      if (filter?.ownerId) {
+        conditions.push('owner_id = ?');
+        params.push(filter.ownerId);
+      }
+      if (Array.isArray(filter?.propertyIds)) {
+        if (filter.propertyIds.length === 0) return [];
+        const ph = filter.propertyIds.map(() => '?').join(',');
+        conditions.push(`property_id IN (${ph})`);
+        params.push(...filter.propertyIds);
+      }
+      if (conditions.length > 0) {
+        query += ' WHERE ' + conditions.join(' AND ');
+      }
+      query += ' ORDER BY expense_date DESC, created_at DESC';
+
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
+      return rows.map(r => ({
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id,
+        propertyName: r.property_name || '',
+        unitOrRoom: r.unit_or_room || '',
+        category: r.category,
+        title: r.title,
+        vendorName: r.vendor_name || '',
+        amount: Number(r.amount || 0),
+        expenseDate: r.expense_date,
+        paymentMethod: r.payment_method || 'UPI',
+        paidBy: r.paid_by || 'Owner',
+        notes: r.notes || '',
+        addedById: r.added_by_id || undefined,
+        addedByName: r.added_by_name || undefined,
+        addedByRole: r.added_by_role || undefined,
+        createdAt: r.created_at
+      }));
+    },
+
+    findById: async (id: string) => {
+      const r = this.sqlite.prepare('SELECT * FROM property_expenses WHERE id = ? LIMIT 1').get(id) as any;
+      if (!r) return null;
+      return {
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id,
+        propertyName: r.property_name || '',
+        unitOrRoom: r.unit_or_room || '',
+        category: r.category,
+        title: r.title,
+        vendorName: r.vendor_name || '',
+        amount: Number(r.amount || 0),
+        expenseDate: r.expense_date,
+        paymentMethod: r.payment_method || 'UPI',
+        paidBy: r.paid_by || 'Owner',
+        notes: r.notes || '',
+        addedById: r.added_by_id || undefined,
+        addedByName: r.added_by_name || undefined,
+        addedByRole: r.added_by_role || undefined,
+        createdAt: r.created_at
+      };
+    },
+
+    create: async (data: {
+      ownerId?: string;
+      propertyId: string;
+      propertyName: string;
+      unitOrRoom?: string;
+      category: string;
+      title: string;
+      vendorName?: string;
+      amount: number;
+      expenseDate: string;
+      paymentMethod?: string;
+      paidBy?: string;
+      notes?: string;
+      addedById?: string;
+      addedByName?: string;
+      addedByRole?: string;
+    }) => {
+      const id = `exp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      const createdAt = new Date().toISOString();
+      const amount = Math.max(0, Number(data.amount) || 0);
+      const unitOrRoom = String(data.unitOrRoom || '').trim();
+      const paymentMethod = String(data.paymentMethod || 'UPI').trim();
+      const paidBy = String(data.paidBy || (data.addedByRole === 'manager' ? 'Manager' : 'Owner')).trim();
+
+      this.sqlite.prepare(`
+        INSERT INTO property_expenses (
+          id, owner_id, property_id, property_name, unit_or_room, category, title,
+          vendor_name, amount, expense_date, payment_method, paid_by, notes,
+          added_by_id, added_by_name, added_by_role, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        sb(data.ownerId, null),
+        data.propertyId,
+        data.propertyName,
+        unitOrRoom,
+        data.category,
+        data.title,
+        String(data.vendorName || '').trim(),
+        amount,
+        data.expenseDate,
+        paymentMethod,
+        paidBy,
+        String(data.notes || '').trim(),
+        sb(data.addedById, null),
+        sb(data.addedByName, null),
+        sb(data.addedByRole, null),
+        createdAt
+      );
+
+      // Record double-entry DEBIT in ledger
+      try {
+        const ledId = `led-exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        this.sqlite.prepare(`
+          INSERT INTO ledger (
+            id, timestamp, description, type, amount, account, entity_type, reference_id, settlement_status, created_at
+          ) VALUES (?, ?, ?, 'DEBIT', ?, '5100-PROPERTY-OPERATING-EXPENSE', 'EXPENSE', ?, 'CLEARED', ?)
+        `).run(
+          ledId,
+          createdAt,
+          `[${data.category}] ${data.title} — ${data.propertyName}${unitOrRoom ? ` (${unitOrRoom})` : ''} paid by ${paidBy} via ${paymentMethod}`,
+          amount,
+          id,
+          createdAt
+        );
+      } catch {}
+
+      this.syncRootDb();
+      return this.expenses.findById(id);
+    },
+
+    delete: async (id: string): Promise<boolean> => {
+      const deleted = this.withTransaction(() => {
+        try {
+          this.sqlite.prepare('DELETE FROM ledger WHERE reference_id = ?').run(id);
+        } catch {}
+        const res = this.sqlite.prepare('DELETE FROM property_expenses WHERE id = ?').run(id);
+        return res.changes > 0;
+      });
+      return deleted;
+    }
+  };
+
   public tickets = {
     findMany: async (filter?: { propertyId?: string; status?: string; limit?: number; offset?: number }): Promise<MaintenanceTicket[]> => {
       let query = 'SELECT * FROM tickets';

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppState } from '../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../lib/occupancy/calculator';
+import PropertyExpensesPanel from '../modules/analytics/PropertyExpensesPanel';
 import { 
   Building2, 
   TrendingUp, 
@@ -192,7 +193,7 @@ export default function OwnerDashboard() {
   };
 
   // Navigation Filter Tabs
-  const [activeTab, setActiveTab] = useState<'overview' | 'properties' | 'bank_accounts' | 'documents' | 'delegates' | 'utilities'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'properties' | 'expenses' | 'bank_accounts' | 'documents' | 'delegates' | 'utilities'>('overview');
 
   // Chart Tooltip Hover State
   const [hoveredDay, setHoveredDay] = useState<'01' | '02' | '03' | '04' | '05' | '06' | '07'>('03');
@@ -1164,6 +1165,16 @@ export default function OwnerDashboard() {
             }`}
           >
             Properties &amp; Units ({activeProperties.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('expenses')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition shrink-0 whitespace-nowrap cursor-pointer ${
+              activeTab === 'expenses'
+                ? 'bg-[#06110c] text-white shadow-2xs'
+                : 'text-[#171717] hover:text-[#171717] hover:bg-[#E8F0EC]'
+            }`}
+          >
+            Expenses &amp; Maintenance
           </button>
           <button
             onClick={() => setActiveTab('bank_accounts')}
@@ -2207,6 +2218,18 @@ export default function OwnerDashboard() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB VIEW: REAL EXPENSES & OWNER MAINTENANCE                              */}
+      {/* ========================================================================= */}
+      {activeTab === 'expenses' && (
+        <div className="animate-in fade-in duration-200">
+          <PropertyExpensesPanel
+            title="Building, PG, Room & Owner Maintenance Expenses"
+            subtitle="Record actual maintenance and operating expenses incurred by you or your manager — automatically synced to Financial Analytics"
+          />
         </div>
       )}
 

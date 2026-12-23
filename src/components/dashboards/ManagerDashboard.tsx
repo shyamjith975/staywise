@@ -16,6 +16,7 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import { color } from '../../lib/colors';
+import PropertyExpensesPanel from '../modules/analytics/PropertyExpensesPanel';
 
 export default function ManagerDashboard() {
   const { properties, tickets, leads, invoices, setActiveView } = useAppState();
@@ -178,6 +179,12 @@ export default function ManagerDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Real Building, PG & Room Expense Logger for Managers */}
+      <PropertyExpensesPanel
+        title="Log Real Building, PG & Room Expenses"
+        subtitle="Record actual repairs, maintenance, salaries, and room expenses directly into the owner's database & Financial totals"
+      />
     </div>
   );
 }
