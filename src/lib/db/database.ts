@@ -2457,10 +2457,14 @@ class DatabaseEngine {
         const nextUnitCount = Math.max(1, Number(merged.totalUnits) || 1);
         const rentPerUnit = nextUnitCount > 0 ? Math.round(merged.expectedMonthlyRent / nextUnitCount) : merged.expectedMonthlyRent;
         const rawDepositOverride = (updates as any).defaultUnitDeposit;
-        const depositPerUnit =
-          rawDepositOverride !== undefined && rawDepositOverride !== null && rawDepositOverride !== '' && Number.isFinite(Number(rawDepositOverride))
-            ? Math.max(0, Number(rawDepositOverride))
-            : rentPerUnit * 2;
+        const hasDepositOverride =
+          rawDepositOverride !== undefined &&
+          rawDepositOverride !== null &&
+          rawDepositOverride !== '' &&
+          Number.isFinite(Number(rawDepositOverride));
+        const depositPerUnit = hasDepositOverride
+          ? Math.max(0, Number(rawDepositOverride))
+          : rentPerUnit * 2;
         const isCommProp = isCommercialPropertyType(merged.type);
         const lowerType = String(merged.type || '').toLowerCase();
         const isWarehouseLike =
@@ -2474,12 +2478,17 @@ class DatabaseEngine {
         // 1. Sync property_units table
         try {
           const existingPropUnits = this.sqlite
-            .prepare('SELECT id, unit_number, floor, status FROM property_units WHERE property_id = ? ORDER BY floor ASC, unit_number ASC')
-            .all(id) as Array<{ id: string; unit_number: string; floor: number; status: string }>;
+            .prepare('SELECT id, unit_number, floor, status, deposit_amount FROM property_units WHERE property_id = ? ORDER BY floor ASC, unit_number ASC')
+            .all(id) as Array<{ id: string; unit_number: string; floor: number; status: string; deposit_amount?: number }>;
 
-          const updateVacantUnit = this.sqlite.prepare(
+          const updateVacantUnitWithDeposit = this.sqlite.prepare(
             `UPDATE property_units
              SET type = ?, rent_amount = ?, deposit_amount = ?
+             WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
+          );
+          const updateVacantUnitKeepDeposit = this.sqlite.prepare(
+            `UPDATE property_units
+             SET type = ?, rent_amount = ?
              WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
           );
           const updateOccupiedType = this.sqlite.prepare(
@@ -2489,8 +2498,10 @@ class DatabaseEngine {
           for (const pu of existingPropUnits) {
             if (String(pu.status || '').toUpperCase() === 'OCCUPIED') {
               updateOccupiedType.run(merged.type || 'Standard', pu.id);
+            } else if (hasDepositOverride) {
+              updateVacantUnitWithDeposit.run(merged.type || 'Standard', rentPerUnit, depositPerUnit, pu.id);
             } else {
-              updateVacantUnit.run(merged.type || 'Standard', rentPerUnit, depositPerUnit, pu.id);
+              updateVacantUnitKeepDeposit.run(merged.type || 'Standard', rentPerUnit, pu.id);
             }
           }
 

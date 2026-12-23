@@ -1314,7 +1314,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       dgBackupRatePerUnit: newPropData.dgBackupRatePerUnit,
       consumerNumber: newPropData.consumerNumber,
       pgRoomsConfig: newPropData.pgRoomsConfig,
-      units: []
+      units: Array.isArray(newPropData.units) ? newPropData.units : []
     };
     
     // Optimistic UI update
