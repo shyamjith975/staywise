@@ -290,15 +290,21 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
 
   const propertyPerformances = userProperties.length > 0 
     ? userProperties.map(p => {
-        const inflow = (p.expectedMonthlyRent || (p as any).monthlyRent || 30000) * 12;
-        const opex = Math.round(inflow * 0.12);
-        const noi = inflow - opex;
-        const capitalVal = ((p as any).propertyValue || (inflow * 12));
-        const yieldCalc = capitalVal > 0 ? ((noi / capitalVal) * 100).toFixed(1) + '%' : '8.0%';
+        const monthlyInflow = Number(p.expectedMonthlyRent || (p as any).monthlyRent || 0);
+        const monthlyOpex = Math.round(monthlyInflow * 0.12);
+        const monthlyNoi = Math.max(0, monthlyInflow - monthlyOpex);
+        const inflow = monthlyInflow * 12;
+        const opex = monthlyOpex * 12;
+        const noi = monthlyNoi * 12;
+        const capitalVal = Number((p as any).propertyValue || (inflow * 12));
+        const yieldCalc = capitalVal > 0 ? ((noi / capitalVal) * 100).toFixed(1) + '%' : '0.0%';
         return {
           name: p.name,
           location: `${p.city || 'Bangalore'}, ${p.state || 'Karnataka'}`,
-          units: `${p.totalUnits || (p.units ? p.units.length : 1)} Units`,
+          units: `${p.totalUnits || (p.units ? p.units.length : 1)} ${(p.totalUnits || 1) === 1 ? 'Unit' : 'Units'}`,
+          monthlyInflow,
+          monthlyOpex,
+          monthlyNoi,
           inflow,
           opex,
           noi,
@@ -328,14 +334,14 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#171717]">
-              Financial Analytics &amp; Portfolio Yield
+              Income, Expenses &amp; Returns
             </h1>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] font-bold border border-[#D2DDD7]">
-              {hasProperties ? 'CA Reconciled' : 'Clean State Active'}
+              {hasProperties ? 'Accountant Ready' : 'No Properties Yet'}
             </span>
           </div>
           <p className="text-xs text-[#546E7A] mt-0.5">
-            Capital Allocation • Net Operating Income (NOI) • Section 24 Income Tax Deductions
+            Track what each property earns, estimated upkeep costs, yearly profit, and rental tax summary
           </p>
         </div>
 
@@ -360,7 +366,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             className="px-3.5 py-2 rounded-2xl bg-white hover:bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
           >
             <FileText className="h-4 w-4 text-[#06110c]" />
-            <span>Export Tax P&amp;L</span>
+            <span>Download Tax Report</span>
           </button>
 
           <button
@@ -368,7 +374,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             className="px-4 py-2 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="h-4 w-4 text-[#a31c1b]" />
-            <span>Download Audit PDF</span>
+            <span>Download Audit Report</span>
           </button>
         </div>
       </div>
@@ -377,7 +383,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Gross Portfolio Yield</span>
+            <span className="text-xs font-semibold text-[#546E7A]">Average Annual Return</span>
             <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full flex items-center gap-1 border border-[#D2DDD7]">
               <TrendingUp className="h-3 w-3 text-[#06110c]" />
               {hasProperties ? '+1.2% YoY' : '0.0%'}
@@ -387,13 +393,13 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             {hasProperties ? '8.4%' : '0.0%'}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? 'vs 6.2% Tier-1 Benchmark' : 'No properties onboarded yet'}
+            {hasProperties ? 'Compared to 6.2% city average' : 'Add a property to see returns'}
           </span>
         </div>
 
         <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Annual Net Operating Income (NOI)</span>
+            <span className="text-xs font-semibold text-[#546E7A]">Yearly Net Profit</span>
             <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
               {hasProperties ? 'Healthy' : '₹0'}
             </span>
@@ -402,13 +408,13 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             ₹{totalAnnualNOI.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? `₹${Math.round(totalAnnualNOI / 12).toLocaleString('en-IN')} / month after OpEx` : '₹0 / month after OpEx'}
+            {hasProperties ? `₹${Math.round(totalAnnualNOI / 12).toLocaleString('en-IN')} / month after expenses` : '₹0 / month after expenses'}
           </span>
         </div>
 
         <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Collection Efficiency</span>
+            <span className="text-xs font-semibold text-[#546E7A]">On-Time Rent Collection</span>
             <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
               {hasProperties ? 'Autopay 87%' : '100%'}
             </span>
@@ -417,22 +423,22 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             {hasProperties ? '98.2%' : '100%'}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? 'Cleared within due date' : '0 overdue collections'}
+            {hasProperties ? 'Paid on or before the due date' : 'No overdue rent'}
           </span>
         </div>
 
         <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#546E7A]">Operating Expense Ratio (OpEx)</span>
+            <span className="text-xs font-semibold text-[#546E7A]">Expenses as % of Rent</span>
             <span className="text-[10px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
-              Target &lt; 15%
+              Goal: under 15%
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-black text-[#171717] font-tabular mt-2">
-            {hasProperties ? '12.8%' : '0.0%'}
+            {hasProperties ? '12.0%' : '0.0%'}
           </div>
           <span className="text-[11px] text-[#546E7A] mt-1 block">
-            {hasProperties ? '₹1,12,500 total monthly expenses' : '₹0 operational expenses'}
+            {hasProperties ? `₹${Math.round(propertyPerformances.reduce((s, p) => s + p.monthlyOpex, 0)).toLocaleString('en-IN')} est. monthly expenses` : '₹0 estimated expenses'}
           </span>
         </div>
       </div>
@@ -443,15 +449,15 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         <div className="lg:col-span-7 rounded-3xl bg-white border border-[#D2DDD7] p-6 flex flex-col justify-between space-y-4 shadow-xs">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-base font-extrabold text-[#171717]">Monthly Inflow vs Outflow Trends</h3>
-              <p className="text-xs text-[#546E7A]">Real-time escrow receipts vs operating expenditure</p>
+              <h3 className="text-base font-extrabold text-[#171717]">Monthly Rent vs. Expenses</h3>
+              <p className="text-xs text-[#546E7A]">How much rent comes in compared to upkeep and running costs</p>
             </div>
             <div className="flex items-center gap-3 text-xs font-semibold">
               <span className="flex items-center gap-1.5 text-[#06110c]">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#06110c]" /> Inflows (Rent)
+                <span className="h-2.5 w-2.5 rounded-full bg-[#06110c]" /> Rent Received
               </span>
               <span className="flex items-center gap-1.5 text-rose-600">
-                <span className="h-2.5 w-2.5 rounded-full bg-rose-400" /> Outflows (OpEx)
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-400" /> Expenses
               </span>
             </div>
           </div>
@@ -507,16 +513,16 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           </div>
 
           <div className="pt-2 border-t border-[#D2DDD7] flex items-center justify-between text-xs text-[#546E7A]">
-            <span>Net Monthly Surplus: <b className="text-[#171717] font-tabular">₹{hasProperties ? Math.round(totalAnnualNOI / 12).toLocaleString('en-IN') : '0'}</b></span>
-            <span className="font-bold text-[#06110c]">100% Retained in Escrow</span>
+            <span>Monthly Profit (After Expenses): <b className="text-[#171717] font-tabular">₹{hasProperties ? Math.round(totalAnnualNOI / 12).toLocaleString('en-IN') : '0'}</b></span>
+            <span className="font-bold text-[#06110c]">Tracked in Your Account</span>
           </div>
         </div>
 
         {/* Right Span 5: Expense Categories Breakdown */}
         <div className="lg:col-span-5 rounded-3xl bg-white border border-[#D2DDD7] p-6 flex flex-col justify-between space-y-4 shadow-xs">
           <div>
-            <h3 className="text-base font-extrabold text-[#171717]">Operating Expense Breakdown</h3>
-            <p className="text-xs text-[#546E7A]">{hasProperties ? 'Monthly operational cost allocation (₹1,12,500 Total)' : 'No recurring OpEx logged'}</p>
+            <h3 className="text-base font-extrabold text-[#171717]">Where Your Expenses Go</h3>
+            <p className="text-xs text-[#546E7A]">{hasProperties ? 'Typical monthly breakdown of upkeep and bills' : 'No recurring expenses recorded yet'}</p>
           </div>
 
           {hasProperties ? (
@@ -536,30 +542,30 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           ) : (
             <div className="py-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
               <PieChart className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
-              <p className="text-xs font-bold text-[#546E7A]">Zero OpEx Active</p>
-              <p className="text-[11px] text-[#78909C] mt-0.5">Operating expenses will dynamically compute when properties are added.</p>
+              <p className="text-xs font-bold text-[#546E7A]">No Expenses Yet</p>
+              <p className="text-[11px] text-[#78909C] mt-0.5">Estimated upkeep costs will appear automatically once you add properties.</p>
             </div>
           )}
 
           <div className="pt-2 border-t border-[#D2DDD7] flex items-center justify-between text-[11px] text-[#546E7A]">
-            <span>Statutory Cap: Below 15% NOI</span>
+            <span>Recommended limit: under 15% of rent</span>
             <span className="font-bold text-emerald-800">Tax Deductible ✓</span>
           </div>
         </div>
       </div>
 
-      {/* Row 3: Asset-Wise Performance Table + Section 24 Tax Computation */}
+      {/* Row 3: Property-by-Property Profit Table + Rental Income Tax Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Span 8: Asset Performance Table */}
+        {/* Left Span 8: Property Profit & Return Table */}
         <div className="lg:col-span-8 rounded-3xl bg-white border border-[#D2DDD7] overflow-hidden shadow-xs">
-          <div className="p-5 border-b border-[#D2DDD7] bg-[#ffffff] flex items-center justify-between">
+          <div className="p-5 border-b border-[#D2DDD7] bg-[#ffffff] flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-extrabold text-sm text-[#171717]">Asset-Level Net Yield Performance</h3>
-              <p className="text-xs text-[#546E7A]">Individual asset NOI and gross rental yield calculations</p>
+              <h3 className="font-extrabold text-sm text-[#171717]">Property-by-Property Profit &amp; Return</h3>
+              <p className="text-xs text-[#546E7A]">Monthly rent income, estimated expenses, profit left over, and yearly return rate</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-[#06110c] bg-[#E8F0EC] px-2.5 py-1 rounded-full border border-[#D2DDD7]">
-                {propertyPerformances.length} Active {propertyPerformances.length === 1 ? 'Asset' : 'Assets'}
+                {propertyPerformances.length} Active {propertyPerformances.length === 1 ? 'Property' : 'Properties'}
               </span>
             </div>
           </div>
@@ -569,7 +575,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
               <Building2 className="h-10 w-10 text-[#D2DDD7] mx-auto opacity-50" />
               <h4 className="text-sm font-black text-[#171717]">No Properties Added Yet</h4>
               <p className="text-xs text-[#546E7A] max-w-sm mx-auto">
-                Use the <span className="font-semibold text-[#06110c]">+ Add Property</span> button in the top header to onboard your first residential flat, PG co-living suite, or commercial space.
+                Click <span className="font-semibold text-[#06110c]">+ Add Property</span> in the top bar to add your first flat, PG, commercial space, or warehouse.
               </p>
             </div>
           ) : (
@@ -578,11 +584,11 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                 <thead className="bg-[#E8F0EC] text-[#546E7A] border-b border-[#D2DDD7] text-[11px] font-bold uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4">Property</th>
-                    <th className="py-3 px-3 text-right">Inflow / mo</th>
-                    <th className="py-3 px-3 text-right">OpEx / mo</th>
-                    <th className="py-3 px-3 text-right">NOI / mo</th>
-                    <th className="py-3 px-3 text-right">Capital Value</th>
-                    <th className="py-3 px-4 text-center">Net Yield</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Rent / Month</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Est. Expenses / mo</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Net Profit / mo</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Est. Property Value</th>
+                    <th className="py-3 px-4 text-center whitespace-nowrap">Yearly Return</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E0E0E0]">
@@ -592,20 +598,23 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
                         <div className="font-extrabold text-[#171717]">{p.name}</div>
                         <div className="text-[11px] text-[#546E7A]">{p.location} • {p.units}</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-black font-tabular text-[#171717]">
-                        ₹{p.inflow.toLocaleString('en-IN')}
+                      <td className="py-3 px-3 text-right font-tabular">
+                        <div className="font-black text-[#171717]">₹{p.monthlyInflow.toLocaleString('en-IN')}</div>
+                        <div className="text-[10px] text-[#546E7A]">₹{p.inflow.toLocaleString('en-IN')}/yr</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-tabular text-rose-600 font-semibold">
-                        -₹{p.opex.toLocaleString('en-IN')}
+                      <td className="py-3 px-3 text-right font-tabular">
+                        <div className="text-rose-600 font-semibold">-₹{p.monthlyOpex.toLocaleString('en-IN')}</div>
+                        <div className="text-[10px] text-[#546E7A]">est. 12%</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-black font-tabular text-[#06110c]">
-                        ₹{p.noi.toLocaleString('en-IN')}
+                      <td className="py-3 px-3 text-right font-tabular">
+                        <div className="font-black text-[#06110c]">₹{p.monthlyNoi.toLocaleString('en-IN')}</div>
+                        <div className="text-[10px] text-[#546E7A]">₹{p.noi.toLocaleString('en-IN')}/yr</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-tabular text-[#546E7A]">
+                      <td className="py-3 px-3 text-right font-tabular text-[#546E7A] font-semibold">
                         {p.assetValue}
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span className="font-black text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded-full text-xs border border-[#D2DDD7]">
+                        <span className="font-black text-[#06110c] bg-[#E8F0EC] px-2.5 py-0.5 rounded-full text-xs border border-[#D2DDD7]">
                           {p.yieldRate}
                         </span>
                       </td>
@@ -617,46 +626,46 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
           )}
         </div>
 
-        {/* Right Span 4: Section 24 Income Tax Computation */}
+        {/* Right Span 4: Rental Income Tax Summary */}
         <div className="lg:col-span-4 rounded-3xl bg-white border border-[#D2DDD7] p-6 flex flex-col justify-between space-y-4 shadow-xs">
           <div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="font-extrabold text-sm text-[#171717] flex items-center gap-1.5">
                 <Receipt className="h-4 w-4 text-[#06110c]" />
-                <span>Section 24 Tax Computation</span>
+                <span>Rental Income Tax Summary</span>
               </h3>
-              <span className="text-[10px] font-bold text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7]">
+              <span className="text-[10px] font-bold text-[#06110c] bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] shrink-0">
                 FY 2026-27
               </span>
             </div>
             <p className="text-xs text-[#546E7A] mt-0.5">
-              Income from House Property calculations for statutory ITR filing
+              Estimated taxable income from rent for your yearly tax filing (Section 24)
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-2 text-xs">
-            <div className="flex justify-between">
-              <span className="text-[#546E7A]">Gross Annual Value (GAV):</span>
-              <span className="font-bold text-[#171717]">₹{hasProperties ? (totalAnnualNOI * 1.3).toLocaleString('en-IN') : '0'}</span>
+            <div className="flex justify-between gap-2">
+              <span className="text-[#546E7A]">Total Yearly Rent (Gross):</span>
+              <span className="font-bold text-[#171717]">₹{hasProperties ? Math.round(totalAnnualNOI * 1.3).toLocaleString('en-IN') : '0'}</span>
             </div>
-            <div className="flex justify-between text-rose-600">
-              <span>Less: Municipal Taxes Paid:</span>
+            <div className="flex justify-between gap-2 text-rose-600">
+              <span>Minus: Property / Municipal Taxes:</span>
               <span className="font-bold">-₹{hasProperties ? '48,000' : '0'}</span>
             </div>
-            <div className="flex justify-between pt-1 border-t border-[#D2DDD7] font-bold">
-              <span>Net Annual Value (NAV):</span>
+            <div className="flex justify-between gap-2 pt-1 border-t border-[#D2DDD7] font-bold">
+              <span>Net Yearly Rent (Tax Base):</span>
               <span className="text-[#171717]">₹{hasProperties ? Math.round(totalAnnualNOI * 1.25).toLocaleString('en-IN') : '0'}</span>
             </div>
-            <div className="flex justify-between text-rose-600">
-              <span>Less: 30% Std Deduction u/s 24(a):</span>
+            <div className="flex justify-between gap-2 text-rose-600">
+              <span>Minus: 30% Standard Deduction:</span>
               <span className="font-bold">-₹{hasProperties ? Math.round(totalAnnualNOI * 1.25 * 0.3).toLocaleString('en-IN') : '0'}</span>
             </div>
-            <div className="flex justify-between text-rose-600">
-              <span>Less: Borrowing Interest u/s 24(b):</span>
+            <div className="flex justify-between gap-2 text-rose-600">
+              <span>Minus: Home Loan Interest:</span>
               <span className="font-bold">-₹{hasProperties ? '2,00,000' : '0'}</span>
             </div>
-            <div className="flex justify-between pt-2 border-t-2 border-[#06110c] font-black text-sm">
-              <span className="text-[#171717]">Net Taxable House Income:</span>
+            <div className="flex justify-between gap-2 pt-2 border-t-2 border-[#06110c] font-black text-sm">
+              <span className="text-[#171717]">Estimated Taxable Income:</span>
               <span className="text-[#06110c] font-tabular">
                 ₹{hasProperties ? Math.round(totalAnnualNOI * 0.85).toLocaleString('en-IN') : '0'}
               </span>
@@ -694,7 +703,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             }}
             className="w-full py-2.5 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs shadow-xs transition cursor-pointer"
           >
-            Generate Schedule HP Computation
+            Download Tax Summary (ITR)
           </button>
         </div>
       </div>
