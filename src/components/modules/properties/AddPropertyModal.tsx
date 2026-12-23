@@ -318,6 +318,10 @@ export default function AddPropertyModal() {
     setFlatMoveInRule('');
 
     // Warehouse
+    setWhUnitsCount(1);
+    setWhMonthlyRent('');
+    setWhSecurityDeposit('');
+    setWhMaintenanceFee('');
     setWhCarpetAreaSqFt('');
     setWhClearHeightFt('');
     setWhFlooringType('FM2 Heavy Duty Laser Screed (5T/sq.m)');
@@ -334,6 +338,10 @@ export default function AddPropertyModal() {
     setWhCamRateSqFt('');
 
     // Commercial
+    setCommUnitsCount(1);
+    setCommMonthlyRent('');
+    setCommSecurityDeposit('');
+    setCommMaintenanceFee('');
     setCommCarpetSqFt('');
     setCommSuperBuiltUpSqFt('');
     setCommFitOutStatus('Plug & Play Furnished');
@@ -3367,11 +3375,31 @@ export default function AddPropertyModal() {
                     <div className="text-right">
                       <span className="text-[9px] uppercase tracking-wider text-[#666666] block font-bold">AUM / MONTH</span>
                       <span className="text-base font-black text-[#171717]">
-                        ₹{(calculatedMonthlyRent() + ((selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment') ? (Number(flatMaintenanceFee) || 0) : 0)).toLocaleString('en-IN')}
+                        ₹{(calculatedMonthlyRent() + (
+                          (selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment')
+                            ? (Number(flatMaintenanceFee) || 0)
+                            : (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office')
+                            ? (Number(commMaintenanceFee) || 0)
+                            : selectedAsset.type === 'Warehouse'
+                            ? (Number(whMaintenanceFee) || 0)
+                            : 0
+                        )).toLocaleString('en-IN')}
                       </span>
                       {(selectedAsset.type === 'Flat' || selectedAsset.type === 'Apartment') && (Number(flatMaintenanceFee) || 0) > 0 && (
                         <span className="text-[9px] font-bold text-emerald-700 block">
                           ₹{calculatedMonthlyRent().toLocaleString('en-IN')} + ₹{(Number(flatMaintenanceFee) || 0).toLocaleString('en-IN')} maint.
+                        </span>
+                      )}
+                      {(selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office') && (
+                        <span className="text-[9px] font-bold text-indigo-700 block">
+                          Deposit: ₹{(Number(commSecurityDeposit) || 0).toLocaleString('en-IN')}/suite
+                          {(Number(commMaintenanceFee) || 0) > 0 ? ` • Maint: ₹${(Number(commMaintenanceFee) || 0).toLocaleString('en-IN')}` : ''}
+                        </span>
+                      )}
+                      {selectedAsset.type === 'Warehouse' && (
+                        <span className="text-[9px] font-bold text-indigo-700 block">
+                          Deposit: ₹{(Number(whSecurityDeposit) || 0).toLocaleString('en-IN')}/bay
+                          {(Number(whMaintenanceFee) || 0) > 0 ? ` • Maint: ₹${(Number(whMaintenanceFee) || 0).toLocaleString('en-IN')}` : ''}
                         </span>
                       )}
                     </div>

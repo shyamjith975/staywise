@@ -2456,7 +2456,11 @@ class DatabaseEngine {
       if (!isPgProp) {
         const nextUnitCount = Math.max(1, Number(merged.totalUnits) || 1);
         const rentPerUnit = nextUnitCount > 0 ? Math.round(merged.expectedMonthlyRent / nextUnitCount) : merged.expectedMonthlyRent;
-        const depositPerUnit = rentPerUnit * 2;
+        const rawDepositOverride = (updates as any).defaultUnitDeposit;
+        const depositPerUnit =
+          rawDepositOverride !== undefined && rawDepositOverride !== null && rawDepositOverride !== '' && Number.isFinite(Number(rawDepositOverride))
+            ? Math.max(0, Number(rawDepositOverride))
+            : rentPerUnit * 2;
         const isCommProp = isCommercialPropertyType(merged.type);
         const lowerType = String(merged.type || '').toLowerCase();
         const isWarehouseLike =

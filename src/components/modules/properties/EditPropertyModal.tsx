@@ -72,6 +72,7 @@ export default function EditPropertyModal() {
   } = useAppState();
 
   const [formData, setFormData] = useState<Partial<Property>>({});
+  const [unitDepositAmount, setUnitDepositAmount] = useState<number>(0);
   const [pgRoomsDraft, setPgRoomsDraft] = useState<Array<PGRoomConfigItem & { id?: string; occupiedCount?: number }>>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -102,6 +103,12 @@ export default function EditPropertyModal() {
         healthScore: propertyToEdit.healthScore,
         imageUrl: propertyToEdit.imageUrl || '/images/properties/beach-road.jpg'
       });
+      const existingUnitDeposit = propertyToEdit.units?.[0]?.depositAmount;
+      setUnitDepositAmount(
+        existingUnitDeposit !== undefined && existingUnitDeposit !== null
+          ? Number(existingUnitDeposit)
+          : Math.round((Number(propertyToEdit.expectedMonthlyRent) || 0) / Math.max(1, Number(propertyToEdit.totalUnits) || 1)) * 2
+      );
 
       const existingRooms = pgRooms
         .filter(r => r.propertyId === propertyToEdit.id)
@@ -244,7 +251,9 @@ export default function EditPropertyModal() {
           ? {
               pgRoomsConfig: pgRoomsDraft.map(({ occupiedCount, ...r }) => r)
             }
-          : {})
+          : {
+              defaultUnitDeposit: Math.max(0, Number(unitDepositAmount) || 0)
+            })
       });
 
       if (!result?.success) {
@@ -702,6 +711,26 @@ export default function EditPropertyModal() {
                       ₹{Math.round((Number(formData.expectedMonthlyRent) || 0) / Math.max(1, Number(formData.totalUnits) || 1)).toLocaleString('en-IN')}/unit × {Number(formData.totalUnits)}
                     </span>
                   )}
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                    Security Deposit / Unit (₹)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">₹</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={unitDepositAmount === 0 ? '' : String(unitDepositAmount)}
+                      onChange={(e) => {
+                        const clean = stripLeadingZeros(e.target.value);
+                        setUnitDepositAmount(clean === '' ? 0 : Number(clean));
+                      }}
+                      placeholder="e.g. 50000"
+                      className="w-full pl-7 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-[#171717] bg-white"
+                    />
+                  </div>
                 </div>
 
                 <div>
