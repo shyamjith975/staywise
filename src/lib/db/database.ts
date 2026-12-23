@@ -18,6 +18,10 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  computePropertyOccupancy,
+  isPgPropertyType
+} from '../occupancy/calculator';
 import { 
   UserRole,
   Property, 
@@ -1902,19 +1906,45 @@ class DatabaseEngine {
         try { submittedDocs = JSON.parse(r.submitted_docs || '[]'); } catch(e) {}
         try { amenities = JSON.parse(r.amenities || '[]'); } catch(e) {}
 
-        // Dynamically cross-check occupied units with active tenants
-        let dynamicOccupied = r.occupied_units;
+        // Dynamically cross-check occupied units & occupant capacity by property type:
+        // - PG/Hostel: occupied beds from pg_beds (1 bed = 1 occupant)
+        // - Flat/Residential/Commercial: distinct normalized unit numbers (so roommates/partners in Unit 101 count as 1 unit)
+        //   AND compute occupant capacity by BHK/bedrooms or partner capacity.
+        let activeTenantRows: Array<{ unit_number?: string; status?: string }> = [];
+        let pgBedStats: { totalBeds?: number; occupiedBeds?: number } | undefined;
         let invoiceCollected = 0;
         try {
-          const occRow = this.sqlite.prepare("SELECT count(id) as c FROM tenants WHERE property_id = ? AND (status IS NULL OR status != 'Moved Out')").get(r.id) as any;
-          if (occRow && typeof occRow.c === 'number') {
-            dynamicOccupied = occRow.c;
+          activeTenantRows = this.sqlite
+            .prepare("SELECT unit_number, status FROM tenants WHERE property_id = ? AND (status IS NULL OR status != 'Moved Out')")
+            .all(r.id) as Array<{ unit_number?: string; status?: string }>;
+
+          if (isPgPropertyType(r.type)) {
+            const bedRow = this.sqlite.prepare(
+              `SELECT COUNT(pb.id) as total_beds,
+                      SUM(CASE WHEN UPPER(pb.status) = 'OCCUPIED' THEN 1 ELSE 0 END) as occ_beds
+               FROM pg_rooms pr
+               LEFT JOIN pg_beds pb ON pb.room_id = pr.id
+               WHERE pr.property_id = ?`
+            ).get(r.id) as any;
+            if (bedRow && Number(bedRow.total_beds || 0) > 0) {
+              pgBedStats = {
+                totalBeds: Number(bedRow.total_beds || 0),
+                occupiedBeds: Number(bedRow.occ_beds || 0)
+              };
+            }
           }
+
           const collRow = this.sqlite.prepare("SELECT COALESCE(SUM(paid_amount), 0) as s FROM invoices WHERE property_id = ? AND status = 'Paid'").get(r.id) as any;
           if (collRow && typeof collRow.s === 'number') {
             invoiceCollected = collRow.s;
           }
         } catch {}
+
+        const occ = computePropertyOccupancy(
+          { id: r.id, type: r.type, totalUnits: r.total_units, occupiedUnits: r.occupied_units, units },
+          activeTenantRows.map(t => ({ propertyId: r.id, unitNumber: t.unit_number, status: t.status })),
+          pgBedStats
+        );
 
         const finalCollected = Math.max(r.collected_rent || 0, invoiceCollected);
         const finalPending = Math.max(0, (r.expected_monthly_rent || 0) - finalCollected);
@@ -1929,8 +1959,11 @@ class DatabaseEngine {
           city: r.city,
           state: r.state,
           pincode: r.pincode,
-          totalUnits: r.total_units,
-          occupiedUnits: dynamicOccupied,
+          totalUnits: occ.totalUnits || r.total_units,
+          occupiedUnits: occ.occupiedUnits,
+          activeOccupantsCount: occ.activeOccupants,
+          totalCapacity: occ.totalCapacity,
+          occupancyDetailLabel: occ.detailLabel,
           expectedMonthlyRent: r.expected_monthly_rent,
           maintenanceFee: Number(r.maintenance_fee || 0),
           collectedRent: finalCollected,
@@ -1978,6 +2011,35 @@ class DatabaseEngine {
       try { submittedDocs = JSON.parse(row.submitted_docs || '[]'); } catch(e) {}
       try { amenities = JSON.parse(row.amenities || '[]'); } catch(e) {}
 
+      let activeTenantRows: Array<{ unit_number?: string; status?: string }> = [];
+      let pgBedStats: { totalBeds?: number; occupiedBeds?: number } | undefined;
+      try {
+        activeTenantRows = this.sqlite
+          .prepare("SELECT unit_number, status FROM tenants WHERE property_id = ? AND (status IS NULL OR status != 'Moved Out')")
+          .all(id) as Array<{ unit_number?: string; status?: string }>;
+        if (isPgPropertyType(row.type)) {
+          const bedRow = this.sqlite.prepare(
+            `SELECT COUNT(pb.id) as total_beds,
+                    SUM(CASE WHEN UPPER(pb.status) = 'OCCUPIED' THEN 1 ELSE 0 END) as occ_beds
+             FROM pg_rooms pr
+             LEFT JOIN pg_beds pb ON pb.room_id = pr.id
+             WHERE pr.property_id = ?`
+          ).get(id) as any;
+          if (bedRow && Number(bedRow.total_beds || 0) > 0) {
+            pgBedStats = {
+              totalBeds: Number(bedRow.total_beds || 0),
+              occupiedBeds: Number(bedRow.occ_beds || 0)
+            };
+          }
+        }
+      } catch {}
+
+      const occ = computePropertyOccupancy(
+        { id: row.id, type: row.type, totalUnits: row.total_units, occupiedUnits: row.occupied_units, units },
+        activeTenantRows.map(t => ({ propertyId: row.id, unitNumber: t.unit_number, status: t.status })),
+        pgBedStats
+      );
+
       return {
         id: row.id,
         ownerId: row.owner_id || undefined,
@@ -1988,8 +2050,11 @@ class DatabaseEngine {
         city: row.city,
         state: row.state,
         pincode: row.pincode,
-        totalUnits: row.total_units,
-        occupiedUnits: row.occupied_units,
+        totalUnits: occ.totalUnits || row.total_units,
+        occupiedUnits: occ.occupiedUnits,
+        activeOccupantsCount: occ.activeOccupants,
+        totalCapacity: occ.totalCapacity,
+        occupancyDetailLabel: occ.detailLabel,
         expectedMonthlyRent: row.expected_monthly_rent,
         maintenanceFee: Number(row.maintenance_fee || 0),
         collectedRent: row.collected_rent,

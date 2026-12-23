@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
+import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
 import { PGBed, PGBedStatus } from '../../../types';
 import { 
   BedDouble, 
@@ -996,7 +997,9 @@ export default function PGBedManagementView() {
                     </button>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {commercialPropertiesList.map(prop => (
+                    {commercialPropertiesList.map(prop => {
+                      const occ = computePropertyOccupancy(prop, tenants);
+                      return (
                       <div key={prop.id} className="bg-white p-5 rounded-3xl border border-[#D2DDD7] shadow-sm space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -1004,9 +1007,12 @@ export default function PGBedManagementView() {
                             <h3 className="text-base font-black text-slate-900">{prop.name}</h3>
                             <p className="text-xs text-slate-500">{prop.address}</p>
                           </div>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {prop.occupiedUnits}/{prop.totalUnits} Leased
-                          </span>
+                          <div className="text-right shrink-0">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-block">
+                              {occ.occupiedUnits}/{occ.totalUnits} Suites Leased
+                            </span>
+                            <span className="text-[9px] font-semibold text-slate-500 block mt-0.5">{occ.detailLabel}</span>
+                          </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-xs">
                           <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
@@ -1019,7 +1025,8 @@ export default function PGBedManagementView() {
                           </div>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1044,20 +1051,30 @@ export default function PGBedManagementView() {
                     </button>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {residentialPropertiesList.map(prop => (
+                    {residentialPropertiesList.map(prop => {
+                      const occ = computePropertyOccupancy(prop, tenants);
+                      return (
                       <div key={prop.id} className="bg-white p-4 rounded-2xl border border-[#D2DDD7] space-y-2">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-bold text-slate-900 text-xs">{prop.name}</h3>
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                            {prop.occupiedUnits}/{prop.totalUnits} Occupied
-                          </span>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-slate-900 text-xs truncate">{prop.name}</h3>
+                            <p className="text-[11px] text-slate-500">{prop.type} • {prop.city}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded inline-block">
+                              {occ.shortLabel}
+                            </span>
+                            <span className="text-[9px] font-semibold text-slate-500 block mt-0.5">
+                              {occ.detailLabel}
+                            </span>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-slate-500">{prop.type} • {prop.city}</p>
                         <div className="text-xs font-black text-slate-900">
                           ₹{(prop.collectedRent || 0).toLocaleString('en-IN')} collected / ₹{(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')} expected
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

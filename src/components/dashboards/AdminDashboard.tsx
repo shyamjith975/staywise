@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useAppState } from '../../context/AppStateContext';
+import { computePropertyOccupancy } from '../../lib/occupancy/calculator';
 import { InfluencerOffer, DepositSettlementDispute, MaintenanceTicket, TenantReferralItem } from '../../types';
 import { 
   ShieldCheck, 
@@ -1276,10 +1277,17 @@ export default function AdminDashboard() {
                         <h3 className="text-base font-black text-slate-900 mt-1 truncate">{prop.name}</h3>
                         <p className="text-xs text-slate-500 truncate">{prop.address}, {prop.city}, {prop.state} - {prop.pincode}</p>
 
-                        <div className="flex items-center gap-3 pt-2 text-xs">
-                          <span className="font-bold text-slate-700">
-                            {prop.occupiedUnits} / {prop.totalUnits} Units Occupied
-                          </span>
+                        <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
+                          {(() => {
+                            const occ = computePropertyOccupancy(prop, tenants);
+                            return (
+                              <>
+                                <span className="font-bold text-slate-700">{occ.shortLabel}</span>
+                                <span className="text-slate-300">•</span>
+                                <span className="font-semibold text-slate-500">{occ.detailLabel}</span>
+                              </>
+                            );
+                          })()}
                           <span className="text-slate-300">•</span>
                           <span className="font-black text-slate-900 font-tabular">
                             ₹{(prop.expectedMonthlyRent / 1000).toFixed(0)}k/mo Expected

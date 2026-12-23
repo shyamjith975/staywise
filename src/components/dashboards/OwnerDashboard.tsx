@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppState } from '../../context/AppStateContext';
+import { computePropertyOccupancy } from '../../lib/occupancy/calculator';
 import { 
   Building2, 
   TrendingUp, 
@@ -679,7 +680,18 @@ export default function OwnerDashboard() {
   }
 
   const totalUnitsCount = activeProperties.reduce((acc, p) => acc + p.totalUnits, 0);
-  const occupiedUnitsCount = activeProperties.reduce((acc, p) => acc + p.occupiedUnits, 0);
+  const occupiedUnitsCount = activeProperties.reduce((acc, p) => {
+    const occ = computePropertyOccupancy(p, tenants);
+    return acc + occ.occupiedUnits;
+  }, 0);
+  const totalCapacityCount = activeProperties.reduce((acc, p) => {
+    const occ = computePropertyOccupancy(p, tenants);
+    return acc + occ.totalCapacity;
+  }, 0);
+  const totalActiveOccupantsCount = activeProperties.reduce((acc, p) => {
+    const occ = computePropertyOccupancy(p, tenants);
+    return acc + occ.activeOccupants;
+  }, 0);
   const totalRentExpected = activeProperties.reduce((acc, p) => acc + p.expectedMonthlyRent, 0);
   const totalPendingRent = activeProperties.reduce((acc, p) => acc + p.pendingRent, 0);
   const totalCollectedRent = Math.max(0, totalRentExpected - totalPendingRent);
@@ -1270,7 +1282,7 @@ export default function OwnerDashboard() {
                   {occupancyPercentage}%
                 </div>
                 <span className="text-[11px] text-[#666666] mt-1.5 block leading-snug">
-                  {occupiedUnitsCount}/{totalUnitsCount} Units • {activeProperties.filter(p => p.type === 'PG' || p.type === 'Hostel').reduce((acc, p) => acc + p.totalUnits, 0)} PG Beds Active
+                  {occupiedUnitsCount}/{totalUnitsCount} Units • {totalActiveOccupantsCount}/{totalCapacityCount} Capacity
                 </span>
               </div>
 
@@ -2043,8 +2055,16 @@ export default function OwnerDashboard() {
 
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#D1D5DB] text-xs">
                     <div>
-                      <span className="text-[10px] text-[#666666]">Units Occupancy</span>
-                      <div className="font-bold text-[#171717]">{prop.occupiedUnits} / {prop.totalUnits} Units</div>
+                      <span className="text-[10px] text-[#666666]">Occupancy</span>
+                      {(() => {
+                        const occ = computePropertyOccupancy(prop, tenants);
+                        return (
+                          <>
+                            <div className="font-bold text-[#171717]">{occ.occupiedUnits} / {occ.totalUnits} {occ.unitLabel}</div>
+                            <span className="text-[9px] font-semibold text-[#546E7A] block">{occ.detailLabel}</span>
+                          </>
+                        );
+                      })()}
                     </div>
                     <div>
                       <span className="text-[10px] text-[#666666]">Monthly Rent</span>

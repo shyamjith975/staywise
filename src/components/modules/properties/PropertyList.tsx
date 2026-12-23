@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { Property, PropertyUnit } from '../../../types';
 import { objectStorage } from '../../../lib/storage/objectStorage';
+import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
 import { 
   Building, 
   MapPin, 
@@ -21,6 +22,7 @@ import {
 export default function PropertyList() {
   const { 
     properties, 
+    tenants,
     activePortfolio, 
     setActivePortfolio,
     setIsEditPropertyModalOpen,
@@ -149,7 +151,8 @@ export default function PropertyList() {
       {/* Property Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {displayedProperties.map((prop) => {
-          const occRate = prop.totalUnits > 0 ? Math.round((prop.occupiedUnits / prop.totalUnits) * 100) : 100;
+          const occ = computePropertyOccupancy(prop, tenants);
+          const occRate = occ.occupancyPct;
           return (
             <div
               key={prop.id}
@@ -215,8 +218,11 @@ export default function PropertyList() {
                     <span className="font-bold text-[#171717]">{prop.portfolio}</span>
                   </div>
                   <div className="flex justify-between items-center text-[#666666]">
-                    <span>Units</span>
-                    <span className="font-bold text-[#171717]">{prop.occupiedUnits} / {prop.totalUnits} Occupied</span>
+                    <span>{occ.unitLabel}</span>
+                    <div className="text-right">
+                      <span className="font-bold text-[#171717] block">{occ.shortLabel}</span>
+                      <span className="text-[10px] font-semibold text-[#546E7A]">{occ.detailLabel}</span>
+                    </div>
                   </div>
                   <div className="flex justify-between items-center text-[#666666]">
                     <span>Expected Monthly Rent</span>

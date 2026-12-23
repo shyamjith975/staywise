@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { Property, PropertyType, PropertyStatus, PGRoomConfigItem, RoomSharingType } from '../../../types';
+import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
 import {
   X,
   Building2,
@@ -78,8 +79,8 @@ export default function EditPropertyModal() {
 
   const isEditingPg = isPgPropertyType(formData.type || propertyToEdit?.type);
 
-  const realOccupiedUnits = propertyToEdit 
-    ? tenants.filter(t => t.propertyId === propertyToEdit.id && t.status !== 'Moved Out').length
+  const realOccupiedUnits = propertyToEdit
+    ? computePropertyOccupancy(propertyToEdit, tenants).occupiedUnits
     : 0;
 
   useEffect(() => {

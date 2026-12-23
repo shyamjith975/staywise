@@ -565,6 +565,94 @@ export default function TenantDashboard() {
   const [depositPayRef, setDepositPayRef] = useState('');
   const [depositPaySaving, setDepositPaySaving] = useState(false);
   const [depositPayError, setDepositPayError] = useState('');
+  const [depositRecipientType, setDepositRecipientType] = useState<'OWNER_ESCROW' | 'PRIMARY_ROOMMATE'>('OWNER_ESCROW');
+  const [depositRecipientOverride, setDepositRecipientOverride] = useState<'OWNER_ESCROW' | 'PRIMARY_ROOMMATE' | null>(null);
+  const [depositRoutingLoading, setDepositRoutingLoading] = useState(false);
+  const [depositRoutingOptions, setDepositRoutingOptions] = useState<{
+    depositAmount: number;
+    originalUnitDeposit: number;
+    ownerDepositAlreadyHeld: boolean;
+    recommendedRecipient: 'OWNER_ESCROW' | 'PRIMARY_ROOMMATE';
+    ownerOption: {
+      recipientType: 'OWNER_ESCROW';
+      recipientName: string;
+      bankName: string;
+      accountMasked: string;
+      ifsc: string;
+      upiId: string;
+      bankVerified: boolean;
+      hasDestination: boolean;
+      destinationMasked: string;
+      amount: number;
+    };
+    roommateOption: {
+      recipientType: 'PRIMARY_ROOMMATE';
+      recipientTenantId?: string;
+      recipientName: string;
+      bankName: string;
+      accountMasked: string;
+      ifsc: string;
+      upiId: string;
+      bankVerified: boolean;
+      hasDestination: boolean;
+      destinationMasked: string;
+      amount: number;
+    } | null;
+  } | null>(null);
+  const [lastDepositReceipt, setLastDepositReceipt] = useState<{
+    escrowTxnRef: string;
+    recipientType: 'OWNER_ESCROW' | 'PRIMARY_ROOMMATE';
+    recipientName: string;
+    destinationMasked: string;
+    amount: number;
+    paidAt: string;
+  } | null>(null);
+
+  const openDepositPayModal = React.useCallback((preferredRecipient?: 'OWNER_ESCROW' | 'PRIMARY_ROOMMATE') => {
+    setDepositPayError('');
+    setDepositRecipientOverride(preferredRecipient || null);
+    if (preferredRecipient) {
+      setDepositRecipientType(preferredRecipient);
+    }
+    setIsDepositPayModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isDepositPayModalOpen || !currentTenant?.id) return;
+    let cancelled = false;
+    const loadRouting = async () => {
+      setDepositRoutingLoading(true);
+      try {
+        const candidates = typeof window !== 'undefined'
+          ? [sessionStorage.getItem('staywise_token'), localStorage.getItem('staywise_token')].filter(Boolean) as string[]
+          : [];
+        const token = candidates[0] || null;
+        const res = await fetch(`/api/tenants/deposit-payment?tenantId=${encodeURIComponent(currentTenant.id)}`, {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        });
+        const json = await res.json();
+        if (!cancelled && res.ok && json?.success && json.data) {
+          setDepositRoutingOptions(json.data);
+          if (depositRecipientOverride === 'PRIMARY_ROOMMATE' && json.data.roommateOption) {
+            setDepositRecipientType('PRIMARY_ROOMMATE');
+          } else if (depositRecipientOverride === 'OWNER_ESCROW') {
+            setDepositRecipientType('OWNER_ESCROW');
+          } else {
+            setDepositRecipientType(json.data.recommendedRecipient || 'OWNER_ESCROW');
+          }
+        }
+      } catch {
+      } finally {
+        if (!cancelled) setDepositRoutingLoading(false);
+      }
+    };
+    loadRouting();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDepositPayModalOpen, currentTenant?.id, depositRecipientOverride]);
 
   // Authoritative Escrow & Bank Verification Gate for Agreement Unlock (SQLite-backed)
   const [agreementReadiness, setAgreementReadiness] = useState<{
@@ -614,6 +702,14 @@ export default function TenantDashboard() {
     if (!currentTenant) return;
     setDepositPayError('');
     setDepositPaySaving(true);
+    const activeRecipient =
+      depositRecipientType === 'PRIMARY_ROOMMATE' && depositRoutingOptions?.roommateOption
+        ? 'PRIMARY_ROOMMATE'
+        : 'OWNER_ESCROW';
+    const effectiveAmount =
+      depositRoutingOptions?.depositAmount ||
+      Number(currentTenant.depositShareAmount || 0) ||
+      Number(currentTenant.depositPaid || 0);
     try {
       const candidates = typeof window !== 'undefined'
         ? [sessionStorage.getItem('staywise_token'), localStorage.getItem('staywise_token')].filter(Boolean) as string[]
@@ -628,9 +724,10 @@ export default function TenantDashboard() {
         },
         body: JSON.stringify({
           tenantId: currentTenant.id,
-          amount: Number(currentTenant.depositPaid) || 0,
+          amount: effectiveAmount,
           paymentMethod: depositPayMethod,
-          paymentReference: depositPayRef.trim() || undefined
+          paymentReference: depositPayRef.trim() || undefined,
+          recipientType: activeRecipient
         })
       });
       const json = await res.json();
@@ -638,11 +735,15 @@ export default function TenantDashboard() {
         setDepositPayError(json?.error || 'Failed to record security deposit payment.');
         return;
       }
+      if (json.routingReceipt) {
+        setLastDepositReceipt(json.routingReceipt);
+      }
       setIsDepositPayModalOpen(false);
       setDepositPayRef('');
+      setDepositRecipientOverride(null);
       addNotification(
-        'Security Deposit Paid',
-        `Your security deposit of ₹${Number(currentTenant.depositPaid || 0).toLocaleString('en-IN')} has been recorded in escrow and synced with your owner & admin.`,
+        activeRecipient === 'PRIMARY_ROOMMATE' ? 'Advance Share Routed via Escrow' : 'Security Deposit Paid via Escrow',
+        json.message || `₹${effectiveAmount.toLocaleString('en-IN')} recorded in Staywise Escrow ledger.`,
         'RENT'
       );
       await refreshData();
@@ -2301,7 +2402,13 @@ export default function TenantDashboard() {
           </div>
           <button
             type="button"
-            onClick={() => setIsDepositPayModalOpen(true)}
+            onClick={() =>
+              openDepositPayModal(
+                currentTenant.depositReimburseStatus === 'REQUESTED' || currentTenant.depositReimburseToTenantId
+                  ? 'PRIMARY_ROOMMATE'
+                  : 'OWNER_ESCROW'
+              )
+            }
             className="px-4 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto"
           >
             Pay Deposit Now
@@ -2596,8 +2703,29 @@ export default function TenantDashboard() {
                     </div>
 
                     {currentTenant.depositReimburseStatus === 'REQUESTED' && myReimburseTarget && (
-                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold">
-                        Advance Share Due: Please pay your equal share of <b>₹{Number(currentTenant.depositShareAmount || eachDepositSummary).toLocaleString('en-IN')}</b> directly to <b>{myReimburseTarget.name}</b> (who paid the original ₹{origUnitDepositSummary.toLocaleString('en-IN')} advance).
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          Advance Share Due: Pay your equal share of <b>₹{Number(currentTenant.depositShareAmount || eachDepositSummary).toLocaleString('en-IN')}</b> to <b>{myReimburseTarget.name}</b> (who paid the original ₹{origUnitDepositSummary.toLocaleString('en-IN')} advance) via Staywise Escrow — or choose Owner if applicable.
+                        </span>
+                        {currentTenant.depositStatus !== 'PAID' && (
+                          <button
+                            type="button"
+                            onClick={() => openDepositPayModal('PRIMARY_ROOMMATE')}
+                            className="px-3 py-1.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-[11px] font-bold transition cursor-pointer shrink-0 self-start sm:self-auto"
+                          >
+                            Pay ₹{Number(currentTenant.depositShareAmount || eachDepositSummary).toLocaleString('en-IN')} via Escrow
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {lastDepositReceipt && (
+                      <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] space-y-0.5">
+                        <div className="font-black">✓ Staywise Escrow Receipt: {lastDepositReceipt.escrowTxnRef}</div>
+                        <div>
+                          ₹{lastDepositReceipt.amount.toLocaleString('en-IN')} routed to{' '}
+                          <b>{lastDepositReceipt.recipientType === 'PRIMARY_ROOMMATE' ? 'Primary Roommate' : 'Property Owner'} {lastDepositReceipt.recipientName}</b>{' '}
+                          ({lastDepositReceipt.destinationMasked})
+                        </div>
                       </div>
                     )}
                     {currentTenant.depositReimburseStatus === 'PAID' && myReimburseTarget && (
@@ -3760,27 +3888,150 @@ Official copy registered in the Staywise Tenancy Portal.`;
       {/* Modal: Connect to Landlord / Property */}
       {renderConnectModal()}
 
-      {/* Modal: Mandatory Security Deposit Payment */}
-      {isDepositPayModalOpen && currentTenant && (
+      {/* Modal: Escrow-Routed Security Deposit / Advance Share Payment */}
+      {isDepositPayModalOpen && currentTenant && (() => {
+        const ownerOpt = depositRoutingOptions?.ownerOption;
+        const rmOpt = depositRoutingOptions?.roommateOption || null;
+        const activeOpt = depositRecipientType === 'PRIMARY_ROOMMATE' && rmOpt ? rmOpt : ownerOpt;
+        const displayAmount =
+          activeOpt?.amount ||
+          depositRoutingOptions?.depositAmount ||
+          Number(currentTenant.depositShareAmount || 0) ||
+          Number(currentTenant.depositPaid || 0);
+
+        return (
         <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl border border-[#D2DDD7] p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-[#D2DDD7] p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
               <div>
-                <h3 className="text-base font-extrabold text-[#171717]">Pay Security Deposit</h3>
+                <h3 className="text-base font-extrabold text-[#171717]">Pay Deposit / Advance Share</h3>
                 <p className="text-xs text-[#546E7A]">
                   {currentTenant.propertyName} • Unit {currentTenant.unitNumber}
                 </p>
               </div>
-              <button onClick={() => setIsDepositPayModalOpen(false)} className="text-[#546E7A] hover:text-[#171717] cursor-pointer">
+              <button
+                onClick={() => {
+                  setIsDepositPayModalOpen(false);
+                  setDepositRecipientOverride(null);
+                }}
+                className="text-[#546E7A] hover:text-[#171717] cursor-pointer"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#171717]">Refundable Deposit Due</span>
+              <div>
+                <span className="text-xs font-bold text-[#171717] block">
+                  {depositRecipientType === 'PRIMARY_ROOMMATE' && rmOpt
+                    ? 'Advance Share Reimbursement'
+                    : 'Refundable Deposit Due'}
+                </span>
+                <span className="text-[10px] text-[#546E7A]">
+                  Staywise Escrow-Routed Settlement
+                </span>
+              </div>
               <span className="text-xl font-black text-[#06110c] font-tabular">
-                ₹{Number(currentTenant.depositPaid || 0).toLocaleString('en-IN')}
+                ₹{displayAmount.toLocaleString('en-IN')}
               </span>
+            </div>
+
+            {/* Recipient Selector: Property Owner vs Primary Roommate */}
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-[#171717]">Escrow Payout Destination *</label>
+                {depositRoutingLoading && (
+                  <span className="text-[10px] text-[#546E7A]">Loading verified banks...</span>
+                )}
+              </div>
+
+              <div className={`grid gap-2 ${rmOpt ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <button
+                  type="button"
+                  onClick={() => setDepositRecipientType('OWNER_ESCROW')}
+                  className={`p-2.5 rounded-2xl border text-left transition cursor-pointer ${
+                    depositRecipientType === 'OWNER_ESCROW' || !rmOpt
+                      ? 'bg-[#06110c] text-white border-[#06110c]'
+                      : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7] hover:border-[#06110c]/40'
+                  }`}
+                >
+                  <div className="text-[11px] font-black flex items-center justify-between gap-1">
+                    <span>Property Owner</span>
+                    {depositRoutingOptions?.recommendedRecipient === 'OWNER_ESCROW' && (
+                      <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                        Rec
+                      </span>
+                    )}
+                  </div>
+                  <div className={`text-[10px] truncate mt-0.5 ${
+                    depositRecipientType === 'OWNER_ESCROW' || !rmOpt ? 'text-white/75' : 'text-[#546E7A]'
+                  }`}>
+                    {ownerOpt?.recipientName || 'Owner Escrow'}
+                  </div>
+                </button>
+
+                {rmOpt && (
+                  <button
+                    type="button"
+                    onClick={() => setDepositRecipientType('PRIMARY_ROOMMATE')}
+                    className={`p-2.5 rounded-2xl border text-left transition cursor-pointer ${
+                      depositRecipientType === 'PRIMARY_ROOMMATE'
+                        ? 'bg-[#06110c] text-white border-[#06110c]'
+                        : 'bg-[#F7F8F6] text-[#171717] border-[#D2DDD7] hover:border-[#06110c]/40'
+                    }`}
+                  >
+                    <div className="text-[11px] font-black flex items-center justify-between gap-1">
+                      <span>Primary Roommate</span>
+                      {depositRoutingOptions?.recommendedRecipient === 'PRIMARY_ROOMMATE' && (
+                        <span className="text-[8px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                          Rec
+                        </span>
+                      )}
+                    </div>
+                    <div className={`text-[10px] truncate mt-0.5 ${
+                      depositRecipientType === 'PRIMARY_ROOMMATE' ? 'text-white/75' : 'text-[#546E7A]'
+                    }`}>
+                      {rmOpt.recipientName}
+                    </div>
+                  </button>
+                )}
+              </div>
+
+              {/* Dynamic Verified Bank / UPI Destination Card */}
+              {activeOpt && (
+                <div className="p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-[#546E7A]">
+                      Verified Payout Account
+                    </span>
+                    <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border ${
+                      activeOpt.bankVerified
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}>
+                      {activeOpt.bankVerified ? 'Verified ✓' : 'Bank Setup Pending'}
+                    </span>
+                  </div>
+                  <div className="font-black text-[#171717] text-xs">{activeOpt.recipientName}</div>
+                  <div className="font-mono text-[11px] text-[#334155]">
+                    {activeOpt.destinationMasked}
+                    {activeOpt.ifsc ? ` • IFSC ${activeOpt.ifsc}` : ''}
+                  </div>
+                  {activeOpt.upiId && activeOpt.accountMasked && (
+                    <div className="font-mono text-[10px] text-[#546E7A]">UPI: {activeOpt.upiId}</div>
+                  )}
+                </div>
+              )}
+
+              {depositRoutingOptions?.ownerDepositAlreadyHeld && depositRecipientType === 'OWNER_ESCROW' && rmOpt && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[10px] font-semibold">
+                  Note: {rmOpt.recipientName} already paid the full original deposit (₹{depositRoutingOptions.originalUnitDeposit.toLocaleString('en-IN')}) to the owner. Selecting <b>Primary Roommate</b> avoids double-charging the owner.
+                </div>
+              )}
+
+              <div className="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-indigo-950 text-[10px] leading-snug">
+                <b>Why Staywise Escrow?</b> Funds are collected once into Staywise Escrow and auto-routed to the verified bank/UPI above with an immutable double-entry <span className="font-mono font-bold">SW-ESC</span> ledger receipt — safer than direct P2P transfers.
+              </div>
             </div>
 
             {depositPayError && (
@@ -3828,17 +4079,20 @@ Official copy registered in the Staywise Tenancy Portal.`;
 
               <button
                 type="submit"
-                disabled={depositPaySaving}
-                className="w-full py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition cursor-pointer"
+                disabled={depositPaySaving || depositRoutingLoading}
+                className="w-full py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition cursor-pointer disabled:opacity-60"
               >
                 {depositPaySaving
-                  ? 'Processing & Recording...'
-                  : `Confirm & Pay ₹${Number(currentTenant.depositPaid || 0).toLocaleString('en-IN')}`}
+                  ? 'Routing via Staywise Escrow...'
+                  : `Pay ₹${displayAmount.toLocaleString('en-IN')} via Escrow → ${
+                      depositRecipientType === 'PRIMARY_ROOMMATE' && rmOpt ? rmOpt.recipientName : 'Owner'
+                    }`}
               </button>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Mandatory Tenant Bank Account & Auto-Debit Confirmation */}
       {isTenantBankModalOpen && (

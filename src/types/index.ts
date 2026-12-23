@@ -164,6 +164,9 @@ export interface Property {
   pincode: string;
   totalUnits: number;
   occupiedUnits: number;
+  activeOccupantsCount?: number;
+  totalCapacity?: number;
+  occupancyDetailLabel?: string;
   expectedMonthlyRent: number;
   maintenanceFee?: number;
   collectedRent: number;
