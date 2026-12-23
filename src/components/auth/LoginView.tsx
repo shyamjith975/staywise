@@ -46,8 +46,8 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
   const [otpError, setOtpError] = useState<string | null>(null);
   const [otpHint, setOtpHint] = useState<string | null>(null);
 
-  // Sign In State
-  const ALLOWED_LOGIN_ROLES: UserRole[] = ['owner', 'tenant', 'estate_manager', 'admin'];
+  // Sign In State (Phase 2: 'estate_manager' / Estate OS login temporarily disabled)
+  const ALLOWED_LOGIN_ROLES: UserRole[] = ['owner', 'tenant', 'admin'];
   const [selectedRole, setSelectedRole] = useState<UserRole>('owner');
   const [email, setEmail] = useState('owner@staywise.com');
   const [password, setPassword] = useState('Owner@123');
@@ -1043,11 +1043,11 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                 <label className="block text-[10px] font-semibold text-slate-400 mb-1">
                   Choose your account role
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {[
                     { id: 'owner', label: 'Owner / Landlord' },
-                    { id: 'tenant', label: 'Tenant / Resident' },
-                    { id: 'estate_manager', label: 'Estate Host' }
+                    { id: 'tenant', label: 'Tenant / Resident' }
+                    // Phase 2: { id: 'estate_manager', label: 'Estate Host' } temporarily disabled
                   ].map(r => (
                     <button
                       key={r.id}
@@ -2062,7 +2062,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
               <div className="flex items-center justify-between text-xs pb-1">
                 <span className="text-[10px] font-semibold text-slate-400">Sign in as</span>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {(['owner', 'tenant', 'estate_manager', 'admin'] as UserRole[]).map(r => (
+                  {(['owner', 'tenant', 'admin'] as UserRole[]).map(r => (
                     <button
                       key={r}
                       type="button"
@@ -2081,7 +2081,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
                           : 'bg-white/5 text-slate-400 hover:text-white border-transparent'
                       }`}
                     >
-                      {r === 'estate_manager' ? 'Estate' : r === 'admin' ? '🛡️ Admin' : r}
+                      {r === 'admin' ? '🛡️ Admin' : r}
                     </button>
                   ))}
                 </div>

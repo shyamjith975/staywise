@@ -64,8 +64,15 @@ export async function POST(req: NextRequest) {
       }, { status: 409 });
     }
 
-    // 5. Create user record
-    const userRole = role === 'estate_manager' ? 'estate_manager' : 'owner';
+    // 5. Phase 2: Estate OS / estate_manager signup temporarily disabled
+    if (role === 'estate_manager') {
+      return NextResponse.json({
+        success: false,
+        code: 'PHASE_2_DISABLED',
+        error: 'Estate OS registration is temporarily disabled and will be available in Phase 2.'
+      }, { status: 403 });
+    }
+    const userRole = 'owner';
     const roleLabel = userRole === 'owner' ? 'Property Owner' : 'EstateOS & Hospitality';
     const avatar = userRole === 'owner' ? '👨‍💼' : '🏡';
     const entityTitle = portfolioName || (userRole === 'owner' ? `${name}'s Realty Holdings` : `${name}'s Estate Collection`);

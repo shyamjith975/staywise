@@ -104,6 +104,18 @@ export async function POST(req: NextRequest) {
 
     const meta = ROLE_METADATA[role] || ROLE_METADATA.owner;
 
+    // Phase 2: Estate OS / estate_manager signup temporarily disabled
+    if (role === 'estate_manager') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'PHASE_2_DISABLED',
+          error: 'Estate OS registration is temporarily disabled and will be available in Phase 2.'
+        },
+        { status: 403 }
+      );
+    }
+
     // 2b. For Tenant registrations: require unique Aadhaar/PAN + verified Bank & Auto-Debit
     let cleanTenantAadhaar = '';
     let cleanTenantPan = '';
@@ -162,7 +174,7 @@ export async function POST(req: NextRequest) {
     let ownerBankAccountClean = '';
     let ownerIfscClean = '';
     let ownerUpiIdClean = '';
-    if (role === 'owner' || role === 'estate_manager') {
+    if (role === 'owner') {
       ownerBankNameClean = String(rawBody.bankName || '').trim();
       ownerBankAccountClean = String(rawBody.bankAccount || '').replace(/\D/g, '').trim();
       ownerIfscClean = String(rawBody.ifsc || '').trim().toUpperCase();
@@ -231,7 +243,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Initialize Platform Settings with manual details provided during registration
-    if (role === 'owner' || role === 'estate_manager') {
+    if (role === 'owner') {
       try {
         await db.settings.save({
           userId: user.id,

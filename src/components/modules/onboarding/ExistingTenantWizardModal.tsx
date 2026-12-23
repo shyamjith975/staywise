@@ -177,38 +177,8 @@ const CATEGORY_CONFIGS: CategoryConfig[] = [
     agreementNote: 'Includes firm/GSTIN details, CAM pool charges, lock-in clause & joint liability for partners.',
     namePlaceholder: 'e.g. Rahul Sharma (Director)',
     coNamePlaceholder: 'e.g. Priya Kapoor (Partner)'
-  },
-  {
-    key: 'Villa',
-    label: 'Villa / Vacation Home',
-    tagline: 'Private Luxury Residences',
-    subtitle: 'Villa Lease & Co-Lessee Digital Onboarding',
-    step2Title: '2. Send Co-Lessee Invite Links',
-    icon: Home,
-    defaultFood: false,
-    showFoodOption: false,
-    showBusinessFields: false,
-    showBedSelector: false,
-    structureHeading: 'Occupancy & Co-Lessees',
-    structureHelper: 'Single family lease or joint co-lessees sharing the residence',
-    options: [
-      { count: 1, label: 'Single / Family', code: 'Single' },
-      { count: 2, label: '2 Co-Lessees', code: '2_Sharing' },
-      { count: 3, label: '3 Co-Lessees', code: '3_Sharing' },
-      { count: 4, label: '4 Co-Lessees', code: '4_Sharing' }
-    ],
-    primaryRoleLabel: 'Primary Lessee',
-    coPartySingular: 'Co-Lessee',
-    coPartyPlural: 'Co-Lessees / Joint Occupants',
-    unitFieldLabel: 'Villa / Wing Name',
-    unitPlaceholder: 'e.g. Villa 01 or West Wing',
-    rentFieldLabel: 'Total Monthly Rent (₹)',
-    depositFieldLabel: 'Total Security Deposit (₹)',
-    agreementTitle: 'Villa / Private Residence Lease Agreement',
-    agreementNote: 'Covers private grounds, caretaking norms & joint lessee deposit escrow.',
-    namePlaceholder: 'e.g. Sanjay Rao',
-    coNamePlaceholder: 'e.g. Meera Rao'
   }
+  // Phase 2: Villa / Vacation Home temporarily hidden
 ];
 
 interface CoPartyForm {

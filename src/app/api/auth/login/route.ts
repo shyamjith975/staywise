@@ -102,6 +102,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (user.role === 'estate_manager') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'PHASE_2_DISABLED',
+          error: 'Estate OS login is temporarily disabled and will be available in Phase 2.'
+        },
+        { status: 403 }
+      );
+    }
+
     if (user.status === 'SUSPENDED') {
       return NextResponse.json(
         { success: false, error: 'ACCOUNT_SUSPENDED: This account has been suspended by an administrator.', code: 'ACCOUNT_SUSPENDED' },

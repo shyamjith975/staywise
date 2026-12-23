@@ -296,40 +296,18 @@ export default function TrialAutopayModal({
                 <button
                   type="button"
                   onClick={() => setRole('owner')}
-                  className={`p-3.5 rounded-2xl border text-left transition flex flex-col justify-between ${
-                    role === 'owner'
-                      ? 'border-[#06110c] bg-white ring-2 ring-[#06110c]/30 shadow-xs'
-                      : 'border-[#D2DDD7] bg-white hover:border-slate-300'
-                  }`}
+                  className="p-3.5 rounded-2xl border text-left transition flex flex-col justify-between border-[#06110c] bg-white ring-2 ring-[#06110c]/30 shadow-xs sm:col-span-2"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xl">👨‍💼</span>
-                    {role === 'owner' && <CheckCircle2 className="h-4 w-4 text-[#06110c]" />}
+                    <CheckCircle2 className="h-4 w-4 text-[#06110c]" />
                   </div>
                   <div className="mt-1.5">
                     <div className="font-extrabold text-sm text-[#171717]">Property Landlord</div>
-                    <div className="text-[11px] text-[#666666]">Flats, PG Co-living &amp; Commercial Units</div>
+                    <div className="text-[11px] text-[#666666]">Flats, PG Co-living, Commercial &amp; Warehouses</div>
                   </div>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setRole('estate_manager')}
-                  className={`p-3.5 rounded-2xl border text-left transition flex flex-col justify-between ${
-                    role === 'estate_manager'
-                      ? 'border-[#06110c] bg-white ring-2 ring-[#06110c]/30 shadow-xs'
-                      : 'border-[#D2DDD7] bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xl">🏡</span>
-                    {role === 'estate_manager' && <CheckCircle2 className="h-4 w-4 text-[#06110c]" />}
-                  </div>
-                  <div className="mt-1.5">
-                    <div className="font-extrabold text-sm text-[#171717]">EstateOS Host</div>
-                    <div className="text-[11px] text-[#666666]">Villas, Boutique Resorts &amp; Airbnb Keys</div>
-                  </div>
-                </button>
+                {/* Phase 2: EstateOS Host (Villas, Resorts & Airbnb) temporarily disabled */}
               </div>
             </div>
 

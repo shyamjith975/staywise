@@ -279,15 +279,11 @@ export default function EditPropertyModal() {
     'Office',
     'Warehouse',
     'Industrial Property',
-    'Farmhouse',
-    'Villa',
-    'Independent House',
     'Studio',
     'Duplex',
     'Shop',
-    'Retail Space',
-    'Holiday Home',
-    'Villa Estate'
+    'Retail Space'
+    // Phase 2: 'Farmhouse', 'Villa', 'Independent House', 'Holiday Home', 'Villa Estate' temporarily hidden
   ];
 
   const propertyStatuses: PropertyStatus[] = [

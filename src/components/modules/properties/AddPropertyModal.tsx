@@ -75,23 +75,8 @@ const ASSET_TYPES: AssetTypeOption[] = [
     tagline: 'Offices, retail & tech parks', 
     description: 'Workstations, CAM charges, HVAC & corporate leases',
     icon: <Briefcase className="h-5 w-5 text-[#171717]" />
-  },
-  { 
-    type: 'Farmhouse', 
-    label: 'Farmhouse / Agri Estate', 
-    category: 'estate', 
-    tagline: 'Farm stays, land & weekend retreats', 
-    description: 'Acreage, farmhouses, event lawns, solar pumps & organic plantations',
-    icon: <Trees className="h-5 w-5 text-[#171717]" />
-  },
-  { 
-    type: 'Independent House', 
-    label: 'Villa / Vacation Home', 
-    category: 'estate', 
-    tagline: 'Luxury private residences', 
-    description: 'Private lawn, pool, caretaker & premium tariffs',
-    icon: <Home className="h-5 w-5 text-[#171717]" />
   }
+  // Phase 2: Farmhouse / Agri Estate & Villa / Vacation Home temporarily hidden
 ];
 
 const LOCAL_STORAGE_KEY = 'staywise_onboarding_draft_v2';
