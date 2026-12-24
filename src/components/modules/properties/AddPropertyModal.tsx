@@ -260,6 +260,13 @@ export default function AddPropertyModal() {
   const [propertyProofType, setPropertyProofType] = useState('Electricity Bill / Discom Sanction');
   const [propertyProofName, setPropertyProofName] = useState('');
 
+  // Parking Configuration (All property types — synced to SQLite parking_slots)
+  const [parkingBikeSlots, setParkingBikeSlots] = useState<string | number>('');
+  const [parkingCarSlots, setParkingCarSlots] = useState<string | number>('');
+  const [parkingHeavySlots, setParkingHeavySlots] = useState<string | number>('');
+  const [parkingAllocationMode, setParkingAllocationMode] = useState<'Included in Rent' | 'Paid Add-On' | 'Assigned Per Unit' | 'First Come First Served'>('Assigned Per Unit');
+  const [parkingMonthlyFee, setParkingMonthlyFee] = useState<string | number>('');
+
   // Reset all fields back to completely clean initial state (NO DEFAULT MOCK NUMBERS)
   const resetToInitialDefaults = () => {
     setCurrentStep(1);
@@ -336,6 +343,11 @@ export default function AddPropertyModal() {
     setWhOperationsRule('24/7/365 Unrestricted Entry');
     setWhHazmatPolicy('Non-Hazardous Goods Only');
     setWhCamRateSqFt('');
+    setParkingBikeSlots('');
+    setParkingCarSlots('');
+    setParkingHeavySlots('');
+    setParkingAllocationMode('Assigned Per Unit');
+    setParkingMonthlyFee('');
 
     // Commercial
     setCommUnitsCount(1);
@@ -901,6 +913,17 @@ export default function AddPropertyModal() {
       electricityBillingMode: propElectricityBillingMode,
       dgBackupRatePerUnit: Number(propDgBackupRate) || 24.0,
       consumerNumber: propConsumerNumber.trim() || undefined,
+      parkingConfig: (Number(parkingBikeSlots) > 0 || Number(parkingCarSlots) > 0 || Number(parkingHeavySlots) > 0)
+        ? {
+            bikeSlots: Math.max(0, Number(parkingBikeSlots) || 0),
+            carSlots: Math.max(0, Number(parkingCarSlots) || 0),
+            heavyVehicleSlots: (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse')
+              ? Math.max(0, Number(parkingHeavySlots) || 0)
+              : 0,
+            allocationMode: parkingAllocationMode,
+            monthlyFee: Math.max(0, Number(parkingMonthlyFee) || 0)
+          }
+        : undefined,
       pgRoomsConfig: finalPgRoomsConfig,
       units: !isPgAsset && unitRoomsConfig.length > 0
         ? unitRoomsConfig.map((u, idx) => ({
@@ -2840,6 +2863,89 @@ export default function AddPropertyModal() {
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Parking Capacity & Allocation (ALL Property Types — auto-creates SQLite parking_slots) */}
+              <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#D2DDD7] space-y-3 shadow-2xs">
+                <div>
+                  <h3 className="text-xs font-extrabold text-[#171717]">Parking Capacity &amp; Allocation</h3>
+                  <p className="text-[11px] text-[#666666]">
+                    {(selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse')
+                      ? 'Configure Bike, Car, and Heavy Vehicle / Truck bays — slots auto-create in SQLite for tenant allocation.'
+                      : 'Configure Bike / 2-Wheeler and Car / 4-Wheeler slots — slots auto-create in SQLite for tenant allocation.'}
+                  </p>
+                </div>
+
+                <div className={`grid gap-3 ${(selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse') ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#171717]">Bike / 2-Wheeler Slots</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      placeholder="e.g. 10"
+                      value={parkingBikeSlots}
+                      onChange={(e) => setParkingBikeSlots(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white text-xs font-bold text-[#171717]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#171717]">Car / 4-Wheeler Slots</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      placeholder="e.g. 4"
+                      value={parkingCarSlots}
+                      onChange={(e) => setParkingCarSlots(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white text-xs font-bold text-[#171717]"
+                    />
+                  </div>
+
+                  {(selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse') && (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-[#171717]">Heavy Vehicle / Truck Bays</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        placeholder="e.g. 2"
+                        value={parkingHeavySlots}
+                        onChange={(e) => setParkingHeavySlots(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white text-xs font-bold text-[#171717]"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#171717]">Allocation Option</label>
+                    <select
+                      value={parkingAllocationMode}
+                      onChange={(e) => setParkingAllocationMode(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white text-xs font-bold text-[#171717]"
+                    >
+                      <option value="Assigned Per Unit">Assigned Per Unit / Tenant</option>
+                      <option value="Included in Rent">Included in Rent</option>
+                      <option value="Paid Add-On">Paid Monthly Add-On</option>
+                      <option value="First Come First Served">First Come First Served</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#171717]">Default Parking Fee / Month (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="0 if included in rent"
+                      value={parkingMonthlyFee}
+                      onChange={(e) => setParkingMonthlyFee(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white text-xs font-bold text-[#171717]"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

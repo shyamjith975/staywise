@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
 import PropertyExpensesPanel from '../analytics/PropertyExpensesPanel';
+import ParkingManagementPanel from '../parking/ParkingManagementPanel';
 import { PGBed, PGBedStatus } from '../../../types';
 import { 
   BedDouble, 
@@ -36,7 +37,8 @@ import {
   MapPin,
   UserPlus,
   LayoutGrid,
-  List
+  List,
+  Car
 } from 'lucide-react';
 
 export default function PGBedManagementView() {
@@ -63,7 +65,7 @@ export default function PGBedManagementView() {
     deleteFoodMenuItem
   } = useAppState();
 
-  const [activeTab, setActiveTab] = useState<'LISTINGS' | 'BEDS' | 'ELECTRICITY' | 'MEALS' | 'HOSTEL'>('LISTINGS');
+  const [activeTab, setActiveTab] = useState<'LISTINGS' | 'BEDS' | 'ELECTRICITY' | 'MEALS' | 'HOSTEL' | 'PARKING'>('LISTINGS');
   const [listingCategoryFilter, setListingCategoryFilter] = useState<'ALL' | 'PG' | 'ROOM' | 'COMMERCIAL' | 'RESIDENTIAL'>('ALL');
   const [selectedFloor, setSelectedFloor] = useState<number | 'ALL'>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
@@ -658,6 +660,17 @@ export default function PGBedManagementView() {
           >
             <Users className="h-3.5 w-3.5" />
             <span>Hostel &amp; Visitors</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('PARKING')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+              activeTab === 'PARKING'
+                ? 'bg-[#06110c] text-white shadow-xs'
+                : 'text-[#546E7A] hover:text-[#171717]'
+            }`}
+          >
+            <Car className="h-3.5 w-3.5" />
+            <span>Bike &amp; Car Parking</span>
           </button>
         </div>
       </div>
@@ -1862,6 +1875,15 @@ export default function PGBedManagementView() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB: PG BIKE & CAR PARKING (SQLite-backed) */}
+      {activeTab === 'PARKING' && (
+        <ParkingManagementPanel
+          filterMode="PG"
+          title="PG Bike & Car Parking Allocation"
+          subtitle="Allocate 2-wheeler and car parking slots directly to active PG residents (synced to SQLite & tenant portal)."
+        />
       )}
 
       {/* TAB 4: HOSTEL, STUDENTS & VISITORS */}

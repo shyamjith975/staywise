@@ -43,6 +43,8 @@ import {
   CommercialUnit,
   CAMExpenseItem,
   CommercialVisitor,
+  ParkingSlot,
+  ParkingVehicleType,
   MoveFlowChecklistItem,
   DepositSettlementDispute,
   TenantReferralItem,
@@ -703,6 +705,22 @@ class DatabaseEngine {
         pass_code TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS parking_slots (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT,
+        property_id TEXT NOT NULL,
+        property_name TEXT,
+        slot_number TEXT NOT NULL,
+        vehicle_type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Vacant',
+        allocated_tenant_id TEXT,
+        allocated_tenant_name TEXT,
+        allocated_unit_number TEXT,
+        monthly_fee REAL NOT NULL DEFAULT 0,
+        notes TEXT,
+        created_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS moveflow_checklist (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -1277,6 +1295,9 @@ class DatabaseEngine {
       'CREATE INDEX IF NOT EXISTS idx_commercial_units_property_id ON commercial_units(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_property_expenses_property_id ON property_expenses(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_property_expenses_owner_id ON property_expenses(owner_id);',
+      'CREATE INDEX IF NOT EXISTS idx_parking_slots_property_id ON parking_slots(property_id);',
+      'CREATE INDEX IF NOT EXISTS idx_parking_slots_owner_id ON parking_slots(owner_id);',
+      'CREATE INDEX IF NOT EXISTS idx_parking_slots_tenant_id ON parking_slots(allocated_tenant_id);',
       'CREATE INDEX IF NOT EXISTS idx_estate_assets_estate_name ON estate_assets(estate_name);',
       'CREATE INDEX IF NOT EXISTS idx_deposit_disputes_property_id ON deposit_disputes(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_rewards_ledger_user ON rewards_ledger(user_id);',
@@ -2820,6 +2841,7 @@ class DatabaseEngine {
         this.sqlite.prepare('DELETE FROM property_units WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM commercial_units WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM property_expenses WHERE property_id = ?').run(id);
+        this.sqlite.prepare('DELETE FROM parking_slots WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM tenants WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM invoices WHERE property_id = ?').run(id);
         this.sqlite.prepare('DELETE FROM tickets WHERE property_id = ?').run(id);
@@ -4988,6 +5010,228 @@ class DatabaseEngine {
     },
     deleteVisitor: async (id: string): Promise<boolean> => {
       const res = this.sqlite.prepare('DELETE FROM commercial_visitors WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
+    }
+  };
+
+  public parking = {
+    findMany: async (filter?: { ownerId?: string; propertyId?: string; propertyIds?: string[]; tenantIds?: string[] }): Promise<ParkingSlot[]> => {
+      let query = 'SELECT * FROM parking_slots';
+      const clauses: string[] = [];
+      const params: any[] = [];
+
+      if (filter?.propertyId) {
+        clauses.push('property_id = ?');
+        params.push(filter.propertyId);
+      } else if (filter?.ownerId || (filter?.propertyIds && filter.propertyIds.length > 0) || (filter?.tenantIds && filter.tenantIds.length > 0)) {
+        const sub: string[] = [];
+        if (filter.ownerId) {
+          sub.push('owner_id = ?');
+          params.push(filter.ownerId);
+        }
+        if (filter.propertyIds && filter.propertyIds.length > 0) {
+          sub.push(`property_id IN (${filter.propertyIds.map(() => '?').join(',')})`);
+          params.push(...filter.propertyIds);
+        }
+        if (filter.tenantIds && filter.tenantIds.length > 0) {
+          sub.push(`allocated_tenant_id IN (${filter.tenantIds.map(() => '?').join(',')})`);
+          params.push(...filter.tenantIds);
+        }
+        clauses.push(`(${sub.join(' OR ')})`);
+      }
+
+      if (clauses.length > 0) {
+        query += ` WHERE ${clauses.join(' AND ')}`;
+      }
+      query += ' ORDER BY property_name ASC, vehicle_type ASC, slot_number ASC';
+
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
+      return rows.map(r => ({
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id,
+        propertyName: r.property_name || undefined,
+        slotNumber: r.slot_number,
+        vehicleType: r.vehicle_type as ParkingVehicleType,
+        status: r.status === 'Allocated' ? 'Allocated' : 'Vacant',
+        allocatedTenantId: r.allocated_tenant_id || undefined,
+        allocatedTenantName: r.allocated_tenant_name || undefined,
+        allocatedUnitNumber: r.allocated_unit_number || undefined,
+        monthlyFee: Number(r.monthly_fee || 0),
+        notes: r.notes || undefined,
+        createdAt: r.created_at
+      }));
+    },
+    findById: async (id: string): Promise<ParkingSlot | null> => {
+      const r = this.sqlite.prepare('SELECT * FROM parking_slots WHERE id = ? LIMIT 1').get(id) as any;
+      if (!r) return null;
+      return {
+        id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id,
+        propertyName: r.property_name || undefined,
+        slotNumber: r.slot_number,
+        vehicleType: r.vehicle_type as ParkingVehicleType,
+        status: r.status === 'Allocated' ? 'Allocated' : 'Vacant',
+        allocatedTenantId: r.allocated_tenant_id || undefined,
+        allocatedTenantName: r.allocated_tenant_name || undefined,
+        allocatedUnitNumber: r.allocated_unit_number || undefined,
+        monthlyFee: Number(r.monthly_fee || 0),
+        notes: r.notes || undefined,
+        createdAt: r.created_at
+      };
+    },
+    create: async (input: {
+      ownerId?: string;
+      propertyId: string;
+      propertyName?: string;
+      slotNumber: string;
+      vehicleType: ParkingVehicleType;
+      monthlyFee?: number;
+      notes?: string;
+      allocatedTenantId?: string;
+      allocatedTenantName?: string;
+      allocatedUnitNumber?: string;
+    }): Promise<ParkingSlot> => {
+      const id = `park-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+      const createdAt = new Date().toISOString();
+      const status = input.allocatedTenantId ? 'Allocated' : 'Vacant';
+      const fee = Math.max(0, Number(input.monthlyFee) || 0);
+      this.sqlite.prepare(`
+        INSERT INTO parking_slots (
+          id, owner_id, property_id, property_name, slot_number, vehicle_type,
+          status, allocated_tenant_id, allocated_tenant_name, allocated_unit_number,
+          monthly_fee, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        sb(input.ownerId, null),
+        input.propertyId,
+        sb(input.propertyName, null),
+        input.slotNumber.trim(),
+        input.vehicleType,
+        status,
+        sb(input.allocatedTenantId, null),
+        sb(input.allocatedTenantName, null),
+        sb(input.allocatedUnitNumber, null),
+        fee,
+        sb(input.notes, null),
+        createdAt
+      );
+      this.syncRootDb();
+      return {
+        id,
+        ownerId: input.ownerId,
+        propertyId: input.propertyId,
+        propertyName: input.propertyName,
+        slotNumber: input.slotNumber.trim(),
+        vehicleType: input.vehicleType,
+        status,
+        allocatedTenantId: input.allocatedTenantId,
+        allocatedTenantName: input.allocatedTenantName,
+        allocatedUnitNumber: input.allocatedUnitNumber,
+        monthlyFee: fee,
+        notes: input.notes,
+        createdAt
+      };
+    },
+    bulkGenerateForProperty: async (input: {
+      ownerId?: string;
+      propertyId: string;
+      propertyName?: string;
+      bikeSlots?: number;
+      carSlots?: number;
+      heavyVehicleSlots?: number;
+      monthlyFee?: number;
+      allocationMode?: string;
+    }): Promise<ParkingSlot[]> => {
+      const created: ParkingSlot[] = [];
+      const fee = Math.max(0, Number(input.monthlyFee) || 0);
+      const notes = input.allocationMode ? `Allocation: ${input.allocationMode}` : undefined;
+      const specs: Array<{ count: number; prefix: string; type: ParkingVehicleType }> = [
+        { count: Math.min(200, Math.max(0, Math.floor(Number(input.bikeSlots) || 0))), prefix: 'B', type: 'Bike / 2-Wheeler' },
+        { count: Math.min(200, Math.max(0, Math.floor(Number(input.carSlots) || 0))), prefix: 'C', type: 'Car / 4-Wheeler' },
+        { count: Math.min(100, Math.max(0, Math.floor(Number(input.heavyVehicleSlots) || 0))), prefix: 'HV', type: 'Heavy Vehicle / Truck' }
+      ];
+
+      const existing = await this.parking.findMany({ propertyId: input.propertyId });
+      const existingNums = new Set(existing.map(s => s.slotNumber.toUpperCase()));
+
+      for (const spec of specs) {
+        let num = 1;
+        for (let i = 0; i < spec.count; i++) {
+          let label = `${spec.prefix}-${String(num).padStart(2, '0')}`;
+          while (existingNums.has(label.toUpperCase())) {
+            num++;
+            label = `${spec.prefix}-${String(num).padStart(2, '0')}`;
+          }
+          existingNums.add(label.toUpperCase());
+          num++;
+          const slot = await this.parking.create({
+            ownerId: input.ownerId,
+            propertyId: input.propertyId,
+            propertyName: input.propertyName,
+            slotNumber: label,
+            vehicleType: spec.type,
+            monthlyFee: fee,
+            notes
+          });
+          created.push(slot);
+        }
+      }
+      return created;
+    },
+    allocate: async (id: string, data: {
+      tenantId: string;
+      tenantName: string;
+      unitNumber?: string;
+      monthlyFee?: number;
+      notes?: string;
+    }): Promise<ParkingSlot | null> => {
+      const existing = await this.parking.findById(id);
+      if (!existing) return null;
+      const nextFee = data.monthlyFee !== undefined ? Math.max(0, Number(data.monthlyFee) || 0) : existing.monthlyFee;
+      const nextNotes = data.notes !== undefined ? data.notes : existing.notes;
+      this.sqlite.prepare(`
+        UPDATE parking_slots
+        SET status = 'Allocated',
+            allocated_tenant_id = ?,
+            allocated_tenant_name = ?,
+            allocated_unit_number = ?,
+            monthly_fee = ?,
+            notes = ?
+        WHERE id = ?
+      `).run(
+        data.tenantId,
+        data.tenantName,
+        sb(data.unitNumber, null),
+        nextFee,
+        sb(nextNotes, null),
+        id
+      );
+      this.syncRootDb();
+      return this.parking.findById(id);
+    },
+    release: async (id: string): Promise<ParkingSlot | null> => {
+      const existing = await this.parking.findById(id);
+      if (!existing) return null;
+      this.sqlite.prepare(`
+        UPDATE parking_slots
+        SET status = 'Vacant',
+            allocated_tenant_id = NULL,
+            allocated_tenant_name = NULL,
+            allocated_unit_number = NULL
+        WHERE id = ?
+      `).run(id);
+      this.syncRootDb();
+      return this.parking.findById(id);
+    },
+    delete: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM parking_slots WHERE id = ?').run(id);
       if (res.changes > 0) {
         this.syncRootDb();
         return true;

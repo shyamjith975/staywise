@@ -227,6 +227,25 @@ export async function POST(req: NextRequest) {
       submittedDocs: submittedDocsList
     });
 
+    // 2b. Auto-generate real SQLite parking slots if configured during property creation
+    const pc = rawBody.parkingConfig;
+    if (pc && (Number(pc.bikeSlots) > 0 || Number(pc.carSlots) > 0 || Number(pc.heavyVehicleSlots) > 0)) {
+      try {
+        await db.parking.bulkGenerateForProperty({
+          ownerId: effectiveOwnerId,
+          propertyId: newProperty.id,
+          propertyName: newProperty.name,
+          bikeSlots: Number(pc.bikeSlots) || 0,
+          carSlots: Number(pc.carSlots) || 0,
+          heavyVehicleSlots: Number(pc.heavyVehicleSlots) || 0,
+          monthlyFee: Number(pc.monthlyFee) || 0,
+          allocationMode: pc.allocationMode ? String(pc.allocationMode) : undefined
+        });
+      } catch (parkErr) {
+        console.warn('[API /api/properties] Parking slot generation skipped:', parkErr);
+      }
+    }
+
     // 3. Record audit event in ledger
     await db.ledger.create({
       description: `New property registered: "${newProperty.name}" submitted by owner [Pending Legal Audit]`,

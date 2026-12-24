@@ -178,6 +178,7 @@ export interface Property {
   amenities: string[];
   verificationStatus?: 'APPROVED' | 'PENDING' | 'REJECTED';
   submittedDocs?: string[];
+  parkingConfig?: PropertyParkingConfig;
   electricityDiscom?: string;
   electricityTariffPerUnit?: number;
   electricityBillingMode?: 'Sub-meter OCR' | 'Equal Split' | 'Included in Rent' | 'Direct DISCOM Pass-through';
@@ -575,6 +576,36 @@ export interface CommercialVisitor {
   checkOutTime?: string;
   passCode: string;
   status: 'Checked In' | 'Checked Out';
+}
+
+export type ParkingVehicleType =
+  | 'Bike / 2-Wheeler'
+  | 'Car / 4-Wheeler'
+  | 'Heavy Vehicle / Truck'
+  | 'EV Charging';
+
+export interface ParkingSlot {
+  id: string;
+  ownerId?: string;
+  propertyId: string;
+  propertyName?: string;
+  slotNumber: string;
+  vehicleType: ParkingVehicleType;
+  status: 'Vacant' | 'Allocated';
+  allocatedTenantId?: string;
+  allocatedTenantName?: string;
+  allocatedUnitNumber?: string;
+  monthlyFee: number;
+  notes?: string;
+  createdAt?: string;
+}
+
+export interface PropertyParkingConfig {
+  bikeSlots?: number;
+  carSlots?: number;
+  heavyVehicleSlots?: number;
+  allocationMode?: 'Included in Rent' | 'Paid Add-On' | 'Assigned Per Unit' | 'First Come First Served';
+  monthlyFee?: number;
 }
 
 export interface CommercialParkingSlot {

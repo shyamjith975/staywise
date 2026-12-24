@@ -1112,6 +1112,37 @@ export default function TenantDashboard() {
     }
   };
 
+  // Assigned Parking Slots (live from SQLite /api/parking — works for PG, Residential, Commercial, Warehouse)
+  const [tenantParkingSlots, setTenantParkingSlots] = useState<Array<{
+    id: string;
+    slotNumber: string;
+    vehicleType: string;
+    status: string;
+    monthlyFee: number;
+    allocatedTenantId?: string;
+    propertyName?: string;
+  }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    const token = typeof window !== 'undefined'
+      ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+      : null;
+    if (!token) return;
+    fetch('/api/parking', {
+      headers: { 'Authorization': `Bearer ${token}` },
+      cache: 'no-store'
+    })
+      .then(r => r.json())
+      .then(json => {
+        if (active && json?.success && Array.isArray(json.data)) {
+          setTenantParkingSlots(json.data);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentUser?.id]);
+
   const unitBill = isDemoTenant
     ? electricityBills.find(b => b.unitNumber === '302')
     : (currentTenant
@@ -3423,6 +3454,35 @@ Official copy registered in the Staywise Tenancy Portal.`;
             )}
           </div>
           )}
+
+          {/* Assigned Parking Slots (All Property Types: PG, Residential, Commercial, Warehouse) */}
+          {(() => {
+            const myIds = new Set(
+              [currentTenant?.id, currentTenant?.userId, currentUser?.id].filter(Boolean) as string[]
+            );
+            const myAssignedSlots = tenantParkingSlots.filter(
+              s => s.status === 'Allocated' && s.allocatedTenantId && myIds.has(s.allocatedTenantId)
+            );
+            if (myAssignedSlots.length === 0) return null;
+            return (
+              <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 space-y-2.5 shadow-xs">
+                <h3 className="text-sm font-extrabold text-[#171717]">My Allocated Parking</h3>
+                <div className="space-y-2 text-xs">
+                  {myAssignedSlots.map(slot => (
+                    <div key={slot.id} className="p-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-between">
+                      <div>
+                        <div className="font-extrabold text-[#171717]">{slot.slotNumber}</div>
+                        <div className="text-[11px] text-[#546E7A]">{slot.vehicleType}</div>
+                      </div>
+                      <span className="text-[11px] font-bold text-[#06110c]">
+                        {slot.monthlyFee > 0 ? `₹${slot.monthlyFee.toLocaleString('en-IN')}/mo` : 'Included'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Service Requests */}
           <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 space-y-3 shadow-xs">

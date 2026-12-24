@@ -22,14 +22,17 @@ export default function CreateTicketModal() {
   } = useAppState();
 
   const isDemo = currentUser?.email === 'tenant@staywise.com';
-  const myTenancy = tenants.find(t => 
-    (currentUser?.email && t.email.toLowerCase() === currentUser.email.toLowerCase()) ||
-    (currentUser?.id && (t.userId === currentUser.id || t.id === currentUser.id))
+  const myTenancy = tenants.find(t =>
+    t.status !== 'Moved Out' && (
+      (currentUser?.id && (t.userId === currentUser.id || t.id === currentUser.id)) ||
+      (currentUser?.email && t.email.toLowerCase() === currentUser.email.toLowerCase())
+    )
   );
   const myProperty = myTenancy ? properties.find(p => p.id === myTenancy.propertyId) : null;
+  const propertyId = myTenancy?.propertyId || (isDemo ? 'prop-beach-road' : '');
   const unitNumber = myTenancy?.unitNumber || (isDemo ? '302' : 'General');
   const propertyName = myProperty?.name || myTenancy?.propertyName || (isDemo ? 'Beach Road Luxury Apartments' : 'My Residence');
-  const tenantName = currentUser?.name || 'Resident';
+  const tenantName = myTenancy?.name || currentUser?.name || 'Resident';
 
   const [formData, setFormData] = useState({
     title: '',
@@ -45,6 +48,7 @@ export default function CreateTicketModal() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     createMaintenanceTicket({
+      propertyId,
       title: formData.title,
       category: formData.category,
       priority: formData.priority,

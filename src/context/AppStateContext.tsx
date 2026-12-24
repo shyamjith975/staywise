@@ -400,6 +400,7 @@ interface AppStateContextType {
   }) => Promise<{ success: boolean; error?: string }>;
   payInvoice: (invoiceId: string, method: 'UPI' | 'Bank Transfer' | 'Card' | 'Autopay' | 'FlexPay') => void;
   approveTicket: (ticketId: string) => void;
+  updateTicketStatus: (ticketId: string, status: MaintenanceTicket['status'], actualCost?: number) => Promise<void>;
   createMaintenanceTicket: (ticket: Partial<MaintenanceTicket>) => void;
   advanceLeadStage: (leadId: string, nextStage: Lead['stage']) => void;
   executeInsightAction: (insight: AIInsight) => void;
@@ -1976,9 +1977,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setAiInsights(prev => prev.filter(ins => !ins.actionPayload?.includes(ticketId)));
 
     try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
       await fetch(`/api/tickets/${ticketId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({
           status: 'Approved',
           ownerApproved: true,
@@ -1993,37 +1998,65 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const createMaintenanceTicket = async (ticketData: Partial<MaintenanceTicket>) => {
-    const newTkt: MaintenanceTicket = {
-      id: ticketData.id || generateTicketId(),
-      ticketNumber: ticketData.ticketNumber || generateTicketNumber(),
-      propertyId: ticketData.propertyId || 'prop-beach-road',
-      propertyName: ticketData.propertyName || 'Beach Road Apartments',
-      unitNumber: ticketData.unitNumber || '302',
-      tenantName: ticketData.tenantName || 'Shyam Sundar',
-      category: ticketData.category || 'AC',
-      title: ticketData.title || 'Service Request',
-      description: ticketData.description || 'Details',
-      priority: ticketData.priority || 'Medium',
-      status: 'Triaged',
-      estimatedCost: ticketData.estimatedCost || 1500,
-      requiresOwnerApproval: (ticketData.estimatedCost || 1500) > 2000,
-      ownerApproved: (ticketData.estimatedCost || 1500) <= 2000,
-      createdAt: new Date().toISOString().split('T')[0]
-    };
-    setTickets(prev => [newTkt, ...prev]);
-    addNotification('Ticket Raised', `${newTkt.category} ticket #${newTkt.ticketNumber} logged for Unit ${newTkt.unitNumber}.`, 'MAINTENANCE');
-
+  const updateTicketStatus = async (ticketId: string, status: MaintenanceTicket['status'], actualCost?: number) => {
+    const completedAt = status === 'Completed' ? new Date().toISOString() : undefined;
     try {
-      await fetch('/api/tickets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newTkt)
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch(`/api/tickets/${ticketId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({
+          status,
+          ...(completedAt ? { completedAt } : {}),
+          ...(actualCost !== undefined ? { actualCost } : {})
+        })
       });
-      broadcastSync('TICKET_CREATED', newTkt);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addNotification('Ticket Update Failed', json.error || 'Could not update maintenance request.', 'SYSTEM');
+        return;
+      }
+      setTickets(prev => prev.map(t => t.id === ticketId ? (json.data || { ...t, status, completedAt: completedAt || t.completedAt }) : t));
+      addNotification(
+        status === 'Completed' ? 'Maintenance Completed' : 'Ticket Updated',
+        `Maintenance ticket status updated to ${status} in database.`,
+        'MAINTENANCE'
+      );
+      broadcastSync('TICKET_UPDATED', { ticketId, status });
+      await loadDatabaseData(undefined, true);
+    } catch (err) {
+      console.error('[API /api/tickets/[id]] Update status failed:', err);
+      addNotification('Ticket Update Failed', 'Network error while updating ticket.', 'SYSTEM');
+    }
+  };
+
+  const createMaintenanceTicket = async (ticketData: Partial<MaintenanceTicket>) => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/tickets', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify(ticketData)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addNotification('Request Failed', json.error || 'Could not submit maintenance request.', 'SYSTEM');
+        return;
+      }
+      const created: MaintenanceTicket = json.data;
+      setTickets(prev => [created, ...prev]);
+      addNotification('Maintenance Request Raised', `Ticket #${created.ticketNumber} submitted to your property owner.`, 'MAINTENANCE');
+      broadcastSync('TICKET_CREATED', created);
       await loadDatabaseData(undefined, true);
     } catch (err) {
       console.error('[API /api/tickets] Create failed:', err);
+      addNotification('Request Failed', 'Network error while raising maintenance request.', 'SYSTEM');
     }
   };
 
@@ -3538,6 +3571,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addExistingTenant,
       payInvoice,
       approveTicket,
+      updateTicketStatus,
       createMaintenanceTicket,
       advanceLeadStage,
       executeInsightAction,
