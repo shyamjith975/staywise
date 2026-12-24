@@ -1412,141 +1412,110 @@ export default function RentFlowOverview() {
             subtitle="Complete SQLite-backed breakdown of deposits collected, held, refunded, and deductions for painting, cleaning, maintenance & dues."
           />
 
-          {/* Section Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-base font-extrabold text-[#171717] flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-[#06110c]" />
-                <span>Rent Processing &amp; Deposit Assist Unit Economics</span>
-              </h3>
-              <p className="text-xs text-[#666666] mt-0.5">
-                Institutional underwriting, payment gateway MDR breakdown, float yields, and insurer risk-sharing controls.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-300">
-                Escrow Float Yield: 4.5% p.a.
-              </span>
-              <span className="px-3 py-1 rounded-full bg-[#E8F0EC] text-[#171717] text-xs font-bold border border-[#D2DDD7]">
-                NBFC Partner: Underwritten
-              </span>
-            </div>
-          </div>
+          {/* Live SQLite Payment Channel & Deposit Protection Summary (Zero mock data) */}
+          {(() => {
+            const paidInvs = scopedInvoices.filter(i => i.status === 'Paid');
+            const channelMap = new Map<string, { count: number; total: number }>();
+            for (const inv of paidInvs) {
+              const method = (inv.paymentMethod || 'Unspecified').trim();
+              const prev = channelMap.get(method) || { count: 0, total: 0 };
+              channelMap.set(method, {
+                count: prev.count + 1,
+                total: prev.total + Number(inv.paidAmount || inv.totalAmount || 0)
+              });
+            }
+            const channels = Array.from(channelMap.entries()).sort((a, b) => b[1].total - a[1].total);
+            const totalPaidSum = paidInvs.reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+            const activeTenantsList = tenants.filter(t => t.status !== 'Moved Out' && (activeRole === 'admin' || ownerPropIds.includes(t.propertyId)));
+            const paidDepositTenants = activeTenantsList.filter(t => t.depositStatus === 'PAID');
+            const pendingDepositTenants = activeTenantsList.filter(t => t.depositStatus !== 'PAID' && Number(t.depositPaid || 0) === 0);
 
-          {/* Grid: 2 Columns */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Box 1: Rent Processing Unit Economics */}
-            <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-[#D2DDD7] pb-3">
-                <div className="flex items-center gap-2">
-                  <CreditCard className="h-5 w-5 text-[#06110c]" />
-                  <h4 className="text-sm font-extrabold text-[#171717]">Payment Rail Margins &amp; MDR</h4>
-                </div>
-                <span className="text-[11px] font-bold text-[#666666]">Per ₹30,000 Rent Invoice</span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-[#D2DDD7] text-left text-[#666666]">
-                      <th className="pb-2 font-bold">Payment Rail</th>
-                      <th className="pb-2 font-bold">Gateway MDR</th>
-                      <th className="pb-2 font-bold">Convenience Fee</th>
-                      <th className="pb-2 font-bold">Float Yield (3d)</th>
-                      <th className="pb-2 font-bold text-right">Net Margin</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E0E0E0]">
-                    <tr>
-                      <td className="py-2.5 font-bold text-[#171717]">UPI Instant</td>
-                      <td className="py-2.5 text-emerald-700 font-bold">0.00% (₹0)</td>
-                      <td className="py-2.5 text-[#171717]">₹15.00</td>
-                      <td className="py-2.5 text-emerald-700">+₹11.10</td>
-                      <td className="py-2.5 font-black text-emerald-700 text-right">+₹26.10</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 font-bold text-[#171717]">Net Banking</td>
-                      <td className="py-2.5 text-rose-700 font-bold">₹8.00 flat</td>
-                      <td className="py-2.5 text-[#171717]">₹18.00</td>
-                      <td className="py-2.5 text-emerald-700">+₹11.10</td>
-                      <td className="py-2.5 font-black text-emerald-700 text-right">+₹21.10</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 font-bold text-[#171717]">Debit Cards</td>
-                      <td className="py-2.5 text-rose-700 font-bold">0.90% (₹270)</td>
-                      <td className="py-2.5 text-[#171717]">1.00% (₹300)</td>
-                      <td className="py-2.5 text-emerald-700">+₹11.10</td>
-                      <td className="py-2.5 font-black text-emerald-700 text-right">+₹41.10</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 font-bold text-[#171717]">Credit Cards</td>
-                      <td className="py-2.5 text-rose-700 font-bold">1.85% (₹555)</td>
-                      <td className="py-2.5 text-[#171717]">2.10% (₹630)</td>
-                      <td className="py-2.5 text-emerald-700">+₹11.10</td>
-                      <td className="py-2.5 font-black text-emerald-700 text-right">+₹86.10</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-[#E8F0EC] border border-[#171717]/10 text-[11px] text-[#171717] space-y-1">
-                <div className="font-bold flex items-center gap-1.5 text-[#06110c]">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Escrow Float Optimization</span>
-                </div>
-                <p className="text-[#666666]">
-                  Held collections generate 4.5% annual float yield during the standard 72-hour T+3 statutory settlement window, turning payment rails into a profit center.
-                </p>
-              </div>
-            </div>
-
-            {/* Box 2: Deposit Assist Underwriting & Risk Controls */}
-            <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-[#D2DDD7] pb-3">
-                <div className="flex items-center gap-2">
-                  <Shield className="h-5 w-5 text-amber-600" />
-                  <h4 className="text-sm font-extrabold text-[#171717]">Deposit Assist Underwriting &amp; Partner Controls</h4>
-                </div>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">Risk Model Active</span>
-              </div>
-
-              <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#E8F0EC]">
-                  <div>
-                    <span className="font-bold text-[#171717]">Underwriting Model</span>
-                    <p className="text-[11px] text-[#666666]">Income &ge; 3.0x rent • CIBIL &ge; 720 • Zero MoveFlow disputes</p>
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#D2DDD7] pb-3">
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="h-5 w-5 text-[#06110c]" />
+                      <h4 className="text-sm font-extrabold text-[#171717]">Actual Rent Collections by Payment Method</h4>
+                    </div>
+                    <span className="text-[11px] font-bold text-[#546E7A]">{paidInvs.length} paid invoice(s)</span>
                   </div>
-                  <span className="text-xs font-black text-emerald-700">Tier 1 Approval</span>
+
+                  {channels.length === 0 ? (
+                    <div className="py-8 text-center rounded-2xl bg-[#F7F8F6] border border-dashed border-[#D2DDD7] text-xs text-[#546E7A]">
+                      No paid rent invoices recorded in the database yet. Real payment channel totals will appear here automatically.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-[#D2DDD7] text-left text-[#666666]">
+                            <th className="pb-2 font-bold">Payment Method</th>
+                            <th className="pb-2 font-bold text-center">Invoices</th>
+                            <th className="pb-2 font-bold text-right">Amount Collected</th>
+                            <th className="pb-2 font-bold text-right">Share</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E0E0E0]">
+                          {channels.map(([method, info]) => {
+                            const share = totalPaidSum > 0 ? Math.round((info.total / totalPaidSum) * 100) : 0;
+                            return (
+                              <tr key={method}>
+                                <td className="py-2.5 font-bold text-[#171717]">{method}</td>
+                                <td className="py-2.5 text-center text-[#546E7A]">{info.count}</td>
+                                <td className="py-2.5 text-right font-black text-[#06110c] font-tabular">
+                                  ₹{info.total.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-2.5 text-right text-[#546E7A] font-bold">{share}%</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#E8F0EC]">
-                  <div>
-                    <span className="font-bold text-[#171717]">NBFC / Insurer Risk Sharing</span>
-                    <p className="text-[11px] text-[#666666]">80% default indemnification • 20% platform first-loss reserve</p>
+                <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#D2DDD7] pb-3">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="h-5 w-5 text-[#06110c]" />
+                      <h4 className="text-sm font-extrabold text-[#171717]">Live Deposit Compliance Overview</h4>
+                    </div>
+                    <span className="text-[11px] font-bold text-[#546E7A]">From SQLite</span>
                   </div>
-                  <span className="text-xs font-black text-[#06110c]">80 / 20 Split</span>
-                </div>
 
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#E8F0EC]">
-                  <div>
-                    <span className="font-bold text-[#171717]">MoveFlow Dispute Lockout</span>
-                    <p className="text-[11px] text-[#666666]">Automatic escrow freeze if checkout damage checklist contested</p>
+                  <div className="space-y-3 text-xs">
+                    <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7]">
+                      <div>
+                        <span className="font-bold text-[#171717]">Active Tenants with Paid Deposit</span>
+                        <p className="text-[11px] text-[#546E7A]">Verified advance / escrow deposits held</p>
+                      </div>
+                      <span className="text-sm font-black text-emerald-800">{paidDepositTenants.length}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
+                      <div>
+                        <span className="font-bold text-[#171717]">Pending Deposit Setup</span>
+                        <p className="text-[11px] text-[#546E7A]">Active tenants who have not paid deposit yet</p>
+                      </div>
+                      <span className="text-sm font-black text-amber-800">{pendingDepositTenants.length}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
+                      <div>
+                        <span className="font-bold text-[#171717]">Total Collected Rent (All Invoices)</span>
+                        <p className="text-[11px] text-[#546E7A]">Sum of verified paid rent records</p>
+                      </div>
+                      <span className="text-sm font-black text-[#06110c] font-tabular">
+                        ₹{totalPaidSum.toLocaleString('en-IN')}
+                      </span>
+                    </div>
                   </div>
-                  <span className="text-xs font-black text-rose-700">Auto Freeze</span>
                 </div>
               </div>
-
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
-                <div className="font-bold flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
-                  <span>Statutory Default &amp; Eviction Shield</span>
-                </div>
-                <p className="text-amber-800">
-                  Surety fee of 1.8% / month replaces 6 months upfront cash lockup, providing owners with 100% guaranteed rent payouts while tripling prospective tenant demand.
-                </p>
-              </div>
-            </div>
-          </div>
+            );
+          })()}
         </div>
       )}
 

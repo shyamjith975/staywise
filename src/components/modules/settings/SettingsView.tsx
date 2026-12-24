@@ -69,6 +69,43 @@ export default function SettingsView() {
     allowInvoices: true,
     allowMaintenance: false
   });
+  const [dbDelegates, setDbDelegates] = useState<Array<{
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    role: string;
+    permissions: string[];
+    status: string;
+    inviteUrl?: string;
+    canWithdrawFunds?: boolean;
+  }>>([]);
+  const [lastInviteLink, setLastInviteLink] = useState<string>('');
+  const [delegateError, setDelegateError] = useState<string>('');
+  const [isInvitingDelegate, setIsInvitingDelegate] = useState(false);
+
+  const loadDbDelegates = async () => {
+    try {
+      const token = typeof window !== 'undefined'
+        ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+        : null;
+      if (!token) return;
+      const res = await fetch('/api/delegates', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store'
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && Array.isArray(json.data)) {
+        setDbDelegates(json.data);
+      }
+    } catch {}
+  };
+
+  React.useEffect(() => {
+    if (activeTab === 'DELEGATES') {
+      void loadDbDelegates();
+    }
+  }, [activeTab]);
 
   // Subscription Upgrade Modal State
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
@@ -1424,32 +1461,9 @@ This is a computer-generated tax invoice verified by digital certificate.
         </div>
       )}
 
-      {/* TAB 5: Managers & Accountants (Authorized Delegates) */}
+      {/* TAB 5: Managers & Accountants (Authorized Delegates — Real SQLite + Invite Link Signup) */}
       {activeTab === 'DELEGATES' && (() => {
-        const activeDelegates = isDemoAccount 
-          ? ((appDelegates && appDelegates.length > 0) ? appDelegates : [
-              {
-                id: 'del-demo-1',
-                name: 'CA Rajesh K.',
-                role: 'Chartered Accountant',
-                email: 'rajesh.k@cacafe.in',
-                phone: '+91 98410 44219',
-                permissions: ['Payment Reports', 'Section 24 Tax P&L', 'Invoices & TDS'],
-                status: 'ACTIVE' as const,
-                canWithdrawFunds: false
-              },
-              {
-                id: 'del-demo-2',
-                name: 'Arjun Das',
-                role: 'Field Operations Manager',
-                email: 'arjun.das@staywise.com',
-                phone: '+91 94470 12891',
-                permissions: ['Leads & Showing Visits', 'Maintenance Work Orders', 'Electricity Sub-Meters'],
-                status: 'ACTIVE' as const,
-                canWithdrawFunds: false
-              }
-            ])
-          : (appDelegates || []);
+        const activeDelegates = dbDelegates;
 
         return (
           <div className="organic-card p-6 space-y-5">
@@ -1457,28 +1471,54 @@ This is a computer-generated tax invoice verified by digital certificate.
               <div>
                 <h3 className="text-base font-extrabold text-[#171717]">Authorized Delegate Access Control</h3>
                 <p className="text-xs text-[#666666]">
-                  Grant scoped read/audit access to external Accountants, Property Managers, and Tax Consultants
+                  Invite Accountants, Property Managers, and Auditors via a secure link so they can create their account with your exact permissions.
                 </p>
               </div>
 
               <button
-                onClick={() => setIsInviteDelegateOpen(true)}
-                className="px-4 py-2 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                onClick={() => { setDelegateError(''); setLastInviteLink(''); setIsInviteDelegateOpen(true); }}
+                className="px-4 py-2 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer whitespace-nowrap"
               >
                 <span>+ Invite New Delegate</span>
               </button>
             </div>
+
+            {lastInviteLink && (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+                <div className="font-extrabold text-emerald-900">Invite Link Created — Share with your Manager / Accountant</div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input readOnly value={lastInviteLink} className="flex-1 px-3 py-2 rounded-xl bg-white border border-emerald-200 font-mono text-[11px]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(lastInviteLink);
+                      addNotification('Invite Link Copied', 'Share this link so your delegate can create their account.', 'SYSTEM');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#06110c] text-white font-bold cursor-pointer shrink-0"
+                  >
+                    Copy Link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(`You're invited to join Staywise as an authorized delegate. Create your account here: ${lastInviteLink}`)}`, '_blank')}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer shrink-0"
+                  >
+                    WhatsApp
+                  </button>
+                </div>
+              </div>
+            )}
 
             {activeDelegates.length === 0 ? (
               <div className="p-8 text-center rounded-2xl bg-[#E8F0EC]/50 border border-dashed border-[#D2DDD7] space-y-3">
                 <Users className="h-8 w-8 text-[#06110c] mx-auto opacity-70" />
                 <h4 className="text-sm font-extrabold text-[#171717]">No Authorized Delegates Linked</h4>
                 <p className="text-xs text-[#546E7A] max-w-md mx-auto">
-                  Authorize your Chartered Accountant or Property Manager to view ledgers and handle repairs. You can grant scoped permissions at any time.
+                  Invite your Chartered Accountant or Property Manager with a real signup link and scoped permissions.
                 </p>
                 <button
-                  onClick={() => setIsInviteDelegateOpen(true)}
-                  className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs"
+                  onClick={() => { setDelegateError(''); setLastInviteLink(''); setIsInviteDelegateOpen(true); }}
+                  className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold transition shadow-xs cursor-pointer"
                 >
                   + Invite New Delegate
                 </button>
@@ -1487,19 +1527,21 @@ This is a computer-generated tax invoice verified by digital certificate.
               <div className="space-y-3">
                 {activeDelegates.map(del => (
                   <div key={del.id} className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-extrabold text-sm text-[#171717]">{del.name}</span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800">
                           {del.role}
                         </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          del.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}>
                           {del.status}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[#666666]">{del.email} • {del.phone}</div>
+                      <div className="text-[11px] text-[#666666]">{del.email}{del.phone ? ` • ${del.phone}` : ''}</div>
                       <div className="flex flex-wrap gap-1.5 pt-1">
-                        {del.permissions.map((p, idx) => (
+                        {(del.permissions || []).map((p, idx) => (
                           <span key={idx} className="text-[10px] bg-white border border-[#D2DDD7] text-[#171717] px-2 py-0.5 rounded-md font-medium">
                             ✓ {p}
                           </span>
@@ -1510,12 +1552,35 @@ This is a computer-generated tax invoice verified by digital certificate.
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {del.inviteUrl && del.status !== 'Active' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(del.inviteUrl!);
+                            addNotification('Invite Link Copied', `Signup link copied for ${del.name}.`, 'SYSTEM');
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#F7F8F6] text-[#06110c] font-bold text-xs border border-[#D2DDD7] transition cursor-pointer"
+                        >
+                          Copy Invite Link
+                        </button>
+                      )}
                       <button
-                        onClick={() => {
-                          if (confirm(`Revoke delegate access for ${del.name}?`)) revokeDelegate(del.id);
+                        type="button"
+                        onClick={async () => {
+                          const token = typeof window !== 'undefined'
+                            ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+                            : null;
+                          const res = await fetch(`/api/delegates?id=${encodeURIComponent(del.id)}`, {
+                            method: 'DELETE',
+                            headers: token ? { Authorization: `Bearer ${token}` } : undefined
+                          });
+                          if (res.ok) {
+                            setDbDelegates(prev => prev.filter(x => x.id !== del.id));
+                            addNotification('Delegate Removed', `Access revoked for ${del.name}.`, 'SYSTEM');
+                          }
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition"
+                        className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition cursor-pointer"
                       >
                         Revoke Access
                       </button>
@@ -1892,33 +1957,62 @@ This is a computer-generated tax invoice verified by digital certificate.
               </button>
             </div>
 
-            <form onSubmit={e => {
+            <form onSubmit={async e => {
               e.preventDefault();
+              setDelegateError('');
               const perms: string[] = [];
-              if (delegateForm.allowLedger) perms.push('Financial Ledger', 'Tax Reports (P&L)');
+              if (delegateForm.allowLedger) perms.push('Payment Reports', 'Tax Reports (P&L)');
               if (delegateForm.allowInvoices) perms.push('Rent Invoices', 'Bank Statements');
               if (delegateForm.allowMaintenance) perms.push('Maintenance Work Orders', 'Tenant Handover');
 
-              addDelegate({
-                name: delegateForm.name,
-                email: delegateForm.email,
-                phone: delegateForm.phone,
-                role: delegateForm.role,
-                permissions: perms,
-                status: 'Active',
-                canWithdrawFunds: false
-              });
-              setIsInviteDelegateOpen(false);
-              setDelegateForm({
-                name: '',
-                email: '',
-                phone: '',
-                role: 'Accountant',
-                allowLedger: true,
-                allowInvoices: true,
-                allowMaintenance: false
-              });
+              setIsInvitingDelegate(true);
+              try {
+                const token = typeof window !== 'undefined'
+                  ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+                  : null;
+                const res = await fetch('/api/delegates', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                  },
+                  body: JSON.stringify({
+                    name: delegateForm.name.trim(),
+                    email: delegateForm.email.trim(),
+                    phone: delegateForm.phone.trim(),
+                    role: delegateForm.role,
+                    permissions: perms
+                  })
+                });
+                const json = await res.json().catch(() => ({}));
+                if (!res.ok || !json.success) {
+                  setDelegateError(json.error || 'Could not create delegate invite.');
+                  return;
+                }
+                if (json.data?.inviteUrl) {
+                  setLastInviteLink(json.data.inviteUrl);
+                }
+                addNotification('Delegate Invited', `Invite link created for ${delegateForm.name}. Share it so they can set their password.`, 'SYSTEM');
+                setIsInviteDelegateOpen(false);
+                setDelegateForm({
+                  name: '',
+                  email: '',
+                  phone: '',
+                  role: 'Accountant',
+                  allowLedger: true,
+                  allowInvoices: true,
+                  allowMaintenance: false
+                });
+                await loadDbDelegates();
+              } finally {
+                setIsInvitingDelegate(false);
+              }
             }} className="space-y-3.5 text-xs">
+              {delegateError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {delegateError}
+                </div>
+              )}
               <div>
                 <label className="text-xs font-bold text-[#171717] block mb-1">Full Name</label>
                 <input 

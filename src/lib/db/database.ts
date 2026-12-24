@@ -721,6 +721,42 @@ class DatabaseEngine {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS operational_tasks (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        property_id TEXT,
+        property_name TEXT,
+        title TEXT NOT NULL,
+        notes TEXT,
+        assigned_to_name TEXT,
+        assigned_to_email TEXT,
+        due_date TEXT,
+        priority TEXT NOT NULL DEFAULT 'Medium',
+        status TEXT NOT NULL DEFAULT 'Pending',
+        proof_note TEXT,
+        proof_file_name TEXT,
+        proof_file_data TEXT,
+        completed_by_name TEXT,
+        completed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS delegate_invites (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        owner_name TEXT,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        phone TEXT,
+        role TEXT NOT NULL,
+        permissions_json TEXT NOT NULL DEFAULT '[]',
+        token TEXT UNIQUE NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Invited',
+        accepted_user_id TEXT,
+        created_at TEXT NOT NULL,
+        accepted_at TEXT
+      );
+
       CREATE TABLE IF NOT EXISTS moveflow_checklist (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -1303,6 +1339,9 @@ class DatabaseEngine {
       'CREATE INDEX IF NOT EXISTS idx_parking_slots_property_id ON parking_slots(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_parking_slots_owner_id ON parking_slots(owner_id);',
       'CREATE INDEX IF NOT EXISTS idx_parking_slots_tenant_id ON parking_slots(allocated_tenant_id);',
+      'CREATE INDEX IF NOT EXISTS idx_operational_tasks_owner_id ON operational_tasks(owner_id);',
+      'CREATE INDEX IF NOT EXISTS idx_delegate_invites_owner_id ON delegate_invites(owner_id);',
+      'CREATE INDEX IF NOT EXISTS idx_delegate_invites_token ON delegate_invites(token);',
       'CREATE INDEX IF NOT EXISTS idx_estate_assets_estate_name ON estate_assets(estate_name);',
       'CREATE INDEX IF NOT EXISTS idx_deposit_disputes_property_id ON deposit_disputes(property_id);',
       'CREATE INDEX IF NOT EXISTS idx_rewards_ledger_user ON rewards_ledger(user_id);',
@@ -6943,6 +6982,261 @@ class DatabaseEngine {
       );
       this.syncRootDb();
       return msg;
+    }
+  };
+
+  // ==========================================
+  // OPERATIONAL TASKS REPOSITORY (Owner → Manager with Proof)
+  // ==========================================
+  public tasks = {
+    findMany: async (filter?: { ownerId?: string; assignedEmail?: string }) => {
+      let query = 'SELECT * FROM operational_tasks';
+      const clauses: string[] = [];
+      const params: any[] = [];
+      if (filter?.ownerId) {
+        clauses.push('owner_id = ?');
+        params.push(filter.ownerId);
+      }
+      if (filter?.assignedEmail) {
+        clauses.push('LOWER(assigned_to_email) = LOWER(?)');
+        params.push(filter.assignedEmail);
+      }
+      if (clauses.length > 0) {
+        query += ` WHERE (${clauses.join(' OR ')})`;
+      }
+      query += ' ORDER BY created_at DESC';
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
+      return rows.map(r => ({
+        id: r.id,
+        ownerId: r.owner_id,
+        propertyId: r.property_id || undefined,
+        propertyName: r.property_name || undefined,
+        title: r.title,
+        notes: r.notes || undefined,
+        assignedToName: r.assigned_to_name || undefined,
+        assignedToEmail: r.assigned_to_email || undefined,
+        dueDate: r.due_date || undefined,
+        priority: r.priority || 'Medium',
+        status: r.status || 'Pending',
+        proofNote: r.proof_note || undefined,
+        proofFileName: r.proof_file_name || undefined,
+        proofFileData: r.proof_file_data || undefined,
+        completedByName: r.completed_by_name || undefined,
+        completedAt: r.completed_at || undefined,
+        createdAt: r.created_at
+      }));
+    },
+    findById: async (id: string) => {
+      const r = this.sqlite.prepare('SELECT * FROM operational_tasks WHERE id = ? LIMIT 1').get(id) as any;
+      if (!r) return null;
+      return {
+        id: r.id,
+        ownerId: r.owner_id,
+        propertyId: r.property_id || undefined,
+        propertyName: r.property_name || undefined,
+        title: r.title,
+        notes: r.notes || undefined,
+        assignedToName: r.assigned_to_name || undefined,
+        assignedToEmail: r.assigned_to_email || undefined,
+        dueDate: r.due_date || undefined,
+        priority: r.priority || 'Medium',
+        status: r.status || 'Pending',
+        proofNote: r.proof_note || undefined,
+        proofFileName: r.proof_file_name || undefined,
+        proofFileData: r.proof_file_data || undefined,
+        completedByName: r.completed_by_name || undefined,
+        completedAt: r.completed_at || undefined,
+        createdAt: r.created_at
+      };
+    },
+    create: async (input: {
+      ownerId: string;
+      propertyId?: string;
+      propertyName?: string;
+      title: string;
+      notes?: string;
+      assignedToName?: string;
+      assignedToEmail?: string;
+      dueDate?: string;
+      priority?: string;
+    }) => {
+      const id = `task-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+      const createdAt = new Date().toISOString();
+      this.sqlite.prepare(`
+        INSERT INTO operational_tasks (
+          id, owner_id, property_id, property_name, title, notes,
+          assigned_to_name, assigned_to_email, due_date, priority, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+      `).run(
+        id,
+        input.ownerId,
+        sb(input.propertyId, null),
+        sb(input.propertyName, null),
+        input.title.trim(),
+        sb(input.notes, null),
+        sb(input.assignedToName, null),
+        sb(input.assignedToEmail, null),
+        sb(input.dueDate, null),
+        input.priority || 'Medium',
+        createdAt
+      );
+      this.syncRootDb();
+      return this.tasks.findById(id);
+    },
+    update: async (id: string, updates: {
+      status?: string;
+      proofNote?: string;
+      proofFileName?: string;
+      proofFileData?: string;
+      completedByName?: string;
+      completedAt?: string | null;
+    }) => {
+      const existing = await this.tasks.findById(id);
+      if (!existing) return null;
+      const nextStatus = updates.status ?? existing.status;
+      const nextCompletedAt = nextStatus === 'Completed'
+        ? (updates.completedAt ?? existing.completedAt ?? new Date().toISOString())
+        : null;
+      this.sqlite.prepare(`
+        UPDATE operational_tasks
+        SET status = ?,
+            proof_note = COALESCE(?, proof_note),
+            proof_file_name = COALESCE(?, proof_file_name),
+            proof_file_data = COALESCE(?, proof_file_data),
+            completed_by_name = COALESCE(?, completed_by_name),
+            completed_at = ?
+        WHERE id = ?
+      `).run(
+        nextStatus,
+        sb(updates.proofNote, null),
+        sb(updates.proofFileName, null),
+        sb(updates.proofFileData, null),
+        sb(updates.completedByName, null),
+        nextCompletedAt,
+        id
+      );
+      this.syncRootDb();
+      return this.tasks.findById(id);
+    },
+    delete: async (id: string) => {
+      const res = this.sqlite.prepare('DELETE FROM operational_tasks WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
+    }
+  };
+
+  // ==========================================
+  // AUTHORIZED DELEGATE INVITES REPOSITORY
+  // ==========================================
+  public delegates = {
+    findMany: async (filter?: { ownerId?: string }) => {
+      let query = 'SELECT * FROM delegate_invites';
+      const params: any[] = [];
+      if (filter?.ownerId) {
+        query += ' WHERE owner_id = ?';
+        params.push(filter.ownerId);
+      }
+      query += ' ORDER BY created_at DESC';
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
+      return rows.map(r => {
+        let permissions: string[] = [];
+        try { permissions = JSON.parse(r.permissions_json || '[]'); } catch {}
+        return {
+          id: r.id,
+          ownerId: r.owner_id,
+          ownerName: r.owner_name || undefined,
+          name: r.name,
+          email: r.email,
+          phone: r.phone || '',
+          role: r.role,
+          permissions,
+          token: r.token,
+          status: r.status,
+          acceptedUserId: r.accepted_user_id || undefined,
+          canWithdrawFunds: false,
+          invitedAt: r.created_at,
+          acceptedAt: r.accepted_at || undefined
+        };
+      });
+    },
+    findByToken: async (token: string) => {
+      const r = this.sqlite.prepare('SELECT * FROM delegate_invites WHERE token = ? LIMIT 1').get(token) as any;
+      if (!r) return null;
+      let permissions: string[] = [];
+      try { permissions = JSON.parse(r.permissions_json || '[]'); } catch {}
+      return {
+        id: r.id,
+        ownerId: r.owner_id,
+        ownerName: r.owner_name || undefined,
+        name: r.name,
+        email: r.email,
+        phone: r.phone || '',
+        role: r.role,
+        permissions,
+        token: r.token,
+        status: r.status,
+        acceptedUserId: r.accepted_user_id || undefined,
+        canWithdrawFunds: false,
+        invitedAt: r.created_at,
+        acceptedAt: r.accepted_at || undefined
+      };
+    },
+    findById: async (id: string) => {
+      const all = await this.delegates.findMany();
+      return all.find(d => d.id === id) || null;
+    },
+    create: async (input: {
+      ownerId: string;
+      ownerName?: string;
+      name: string;
+      email: string;
+      phone?: string;
+      role: string;
+      permissions: string[];
+    }) => {
+      const id = `del-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+      const token = crypto.randomBytes(18).toString('hex');
+      const createdAt = new Date().toISOString();
+      this.sqlite.prepare(`
+        INSERT INTO delegate_invites (
+          id, owner_id, owner_name, name, email, phone, role,
+          permissions_json, token, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Invited', ?)
+      `).run(
+        id,
+        input.ownerId,
+        sb(input.ownerName, null),
+        input.name.trim(),
+        input.email.trim().toLowerCase(),
+        sb(input.phone, null),
+        input.role,
+        JSON.stringify(input.permissions || []),
+        token,
+        createdAt
+      );
+      this.syncRootDb();
+      return this.delegates.findById(id);
+    },
+    markAccepted: async (id: string, userId: string) => {
+      const now = new Date().toISOString();
+      this.sqlite.prepare(`
+        UPDATE delegate_invites
+        SET status = 'Active', accepted_user_id = ?, accepted_at = ?
+        WHERE id = ?
+      `).run(userId, now, id);
+      this.syncRootDb();
+      return this.delegates.findById(id);
+    },
+    delete: async (id: string) => {
+      const res = this.sqlite.prepare('DELETE FROM delegate_invites WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     }
   };
 }

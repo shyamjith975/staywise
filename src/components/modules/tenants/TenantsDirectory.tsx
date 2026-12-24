@@ -58,6 +58,8 @@ export default function TenantsDirectory() {
   const [disconnectReason, setDisconnectReason] = useState('Tenure completed / Move out requested');
   const [moveOutDeductions, setMoveOutDeductions] = useState<number | string>(0);
   const [moveOutRefundOverrides, setMoveOutRefundOverrides] = useState<Record<string, string>>({});
+  const [moveOutDedLines, setMoveOutDedLines] = useState<Record<string, Array<{ category: string; item: string; amount: string }>>>({});
+  const [moveOutNoDeductionAck, setMoveOutNoDeductionAck] = useState<Record<string, boolean>>({});
   const [lastSettlementReceipt, setLastSettlementReceipt] = useState<any | null>(null);
 
   // Role-scoped tenants: Owners only see residents in their properties or approved by them.
@@ -474,11 +476,14 @@ export default function TenantsDirectory() {
                     .reduce((s, i) => s + Math.max(0, (Number(i.totalAmount) || 0) - (Number(i.paidAmount) || 0)), 0)
                 : 0;
               const depositHeld = depIsPaid ? depAmount : 0;
-              const autoNetRefund = Math.max(0, depositHeld - unpaidDues);
-              const refundInputVal = moveOutRefundOverrides[req.id] !== undefined
-                ? moveOutRefundOverrides[req.id]
-                : String(autoNetRefund);
-              const refundNumeric = Math.max(0, Number(refundInputVal) || 0);
+              const dedLines = moveOutDedLines[req.id] || [];
+              const itemizedDedTotal = dedLines.reduce((sum, l) => sum + Math.max(0, Number(l.amount) || 0), 0);
+              const hasValidDeductions = dedLines.some(l => Number(l.amount) > 0);
+              const noDedAck = Boolean(moveOutNoDeductionAck[req.id]);
+              const canConfirmMoveOut = hasValidDeductions || noDedAck;
+              const totalDeductionForCalc = hasValidDeductions ? itemizedDedTotal : unpaidDues;
+              const autoNetRefund = Math.max(0, depositHeld - totalDeductionForCalc);
+              const refundNumeric = Math.max(0, autoNetRefund);
 
               return (
               <div key={req.id} className="p-4 rounded-2xl bg-white border border-amber-200 space-y-2.5">
@@ -516,45 +521,164 @@ export default function TenantsDirectory() {
                   <b>Reason:</b> {req.moveOutReason || 'Tenure completed'}
                 </p>
 
-                {/* Escrow Reconciliation Breakdown */}
-                <div className="p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-1.5 text-[11px]">
+                {/* Mandatory Itemized Deposit Deduction & Settlement Check */}
+                <div className="p-3 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2 text-[11px]">
                   <div className="flex items-center justify-between text-slate-700">
                     <span>Deposit Held in Escrow</span>
                     <span className="font-bold font-tabular">₹{depositHeld.toLocaleString('en-IN')}</span>
                   </div>
                   <div className="flex items-center justify-between text-rose-700">
-                    <span>Less: Unpaid Rent / Dues</span>
-                    <span className="font-bold font-tabular">− ₹{unpaidDues.toLocaleString('en-IN')}</span>
+                    <span>Unpaid Rent / Dues (Reference)</span>
+                    <span className="font-bold font-tabular">₹{unpaidDues.toLocaleString('en-IN')}</span>
                   </div>
+
+                  <div className="pt-2 border-t border-[#D2DDD7] space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#171717]">Itemized Deductions (Required before Confirm)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMoveOutDedLines(prev => ({
+                            ...prev,
+                            [req.id]: [...(prev[req.id] || []), { category: 'Painting', item: 'Wall repaint', amount: '' }]
+                          }))
+                        }
+                        className="text-[10px] font-bold text-[#06110c] underline cursor-pointer"
+                      >
+                        + Record Deduction
+                      </button>
+                    </div>
+
+                    {dedLines.map((line, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1 items-center">
+                        <select
+                          value={line.category}
+                          onChange={(e) =>
+                            setMoveOutDedLines(prev => ({
+                              ...prev,
+                              [req.id]: (prev[req.id] || []).map((x, i) => (i === idx ? { ...x, category: e.target.value } : x))
+                            }))
+                          }
+                          className="col-span-4 px-1.5 py-1 rounded-lg bg-white border border-[#D2DDD7] text-[10px] font-bold"
+                        >
+                          <option value="Painting">Painting</option>
+                          <option value="Cleaning">Cleaning</option>
+                          <option value="Maintenance / Repairs">Maintenance</option>
+                          <option value="Pending Rent / Dues">Pending Rent</option>
+                          <option value="Electricity / Utilities">Electricity</option>
+                          <option value="Other Damages">Other</option>
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Reason"
+                          value={line.item}
+                          onChange={(e) =>
+                            setMoveOutDedLines(prev => ({
+                              ...prev,
+                              [req.id]: (prev[req.id] || []).map((x, i) => (i === idx ? { ...x, item: e.target.value } : x))
+                            }))
+                          }
+                          className="col-span-4 px-1.5 py-1 rounded-lg bg-white border border-[#D2DDD7] text-[10px]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="₹"
+                          value={line.amount}
+                          onChange={(e) =>
+                            setMoveOutDedLines(prev => ({
+                              ...prev,
+                              [req.id]: (prev[req.id] || []).map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x))
+                            }))
+                          }
+                          className="col-span-3 px-1.5 py-1 rounded-lg bg-white border border-[#D2DDD7] text-[10px] font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMoveOutDedLines(prev => ({
+                              ...prev,
+                              [req.id]: (prev[req.id] || []).filter((_, i) => i !== idx)
+                            }))
+                          }
+                          className="col-span-1 text-rose-600 font-bold cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+
+                    {!hasValidDeductions && (
+                      <label className="flex items-center gap-1.5 text-[10px] font-semibold text-[#171717] cursor-pointer pt-1">
+                        <input
+                          type="checkbox"
+                          checked={noDedAck}
+                          onChange={(e) => setMoveOutNoDeductionAck(prev => ({ ...prev, [req.id]: e.target.checked }))}
+                          className="rounded"
+                        />
+                        <span>No painting/repair deductions (₹0) — refund full deposit</span>
+                      </label>
+                    )}
+                  </div>
+
                   <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#D2DDD7]">
-                    <label className="font-black text-[#06110c]">Net Refund to Tenant Bank (₹)</label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={refundInputVal}
-                      onChange={(e) => {
-                        const clean = e.target.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
-                        setMoveOutRefundOverrides(prev => ({ ...prev, [req.id]: clean }));
-                      }}
-                      className="w-28 px-2.5 py-1 rounded-lg border border-[#D2DDD7] bg-white text-right font-black text-xs text-[#06110c]"
-                    />
+                    <span className="font-black text-[#06110c]">Net Refund to Tenant Bank</span>
+                    <span className="font-black text-xs text-[#06110c] font-tabular">
+                      ₹{refundNumeric.toLocaleString('en-IN')}
+                    </span>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 pt-1">
                   <button
+                    disabled={!canConfirmMoveOut}
                     onClick={async () => {
+                      const token = typeof window !== 'undefined'
+                        ? sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token')
+                        : null;
+                      // Save itemized deductions record directly into deposit_disputes in SQLite first
+                      if (req.propertyId || matchedT?.propertyId) {
+                        const cleanDed = dedLines
+                          .filter(l => Number(l.amount) > 0)
+                          .map(l => ({
+                            category: l.category,
+                            item: l.item.trim() || l.category,
+                            reason: l.item.trim() || l.category,
+                            amount: Math.max(0, Number(l.amount) || 0)
+                          }));
+                        await fetch('/api/disputes', {
+                          method: 'POST',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            ...(token ? { Authorization: `Bearer ${token}` } : {})
+                          },
+                          body: JSON.stringify({
+                            action: 'CREATE',
+                            propertyId: req.propertyId || matchedT?.propertyId,
+                            unitOrBed: req.unitNumber || matchedT?.unitNumber || 'Unit',
+                            tenantName: req.tenantName,
+                            depositPaid: depositHeld,
+                            deductions: cleanDed,
+                            status: 'Refund Processed',
+                            tenantNotes: cleanDed.length > 0
+                              ? `Move-out confirmed with itemized deductions: ${cleanDed.map(d => `${d.category} ₹${d.amount}`).join(', ')}.`
+                              : 'Move-out confirmed with ₹0 deductions (full deposit refunded).'
+                          })
+                        }).catch(() => {});
+                      }
                       const res = await verifyAndSettleMoveOut(req.id, {
-                        inspectionNotes: `MoveFlow handover inspection approved. Instant security deposit refund of ₹${refundNumeric.toLocaleString('en-IN')} dispatched.`,
+                        inspectionNotes: `Move-out confirmed. Deposit ₹${depositHeld.toLocaleString('en-IN')}, deductions ₹${totalDeductionForCalc.toLocaleString('en-IN')}, net refund ₹${refundNumeric.toLocaleString('en-IN')}.`,
                         depositSettledAmount: refundNumeric
                       });
                       if (res?.success && res.settlementReceipt) {
                         setLastSettlementReceipt(res.settlementReceipt);
                       }
                     }}
-                    className="flex-1 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer text-center"
+                    className="flex-1 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition shadow-xs cursor-pointer text-center"
                   >
-                    Approve &amp; Settle Now (₹{refundNumeric.toLocaleString('en-IN')})
+                    {canConfirmMoveOut
+                      ? `Approve & Settle Now (₹${refundNumeric.toLocaleString('en-IN')})`
+                      : 'Record Deduction or Confirm ₹0 First'}
                   </button>
                   <button
                     onClick={async () => {

@@ -166,15 +166,6 @@ export default function MoveFlowRetentionView() {
             <Plus className="h-4 w-4" />
             <span>Submit Referral</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveView('reports')}
-            className="px-3.5 py-2 rounded-2xl bg-[#E8F0EC] hover:bg-[#DCE8E1] border border-[#D2DDD7] text-[#06110c] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <span>Deposit Settlements</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
 

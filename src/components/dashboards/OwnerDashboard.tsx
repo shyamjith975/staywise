@@ -5,6 +5,7 @@ import { useAppState } from '../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../lib/occupancy/calculator';
 import PropertyExpensesPanel from '../modules/analytics/PropertyExpensesPanel';
 import ParkingManagementPanel from '../modules/parking/ParkingManagementPanel';
+import OperationalTasksPanel from '../modules/tasks/OperationalTasksPanel';
 import {
   Building2,
   TrendingUp,
@@ -1930,71 +1931,8 @@ export default function OwnerDashboard() {
                 );
               })()}
 
-              {/* Current Operations Tasks List */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-extrabold text-[#171717]">Current Operational Tasks</h3>
-                    <span className="text-xs text-white font-extrabold bg-[#06110c] px-2.5 py-0.5 rounded-full">
-                      Done {realTaskPercentage}%
-                    </span>
-                  </div>
-
-                  <button className="flex items-center gap-1 text-xs font-bold text-[#171717] hover:text-[#06110c] transition">
-                    <span>This Week</span>
-                    <ChevronDown className="h-3 w-3 text-[#06110c]" />
-                  </button>
-                </div>
-
-                {/* Task Items */}
-                {tasksList.length === 0 ? (
-                  <div className="p-6 rounded-2xl bg-white border border-dashed border-[#D2DDD7] text-center space-y-1">
-                    <p className="text-xs font-bold text-[#171717]">No operational tasks pending</p>
-                    <p className="text-[11px] text-[#666666]">Tasks will automatically generate as tenants request repairs, meters are scanned, or rent is due.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {tasksList.map((task) => (
-                      <div
-                        key={task.id}
-                        className="p-3.5 sm:p-4 rounded-2xl bg-white border border-[#D2DDD7] hover:border-[#171717] flex items-center justify-between gap-3 text-xs shadow-2xs transition"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="h-9 w-9 rounded-full bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-center text-[#171717] shrink-0">
-                            {task.icon === 'sparkles' && <Zap className="h-4 w-4 text-[#171717]" />}
-                            {task.icon === 'search' && <Search className="h-4 w-4 text-[#06110c]" />}
-                            {task.icon === 'code' && <Laptop className="h-4 w-4 text-[#171717]" />}
-                          </div>
-                          <span className="font-bold text-[#171717] truncate">
-                            {task.title}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => toggleTaskStatus(task.id)}
-                            className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[#E8F0EC] transition cursor-pointer"
-                            title="Click to toggle status (Done / In progress)"
-                          >
-                            <span className={`h-2.5 w-2.5 rounded-full ${task.statusColor}`} />
-                            <span className="text-xs font-bold text-[#171717] hidden sm:inline">{task.status}</span>
-                          </button>
-
-                          <div className="flex items-center gap-1 text-[#666666] font-bold font-tabular">
-                            <Clock className="h-3.5 w-3.5" />
-                            <span>{task.hours}</span>
-                          </div>
-
-                          <button className="text-[#666666] hover:text-[#171717] p-1">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* Current Operations Tasks List (Real SQLite, Owner → Manager with optional proof) */}
+              <OperationalTasksPanel />
 
             </div>
 
