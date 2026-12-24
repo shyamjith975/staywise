@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { CommercialUnit } from '../../../types';
 import { isCommercialPropertyType } from '../../../lib/occupancy/calculator';
-import PropertyExpensesPanel from '../analytics/PropertyExpensesPanel';
 import ParkingManagementPanel from '../parking/ParkingManagementPanel';
 import { 
   Briefcase, 
@@ -50,7 +49,7 @@ export default function CommercialCAMView() {
     setIsEditPropertyModalOpen
   } = useAppState();
 
-  const [activeTab, setActiveTab] = useState<'UNITS' | 'EXPENSES' | 'PARKING'>('UNITS');
+  const [activeTab, setActiveTab] = useState<'UNITS' | 'PARKING'>('UNITS');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUnit, setSelectedUnit] = useState<CommercialUnit | null>(null);
 
@@ -155,17 +154,6 @@ export default function CommercialCAMView() {
           >
             <Briefcase className="h-3.5 w-3.5" />
             <span>Leases & Units</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('EXPENSES')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
-              activeTab === 'EXPENSES'
-                ? 'bg-[#171717] text-white shadow-sm'
-                : 'text-[#666666] hover:text-[#171717]'
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            <span>Expenses &amp; Maintenance</span>
           </button>
           <button
             onClick={() => setActiveTab('PARKING')}
@@ -305,15 +293,7 @@ export default function CommercialCAMView() {
         </div>
       )}
 
-      {/* TAB 2: EXPENSES & MAINTENANCE (SQLite-backed) */}
-      {activeTab === 'EXPENSES' && (
-        <PropertyExpensesPanel
-          title="Commercial & Warehouse Expenses & Maintenance"
-          subtitle="Record actual facility, repair, and operating expenses paid by owner or manager — synced directly to SQLite & Financial Analytics."
-        />
-      )}
-
-      {/* TAB 3: PARKING & HEAVY VEHICLES (SQLite-backed) */}
+      {/* TAB 2: PARKING & HEAVY VEHICLES (SQLite-backed) */}
       {activeTab === 'PARKING' && (
         <ParkingManagementPanel
           filterMode="COMMERCIAL"

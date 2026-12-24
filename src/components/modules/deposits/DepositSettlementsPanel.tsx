@@ -73,6 +73,7 @@ export default function DepositSettlementsPanel({
   } = useAppState();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [depositTableTab, setDepositTableTab] = useState<'PAID' | 'PENDING'>('PAID');
   const [selectedTenantId, setSelectedTenantId] = useState('');
   const [depositPaidInput, setDepositPaidInput] = useState('');
   const [deductionLines, setDeductionLines] = useState<Array<{ category: DeductionCategory; item: string; amount: string }>>([
@@ -116,17 +117,28 @@ export default function DepositSettlementsPanel({
     return depositDisputes.filter(d => d.propertyId && scopedPropIds.has(d.propertyId));
   }, [activeRole, depositDisputes, scopedTenants, scopedPropIds, currentUser?.name]);
 
-  // Aggregate metrics from real DB tenants + settlements
+  // Aggregate STRICTLY from actually PAID/REFUNDED deposits — never mix unpaid/PENDING into Financial totals!
+  const paidTenantsList = useMemo(
+    () => scopedTenants.filter(t => t.depositStatus === 'PAID' || t.depositStatus === 'REFUNDED'),
+    [scopedTenants]
+  );
+  const pendingTenantsList = useMemo(
+    () => scopedTenants.filter(t => t.depositStatus !== 'PAID' && t.depositStatus !== 'REFUNDED' && Number(t.depositPaid || 0) > 0),
+    [scopedTenants]
+  );
+
   const stats = useMemo(() => {
-    const tenantCollected = scopedTenants
-      .filter(t => t.depositStatus === 'PAID' || Number(t.depositPaid) > 0)
+    // Only PAID / REFUNDED tenants count as collected cash
+    const totalCollected = paidTenantsList.reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
+    const totalPendingUnpaid = pendingTenantsList.reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
+
+    // Paid tenants whose deposit has already been marked REFUNDED
+    const tenantRefunded = paidTenantsList
+      .filter(t => t.depositStatus === 'REFUNDED')
       .reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
 
-    const settlementDepositSum = scopedSettlements.reduce((sum, s) => sum + Number(s.depositPaid || 0), 0);
-    const totalCollected = Math.max(tenantCollected, settlementDepositSum);
-
     let totalDeductions = 0;
-    let totalRefunded = 0;
+    let settlementRefunded = 0;
     let pendingSettlementCount = 0;
     const categoryTotals: Record<DeductionCategory, number> = {
       'Painting': 0,
@@ -140,7 +152,7 @@ export default function DepositSettlementsPanel({
     for (const s of scopedSettlements) {
       const isRefunded = s.status === 'Refund Processed' || s.status === 'SETTLED_REFUNDED' || s.status === 'Agreed';
       if (isRefunded) {
-        totalRefunded += Number(s.proposedRefund || 0);
+        settlementRefunded += Number(s.proposedRefund || 0);
       } else {
         pendingSettlementCount++;
       }
@@ -155,16 +167,21 @@ export default function DepositSettlementsPanel({
       }
     }
 
-    const currentlyHeld = Math.max(0, totalCollected - totalRefunded - totalDeductions);
+    const totalRefunded = Math.max(tenantRefunded, settlementRefunded);
+    const activePaidHeld = paidTenantsList
+      .filter(t => t.depositStatus === 'PAID' && t.status !== 'Moved Out')
+      .reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
+
     return {
       totalCollected,
-      currentlyHeld,
+      currentlyHeld: Math.max(0, activePaidHeld),
       totalRefunded,
       totalDeductions,
+      totalPendingUnpaid,
       pendingSettlementCount,
       categoryTotals
     };
-  }, [scopedTenants, scopedSettlements]);
+  }, [paidTenantsList, pendingTenantsList, scopedSettlements]);
 
   const handleOpenModal = () => {
     setFormError('');
@@ -260,14 +277,14 @@ export default function DepositSettlementsPanel({
         )}
       </div>
 
-      {/* 4 Key Summary KPIs (responsive grid) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 5 Key Summary KPIs — Paid cash strictly separated from Unpaid / Pending */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
         <div className="p-3.5 sm:p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-[#546E7A]">Total Collected</div>
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#546E7A]">Paid Collected</div>
           <div className="text-lg sm:text-xl font-black text-[#171717] font-tabular mt-1">
             ₹{stats.totalCollected.toLocaleString('en-IN')}
           </div>
-          <div className="text-[10px] text-[#546E7A] mt-0.5">{scopedTenants.length} tenant record(s)</div>
+          <div className="text-[10px] text-[#546E7A] mt-0.5">{paidTenantsList.length} paid/settled record(s)</div>
         </div>
 
         <div className="p-3.5 sm:p-4 rounded-2xl bg-[#E8F0EC]/70 border border-[#D2DDD7]">
@@ -275,7 +292,7 @@ export default function DepositSettlementsPanel({
           <div className="text-lg sm:text-xl font-black text-[#06110c] font-tabular mt-1">
             ₹{stats.currentlyHeld.toLocaleString('en-IN')}
           </div>
-          <div className="text-[10px] text-[#546E7A] mt-0.5">Active deposits balance</div>
+          <div className="text-[10px] text-[#546E7A] mt-0.5">Active paid deposits</div>
         </div>
 
         <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
@@ -292,6 +309,14 @@ export default function DepositSettlementsPanel({
             ₹{stats.totalDeductions.toLocaleString('en-IN')}
           </div>
           <div className="text-[10px] text-rose-700 mt-0.5">Painting, repairs &amp; dues</div>
+        </div>
+
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/70 border border-amber-200 col-span-2 md:col-span-1">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">Pending / Unpaid</div>
+          <div className="text-lg sm:text-xl font-black text-amber-900 font-tabular mt-1">
+            ₹{stats.totalPendingUnpaid.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[10px] text-amber-700 mt-0.5">{pendingTenantsList.length} unpaid tenant(s)</div>
         </div>
       </div>
 
@@ -326,46 +351,85 @@ export default function DepositSettlementsPanel({
         </div>
       </div>
 
-      {/* Detailed Tenant Deposit Ledger Table */}
-      {!compact && scopedTenants.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="text-xs font-extrabold text-[#171717]">Tenant-wise Deposit Status</h4>
-          <div className="overflow-x-auto rounded-2xl border border-[#D2DDD7]">
-            <table className="w-full text-left text-xs min-w-[600px]">
-              <thead className="bg-[#E8F0EC] text-[#546E7A] text-[10px] font-bold uppercase tracking-wider">
-                <tr>
-                  <th className="py-2.5 px-3">Tenant</th>
-                  <th className="py-2.5 px-3">Property &amp; Unit</th>
-                  <th className="py-2.5 px-3 text-right">Deposit Paid</th>
-                  <th className="py-2.5 px-3">Deposit Status</th>
-                  <th className="py-2.5 px-3">Tenancy</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E0E0E0] bg-white">
-                {scopedTenants.map(t => (
-                  <tr key={t.id} className="hover:bg-[#F7F8F6]">
-                    <td className="py-2.5 px-3 font-bold text-[#171717]">{t.name}</td>
-                    <td className="py-2.5 px-3 text-[#546E7A]">
-                      {properties.find(p => p.id === t.propertyId)?.name || t.propertyName || 'Property'} • {t.unitNumber}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-black font-tabular text-[#171717]">
-                      ₹{Number(t.depositPaid || 0).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                        t.depositStatus === 'PAID'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}>
-                        {t.depositStatus || 'PENDING'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-[11px] text-[#546E7A]">{t.status || 'Active'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {/* Separate Paid/Settled vs Pending/Unpaid Deposit Tables */}
+      {!compact && (paidTenantsList.length > 0 || pendingTenantsList.length > 0) && (
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h4 className="text-xs font-extrabold text-[#171717]">Tenant-wise Deposit Status</h4>
+            <div className="inline-flex items-center p-1 bg-[#F7F8F6] rounded-xl border border-[#D2DDD7] text-[11px] font-bold self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setDepositTableTab('PAID')}
+                className={`px-3 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+                  depositTableTab === 'PAID' ? 'bg-[#06110c] text-white' : 'text-[#546E7A]'
+                }`}
+              >
+                Paid &amp; Refunded ({paidTenantsList.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDepositTableTab('PENDING')}
+                className={`px-3 py-1 rounded-lg transition cursor-pointer whitespace-nowrap ${
+                  depositTableTab === 'PENDING' ? 'bg-amber-600 text-white' : 'text-[#546E7A]'
+                }`}
+              >
+                Pending / Unpaid ({pendingTenantsList.length})
+              </button>
+            </div>
           </div>
+
+          {(() => {
+            const rows = depositTableTab === 'PAID' ? paidTenantsList : pendingTenantsList;
+            if (rows.length === 0) {
+              return (
+                <div className="p-6 text-center rounded-2xl bg-[#F7F8F6] border border-dashed border-[#D2DDD7] text-xs text-[#546E7A]">
+                  {depositTableTab === 'PAID'
+                    ? 'No paid or refunded deposits recorded yet. Unpaid deposits are listed in the Pending / Unpaid tab.'
+                    : 'No pending or unpaid deposits right now.'}
+                </div>
+              );
+            }
+            return (
+              <div className="overflow-x-auto rounded-2xl border border-[#D2DDD7]">
+                <table className="w-full text-left text-xs min-w-[600px]">
+                  <thead className="bg-[#E8F0EC] text-[#546E7A] text-[10px] font-bold uppercase tracking-wider">
+                    <tr>
+                      <th className="py-2.5 px-3">Tenant</th>
+                      <th className="py-2.5 px-3">Property &amp; Unit</th>
+                      <th className="py-2.5 px-3 text-right">{depositTableTab === 'PAID' ? 'Deposit Paid' : 'Deposit Due'}</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Tenancy</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E0E0E0] bg-white">
+                    {rows.map(t => (
+                      <tr key={t.id} className="hover:bg-[#F7F8F6]">
+                        <td className="py-2.5 px-3 font-bold text-[#171717]">{t.name}</td>
+                        <td className="py-2.5 px-3 text-[#546E7A]">
+                          {properties.find(p => p.id === t.propertyId)?.name || t.propertyName || 'Property'} • {t.unitNumber}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-black font-tabular text-[#171717]">
+                          ₹{Number(t.depositPaid || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            t.depositStatus === 'PAID'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : t.depositStatus === 'REFUNDED'
+                                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}>
+                            {t.depositStatus || 'PENDING'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[11px] text-[#546E7A]">{t.status || 'Active'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </div>
       )}
 

@@ -256,20 +256,20 @@ export default function PropertyExpensesPanel({
   return (
     <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#D2DDD7]">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#D2DDD7]">
+        <div className="min-w-0">
           <h3 className="text-base font-extrabold text-[#171717] flex items-center gap-2">
-            <Receipt className="h-4 w-4 text-[#06110c]" />
+            <Receipt className="h-4 w-4 text-[#06110c] shrink-0" />
             <span>{title}</span>
           </h3>
           <p className="text-xs text-[#546E7A] mt-0.5">{subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0 w-full lg:w-auto">
           <select
             value={filterPropertyId}
             onChange={e => setFilterPropertyId(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+            className="w-full sm:w-auto px-3 py-2 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-xs font-bold text-[#171717] whitespace-nowrap"
           >
             <option value="ALL">All Properties ({accessibleProperties.length})</option>
             {accessibleProperties.map(p => (
@@ -291,7 +291,7 @@ export default function PropertyExpensesPanel({
               setIsModalOpen(true);
             }}
             disabled={accessibleProperties.length === 0}
-            className="px-3.5 py-2 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            className="w-full sm:w-auto px-4 py-2 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add Expense</span>

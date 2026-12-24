@@ -3,7 +3,6 @@
 import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
-import PropertyExpensesPanel from '../analytics/PropertyExpensesPanel';
 import ParkingManagementPanel from '../parking/ParkingManagementPanel';
 import { PGBed, PGBedStatus } from '../../../types';
 import { 
@@ -65,7 +64,7 @@ export default function PGBedManagementView() {
     deleteFoodMenuItem
   } = useAppState();
 
-  const [activeTab, setActiveTab] = useState<'LISTINGS' | 'BEDS' | 'ELECTRICITY' | 'MEALS' | 'HOSTEL' | 'PARKING'>('LISTINGS');
+  const [activeTab, setActiveTab] = useState<'LISTINGS' | 'BEDS' | 'MEALS' | 'HOSTEL' | 'PARKING'>('LISTINGS');
   const [listingCategoryFilter, setListingCategoryFilter] = useState<'ALL' | 'PG' | 'ROOM' | 'COMMERCIAL' | 'RESIDENTIAL'>('ALL');
   const [selectedFloor, setSelectedFloor] = useState<number | 'ALL'>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
@@ -629,17 +628,6 @@ export default function PGBedManagementView() {
             <span>Bed Grid</span>
           </button>
           <button
-            onClick={() => setActiveTab('ELECTRICITY')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
-              activeTab === 'ELECTRICITY'
-                ? 'bg-[#06110c] text-white shadow-xs'
-                : 'text-[#546E7A] hover:text-[#171717]'
-            }`}
-          >
-            <Zap className="h-3.5 w-3.5" />
-            <span>Electricity Expense</span>
-          </button>
-          <button
             onClick={() => setActiveTab('MEALS')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
               activeTab === 'MEALS'
@@ -911,14 +899,10 @@ export default function PGBedManagementView() {
                                 Vacant ({m.vacantCount})
                               </button>
                               <button
-                                onClick={() => {
-                                  setSelectedPropertyFilter(prop.id);
-                                  setSelectedRoomFilter(null);
-                                  setActiveTab('ELECTRICITY');
-                                }}
+                                onClick={() => setActiveView('reports')}
                                 className="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold text-center transition cursor-pointer"
                               >
-                                Power Split
+                                Expenses
                               </button>
                             </div>
                           </div>
@@ -985,14 +969,10 @@ export default function PGBedManagementView() {
                               Inspect Beds
                             </button>
                             <button
-                              onClick={() => {
-                                setSelectedPropertyFilter(room.propertyId);
-                                setSelectedRoomFilter(room.roomNumber);
-                                setActiveTab('ELECTRICITY');
-                              }}
+                              onClick={() => setActiveView('reports')}
                               className="py-1.5 px-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer"
                             >
-                              Power Split
+                              Expenses
                             </button>
                           </div>
                         </div>
@@ -1557,28 +1537,6 @@ export default function PGBedManagementView() {
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {/* TAB 2: PG ELECTRICITY EXPENSE (Paid as building expense, NOT billed to individual bed tenants) */}
-      {activeTab === 'ELECTRICITY' && (
-        <div className="space-y-4">
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-950">
-            <Zap className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <h3 className="font-extrabold text-sm">PG Electricity Bills Are Recorded as Expenses</h3>
-              <p className="text-[11px] text-amber-900 mt-0.5">
-                Electricity bills for PG properties are no longer billed to individual bed tenants. Record each monthly PG electricity bill below as a real property expense — it syncs directly into your SQLite database and Financial Analytics.
-              </p>
-            </div>
-          </div>
-
-          <PropertyExpensesPanel
-            title="PG Electricity Bills & Building Expenses"
-            subtitle="Log monthly electricity bills and actual PG operating costs paid by owner or manager"
-            defaultCategory="Electricity Bill (PG / Common)"
-            pgOnly={true}
-          />
         </div>
       )}
 

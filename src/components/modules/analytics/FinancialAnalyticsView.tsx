@@ -526,7 +526,7 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 shadow-xs min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#546E7A]">Rent Collected (DB)</span>
+            <span className="text-xs font-semibold text-[#546E7A]">Rent Collected</span>
             <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-full border border-[#D2DDD7] shrink-0">
               {collectionRatePct}%
             </span>
@@ -818,37 +818,39 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-2 text-xs">
+          <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-2.5 text-xs">
             {(() => {
-              const annualGross = Math.max(0, totalCollectedRent * 12);
-              const annualStdDed = Math.round(annualGross * 0.3);
-              const estTaxable = Math.max(0, annualGross - annualStdDed);
+              const actualGross = Math.max(0, totalCollectedRent);
+              const actualExpenses = Math.max(0, totalExpensesActual);
+              const netRentBase = Math.max(0, actualGross - actualExpenses);
+              const stdDed = Math.round(netRentBase * 0.3);
+              const estTaxable = Math.max(0, netRentBase - stdDed);
               return (
                 <>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#546E7A]">Annualized Rent Collected:</span>
-                    <span className="font-bold text-[#171717]">₹{annualGross.toLocaleString('en-IN')}</span>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[#546E7A]">Rent Collected (Actual):</span>
+                    <span className="font-bold text-[#171717] font-tabular whitespace-nowrap">₹{actualGross.toLocaleString('en-IN')}</span>
                   </div>
-                  <div className="flex justify-between gap-2 text-rose-600">
-                    <span>Minus: Logged Expenses (Tickets/Power/CAM):</span>
-                    <span className="font-bold">-₹{totalExpensesActual.toLocaleString('en-IN')}</span>
+                  <div className="flex items-center justify-between gap-3 text-rose-600">
+                    <span>Minus: Logged Expenses:</span>
+                    <span className="font-bold font-tabular whitespace-nowrap">-₹{actualExpenses.toLocaleString('en-IN')}</span>
                   </div>
-                  <div className="flex justify-between gap-2 pt-1 border-t border-[#D2DDD7] font-bold">
-                    <span>Net Yearly Rent (Tax Base):</span>
-                    <span className="text-[#171717]">₹{annualGross.toLocaleString('en-IN')}</span>
+                  <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-[#D2DDD7] font-bold">
+                    <span>Net Rent (Tax Base):</span>
+                    <span className="text-[#171717] font-tabular whitespace-nowrap">₹{netRentBase.toLocaleString('en-IN')}</span>
                   </div>
-                  <div className="flex justify-between gap-2 text-rose-600">
-                    <span>Minus: 30% Standard Deduction u/s 24(a):</span>
-                    <span className="font-bold">-₹{annualStdDed.toLocaleString('en-IN')}</span>
+                  <div className="flex items-center justify-between gap-3 text-rose-600">
+                    <span>Minus: 30% Std. Deduction u/s 24(a):</span>
+                    <span className="font-bold font-tabular whitespace-nowrap">-₹{stdDed.toLocaleString('en-IN')}</span>
                   </div>
-                  <div className="flex justify-between gap-2 pt-2 border-t-2 border-[#06110c] font-black text-sm">
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t-2 border-[#06110c] font-black text-sm">
                     <span className="text-[#171717]">Estimated Taxable Income:</span>
-                    <span className="text-[#06110c] font-tabular">
+                    <span className="text-[#06110c] font-tabular whitespace-nowrap">
                       ₹{estTaxable.toLocaleString('en-IN')}
                     </span>
                   </div>
                   <p className="text-[10px] text-[#546E7A] pt-1">
-                    Subtract any actual municipal property tax &amp; home loan interest receipts when filing ITR.
+                    Computed strictly from actual collected rent minus actual logged expenses in the database. Subtract municipal taxes or home loan interest receipts when filing ITR.
                   </p>
                 </>
               );
@@ -857,21 +859,23 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
 
           <button
             onClick={() => {
+              const actualGross = Math.max(0, totalCollectedRent);
+              const actualExpenses = Math.max(0, totalExpensesActual);
+              const netRentBase = Math.max(0, actualGross - actualExpenses);
+              const stdDed = Math.round(netRentBase * 0.3);
+              const estTaxable = Math.max(0, netRentBase - stdDed);
               const hpContent = [
-                'ITR-2 / ITR-1 SCHEDULE HOUSE PROPERTY (HP) STATUTORY COMPUTATION',
-                'Assessment Year: 2026-27 | Financial Year: 2025-26',
+                'ITR-2 / ITR-1 SCHEDULE HOUSE PROPERTY (HP) COMPUTATION',
+                'Financial Year: 2026-27',
                 'Assessee Name: ' + (currentUser?.name || 'Property Owner'),
-                'PAN: ' + (currentUser?.id || 'APZPM8821K'),
                 '------------------------------------------------------------------------',
-                '1. Gross Annual Rent Received / Receivable: INR ' + (hasProperties ? (totalAnnualNOI * 1.3).toLocaleString('en-IN') : '0'),
-                '2. Less: Municipal / Property Taxes Paid: INR ' + (hasProperties ? '24,000' : '0'),
-                '3. Net Annual Value (NAV): INR ' + (hasProperties ? Math.round(totalAnnualNOI * 1.25).toLocaleString('en-IN') : '0'),
-                '4. Less: Standard Deduction u/s 24(a) (30% of NAV): INR ' + (hasProperties ? Math.round(totalAnnualNOI * 1.25 * 0.3).toLocaleString('en-IN') : '0'),
-                '5. Less: Interest on Borrowed Capital u/s 24(b): INR ' + (hasProperties ? '2,00,000' : '0'),
-                '6. Net Taxable Income from House Property: INR ' + (hasProperties ? Math.round(totalAnnualNOI * 0.85).toLocaleString('en-IN') : '0'),
+                '1. Actual Rent Collected: INR ' + actualGross.toLocaleString('en-IN'),
+                '2. Less: Actual Logged Expenses: INR ' + actualExpenses.toLocaleString('en-IN'),
+                '3. Net Rent (Tax Base): INR ' + netRentBase.toLocaleString('en-IN'),
+                '4. Less: Standard Deduction u/s 24(a) (30%): INR ' + stdDed.toLocaleString('en-IN'),
+                '5. Estimated Taxable Income: INR ' + estTaxable.toLocaleString('en-IN'),
                 '------------------------------------------------------------------------',
-                'CROSS-REFERENCED WITH STAYWISE AUTOMATED ESCROW DOUBLE ENTRY LEDGER.',
-                'CERTIFIED SEC 24 STATUTORY ATTESTATION ID: HP-' + Date.now().toString(36).toUpperCase()
+                'REFERENCE ID: HP-' + Date.now().toString(36).toUpperCase()
               ].join('\n');
               const blob = new Blob([hpContent], { type: 'text/plain;charset=utf-8;' });
               const url = URL.createObjectURL(blob);
