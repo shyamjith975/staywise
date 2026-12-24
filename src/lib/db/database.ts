@@ -1235,6 +1235,14 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN owner_id TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN property_id TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN created_at TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE electricity_bills ADD COLUMN tenant_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE electricity_bills ADD COLUMN roommate_group_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE electricity_bills ADD COLUMN billing_month_key TEXT;'); } catch (e) {}
+    try { this.sqlite.exec("ALTER TABLE electricity_bills ADD COLUMN shared_with_tenants_json TEXT DEFAULT '[]';"); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE electricity_bills ADD COLUMN paid_date TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE commercial_visitors ADD COLUMN owner_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE commercial_visitors ADD COLUMN property_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE commercial_visitors ADD COLUMN check_out_time TEXT;'); } catch (e) {}
 
     // High-performance secondary indexes for sub-millisecond query execution
     const indexStatements = [
@@ -4048,46 +4056,68 @@ class DatabaseEngine {
   // ==========================================
   public bills = {
     findMany: async (): Promise<ElectricityBill[]> => {
-      const rows = this.sqlite.prepare('SELECT * FROM electricity_bills ORDER BY uploaded_at DESC').all();
-      return rows.map(r => ({
-        id: r.id,
-        propertyId: r.property_id,
-        propertyName: r.property_name,
-        unitNumber: r.unit_number,
-        tenantName: r.tenant_name,
-        meterNumber: r.meter_number,
-        billingMonth: r.billing_month,
-        previousReading: r.previous_reading,
-        currentReading: r.current_reading,
-        unitsConsumed: r.units_consumed,
-        ratePerUnit: r.rate_per_unit,
-        fixedCharges: r.fixed_charges,
-        totalAmount: r.total_amount,
-        dueDate: r.due_date,
-        status: r.status,
-        discom: r.discom,
-        attachmentName: r.attachment_name || undefined,
-        fileSize: r.file_size || undefined,
-        billDocumentUrl: r.bill_document_url || undefined,
-        uploadedAt: r.uploaded_at,
-        notes: r.notes || undefined
-      }));
+      const rows = this.sqlite.prepare('SELECT * FROM electricity_bills ORDER BY COALESCE(billing_month_key, uploaded_at) DESC, uploaded_at DESC').all() as any[];
+      return rows.map(r => {
+        let sharedWithTenants: string[] | undefined;
+        try {
+          const parsed = r.shared_with_tenants_json ? JSON.parse(r.shared_with_tenants_json) : [];
+          if (Array.isArray(parsed) && parsed.length > 0) sharedWithTenants = parsed;
+        } catch {}
+        return {
+          id: r.id,
+          propertyId: r.property_id,
+          propertyName: r.property_name,
+          unitNumber: r.unit_number,
+          tenantId: r.tenant_id || undefined,
+          roommateGroupId: r.roommate_group_id || undefined,
+          sharedWithTenants,
+          billingMonthKey: r.billing_month_key || undefined,
+          tenantName: r.tenant_name,
+          meterNumber: r.meter_number,
+          billingMonth: r.billing_month,
+          previousReading: r.previous_reading,
+          currentReading: r.current_reading,
+          unitsConsumed: r.units_consumed,
+          ratePerUnit: r.rate_per_unit,
+          fixedCharges: r.fixed_charges,
+          totalAmount: r.total_amount,
+          dueDate: r.due_date,
+          status: r.status,
+          paidDate: r.paid_date || undefined,
+          discom: r.discom,
+          attachmentName: r.attachment_name || undefined,
+          fileSize: r.file_size || undefined,
+          billDocumentUrl: r.bill_document_url || undefined,
+          uploadedAt: r.uploaded_at,
+          notes: r.notes || undefined
+        };
+      });
+    },
+    findById: async (id: string): Promise<ElectricityBill | null> => {
+      const all = await this.bills.findMany();
+      return all.find(b => b.id === id) || null;
     },
     create: async (bill: ElectricityBill): Promise<ElectricityBill> => {
       const subTotal = bill.unitsConsumed * bill.ratePerUnit;
       const taxAmount = 0;
+      const uploadedAt = bill.uploadedAt || new Date().toISOString();
       this.sqlite.prepare(`
         INSERT OR REPLACE INTO electricity_bills (
-          id, property_id, property_name, unit_number, tenant_name, meter_number,
+          id, property_id, property_name, unit_number, tenant_id, roommate_group_id,
+          billing_month_key, shared_with_tenants_json, tenant_name, meter_number,
           billing_month, previous_reading, current_reading, units_consumed, rate_per_unit,
-          sub_total, fixed_charges, tax_amount, total_amount, due_date, status, discom,
-          attachment_name, file_size, bill_document_url, uploaded_at, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          sub_total, fixed_charges, tax_amount, total_amount, due_date, status, paid_date,
+          discom, attachment_name, file_size, bill_document_url, uploaded_at, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         bill.id,
         bill.propertyId,
         bill.propertyName,
         bill.unitNumber,
+        sb(bill.tenantId, null),
+        sb(bill.roommateGroupId, null),
+        sb(bill.billingMonthKey, null),
+        JSON.stringify(Array.isArray(bill.sharedWithTenants) ? bill.sharedWithTenants : []),
         bill.tenantName,
         bill.meterNumber,
         bill.billingMonth,
@@ -4101,15 +4131,30 @@ class DatabaseEngine {
         bill.totalAmount,
         bill.dueDate,
         bill.status,
+        sb(bill.paidDate, null),
         bill.discom,
         sb(bill.attachmentName, null),
         sb(bill.fileSize, null),
         sb(bill.billDocumentUrl, null),
-        bill.uploadedAt || new Date().toISOString(),
+        uploadedAt,
         sb(bill.notes, null)
       );
       this.syncRootDb();
-      return bill;
+      return { ...bill, uploadedAt };
+    },
+    update: async (id: string, updates: Partial<ElectricityBill>): Promise<ElectricityBill | null> => {
+      const existing = await this.bills.findById(id);
+      if (!existing) return null;
+      const merged: ElectricityBill = { ...existing, ...updates, id };
+      return this.bills.create(merged);
+    },
+    delete: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM electricity_bills WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     }
   };
 
@@ -4866,28 +4911,52 @@ class DatabaseEngine {
         vendorName: r.vendor_name
       }));
     },
-    getVisitors: async (): Promise<CommercialVisitor[]> => {
-      const rows = this.sqlite.prepare('SELECT * FROM commercial_visitors').all();
+    getVisitors: async (filter?: { ownerId?: string; propertyIds?: string[] }): Promise<CommercialVisitor[]> => {
+      let query = 'SELECT * FROM commercial_visitors';
+      const params: any[] = [];
+      if (filter?.ownerId || (filter?.propertyIds && filter.propertyIds.length > 0)) {
+        const sub: string[] = [];
+        if (filter.ownerId) {
+          sub.push('owner_id = ?');
+          params.push(filter.ownerId);
+        }
+        if (filter.propertyIds && filter.propertyIds.length > 0) {
+          sub.push(`property_id IN (${filter.propertyIds.map(() => '?').join(',')})`);
+          params.push(...filter.propertyIds);
+        }
+        query += ` WHERE (${sub.join(' OR ')})`;
+      }
+      query += ' ORDER BY id DESC';
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
       return rows.map(r => ({
         id: r.id,
+        ownerId: r.owner_id || undefined,
+        propertyId: r.property_id || undefined,
         visitorName: r.visitor_name,
         hostCompany: r.host_company,
         purpose: r.purpose,
-        vehicleNumber: r.vehicle_number || undefined,
+        vehicleNumber: r.vehicle_number || '',
         checkInTime: r.check_in_time,
-        status: r.status,
+        checkOutTime: r.check_out_time || undefined,
+        status: r.status === 'CHECKED_IN' ? 'Checked In' : (r.status === 'CHECKED_OUT' ? 'Checked Out' : r.status),
         passCode: r.pass_code
       }));
     },
+    getVisitorById: async (id: string): Promise<CommercialVisitor | null> => {
+      const all = await this.commercial.getVisitors();
+      return all.find(v => v.id === id) || null;
+    },
     createVisitor: async (visitor: Omit<CommercialVisitor, 'id' | 'passCode' | 'status'>): Promise<CommercialVisitor> => {
-      const id = `vis-${Date.now()}`;
+      const id = `vis-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
       const passCode = `PASS-${Math.floor(1000 + Math.random() * 9000)}`;
-      const checkInTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      const checkInTime = visitor.checkInTime || new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
       this.sqlite.prepare(`
-        INSERT INTO commercial_visitors (id, visitor_name, host_company, purpose, vehicle_number, check_in_time, status, pass_code)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO commercial_visitors (id, owner_id, property_id, visitor_name, host_company, purpose, vehicle_number, check_in_time, status, pass_code)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
+        sb(visitor.ownerId, null),
+        sb(visitor.propertyId, null),
         visitor.visitorName,
         visitor.hostCompany,
         visitor.purpose,
@@ -4896,13 +4965,34 @@ class DatabaseEngine {
         'Checked In',
         passCode
       );
+      this.syncRootDb();
       return {
         id,
-        ...visitor,
+        ownerId: visitor.ownerId,
+        propertyId: visitor.propertyId,
+        visitorName: visitor.visitorName,
+        hostCompany: visitor.hostCompany,
+        purpose: visitor.purpose,
+        vehicleNumber: visitor.vehicleNumber || '',
         checkInTime,
         status: 'Checked In',
         passCode
       };
+    },
+    checkoutVisitor: async (id: string): Promise<CommercialVisitor | null> => {
+      const checkOutTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      const res = this.sqlite.prepare("UPDATE commercial_visitors SET status = 'Checked Out', check_out_time = ? WHERE id = ?").run(checkOutTime, id);
+      if (res.changes === 0) return null;
+      this.syncRootDb();
+      return this.commercial.getVisitorById(id);
+    },
+    deleteVisitor: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM commercial_visitors WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     }
   };
 

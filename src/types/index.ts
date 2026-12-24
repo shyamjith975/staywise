@@ -383,6 +383,10 @@ export interface ElectricityBill {
   propertyId: string;
   propertyName: string;
   unitNumber: string;
+  tenantId?: string;
+  roommateGroupId?: string;
+  sharedWithTenants?: string[];
+  billingMonthKey?: string;
   tenantName: string;
   meterNumber: string;
   billingMonth: string;
@@ -561,6 +565,8 @@ export interface PropertyExpense {
 
 export interface CommercialVisitor {
   id: string;
+  ownerId?: string;
+  propertyId?: string;
   visitorName: string;
   hostCompany: string;
   purpose: string;

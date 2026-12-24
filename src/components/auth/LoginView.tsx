@@ -400,7 +400,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
         roleLabel: u.roleLabel || 'Super Admin',
         avatar: u.avatar || '🛡️',
         title: u.title || 'Platform Governance & Risk',
-        description: u.description || 'Statutory Double-Entry Ledger Surveillance'
+        description: u.description || 'Platform Payment & Compliance Surveillance'
       }, data.token);
     } catch {
       setLoginError('Authentication server unreachable. Please verify database connectivity.');

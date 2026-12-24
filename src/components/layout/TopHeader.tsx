@@ -37,7 +37,7 @@ export default function TopHeader() {
     { id: 'properties', label: 'Properties & Units' },
     { id: 'pg', label: 'PG & Co-Living' },
     { id: 'commercial', label: 'Commercial CAM' },
-    { id: 'rentflow', label: 'RentFlow & Ledger' },
+    { id: 'rentflow', label: 'RentFlow & Payments' },
     { id: 'tenants', label: 'Tenants & Leases' },
     { id: 'reports', label: 'Financial Analytics' },
     { id: 'maintenance', label: 'Maintenance' },

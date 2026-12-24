@@ -310,7 +310,15 @@ export async function GET(req: NextRequest) {
       : allTickets.filter(t => userPropIds.includes(t.propertyId));
 
     const userBills = (userRole === 'tenant')
-      ? allBills.filter(b => userTenants.some(ut => ut.propertyId === b.propertyId && ut.unitNumber === b.unitNumber))
+      ? allBills.filter(b =>
+          userTenants.some(ut =>
+            (ut.propertyId === b.propertyId &&
+              (ut.unitNumber || '').trim().toLowerCase() === (b.unitNumber || '').trim().toLowerCase()) ||
+            (b.roommateGroupId && ut.roommateGroupId && b.roommateGroupId === ut.roommateGroupId) ||
+            (b.tenantId && (b.tenantId === ut.id || b.tenantId === ut.userId)) ||
+            (Array.isArray(b.sharedWithTenants) && (b.sharedWithTenants.includes(ut.id) || (ut.userId ? b.sharedWithTenants.includes(ut.userId) : false)))
+          )
+        )
       : allBills.filter(b => userPropIds.includes(b.propertyId));
 
     const userLedger = (userRole === 'tenant')
@@ -374,7 +382,10 @@ export async function GET(req: NextRequest) {
         foodMenuItems: userFoodMenuItems,
         commercialUnits: userCommercialUnits,
         camExpenses: isDemoOwner ? allCamExpenses : [],
-        commercialVisitors: userCommercialUnits.length > 0 ? allCommercialVisitors : [],
+        commercialVisitors: allCommercialVisitors.filter(v =>
+          (v.ownerId && v.ownerId === targetUserId) ||
+          (v.propertyId && userPropIds.includes(v.propertyId))
+        ),
         estateAssets: userEstateAssets,
         staff: userStaff,
         electricityBills: userBills,

@@ -3206,7 +3206,7 @@ Digitally stamped and compliant with Indian Tenancy Acts & Section 24.`
                     onChange={e => setNewDelegate({ ...newDelegate, allowLedger: e.target.checked })}
                     className="rounded text-[#06110c]"
                   />
-                  <span>View Double-Entry Ledger &amp; Tax P&amp;L</span>
+                  <span>View Payment Reports &amp; Tax P&amp;L</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input

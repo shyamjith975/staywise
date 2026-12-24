@@ -211,7 +211,7 @@ export const DEMO_CREDENTIALS: Record<UserRole, DemoCredential> = {
     name: 'Chief Admin',
     avatar: '🛡️',
     title: 'Platform Governance & Risk',
-    description: 'Statutory Double-Entry Ledger Surveillance'
+    description: 'Platform Payment & Compliance Surveillance'
   },
   estate_manager: {
     id: 'user-estate-manoj',
@@ -403,8 +403,8 @@ interface AppStateContextType {
   createMaintenanceTicket: (ticket: Partial<MaintenanceTicket>) => void;
   advanceLeadStage: (leadId: string, nextStage: Lead['stage']) => void;
   executeInsightAction: (insight: AIInsight) => void;
-  addElectricityBill: (bill: ElectricityBill) => void;
-  updateElectricityBill: (id: string, updates: Partial<ElectricityBill>) => void;
+  addElectricityBill: (bill: ElectricityBill) => Promise<{ success: boolean; error?: string; message?: string; sharedCount?: number; sharedTenantNames?: string[]; data?: ElectricityBill }>;
+  updateElectricityBill: (id: string, updates: Partial<ElectricityBill>) => Promise<void>;
   markAllNotificationsRead: () => void;
   addNotification: (title: string, message: string, type: NotificationItem['type']) => void;
   updatePGBedStatus: (bedId: string, newStatus: PGBedStatus) => void;
@@ -2060,23 +2060,62 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const addElectricityBill = async (bill: ElectricityBill) => {
-    setElectricityBills(prev => [bill, ...prev]);
-    addNotification('Electricity Bill Uploaded', `Uploaded bill of ₹${bill.totalAmount.toLocaleString('en-IN')} for ${bill.tenantName} (Unit ${bill.unitNumber}). Attached: ${bill.attachmentName || 'Bill Document'}`, 'RENT');
-
+  const addElectricityBill = async (bill: ElectricityBill): Promise<{ success: boolean; error?: string; message?: string; sharedCount?: number; sharedTenantNames?: string[]; data?: ElectricityBill }> => {
     try {
-      await fetch('/api/bills', {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/bills', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify(bill)
       });
-    } catch (err) {
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        const msg = json.error || 'Failed to save electricity bill to database.';
+        addNotification('Bill Upload Failed', msg, 'SYSTEM');
+        return { success: false, error: msg };
+      }
+      const savedBill: ElectricityBill = json.data || bill;
+      setElectricityBills(prev => [savedBill, ...prev.filter(b => b.id !== savedBill.id)]);
+      broadcastSync('ELECTRICITY_BILL_CREATED', savedBill);
+      addNotification(
+        'Electricity Bill Uploaded',
+        json.message || `Uploaded bill of ₹${savedBill.totalAmount.toLocaleString('en-IN')} for ${savedBill.tenantName} (Unit ${savedBill.unitNumber}).`,
+        'RENT'
+      );
+      return {
+        success: true,
+        message: json.message,
+        sharedCount: json.sharedCount,
+        sharedTenantNames: json.sharedTenantNames,
+        data: savedBill
+      };
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while uploading electricity bill.';
       console.error('[API /api/bills] Create failed:', err);
+      addNotification('Bill Upload Failed', msg, 'SYSTEM');
+      return { success: false, error: msg };
     }
   };
 
-  const updateElectricityBill = (id: string, updates: Partial<ElectricityBill>) => {
+  const updateElectricityBill = async (id: string, updates: Partial<ElectricityBill>) => {
     setElectricityBills(prev => prev.map(b => b.id === id ? { ...b, ...updates } : b));
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      await fetch('/api/bills', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({ id, ...updates })
+      });
+      broadcastSync('ELECTRICITY_BILL_UPDATED', { id, ...updates });
+    } catch (err) {
+      console.error('[API /api/bills] Update failed:', err);
+    }
   };
 
   const updatePGBedStatus = async (bedId: string, newStatus: PGBedStatus) => {
@@ -2095,35 +2134,66 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addCommercialVisitor = async (visitor: Omit<CommercialVisitor, 'id' | 'passCode' | 'status'>) => {
-    const newVis: CommercialVisitor = {
-      ...visitor,
-      id: `vis-${Date.now()}`,
-      passCode: `PASS-${Math.floor(1000 + Math.random() * 9000)}`,
-      status: 'Checked In',
-      checkInTime: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
-    };
-    setCommercialVisitors(prev => [newVis, ...prev]);
-    addNotification('Visitor Pass Generated', `QR Gate pass issued for ${visitor.visitorName} (${visitor.hostCompany})`, 'SYSTEM');
-
     try {
-      await fetch('/api/commercial/visitors', {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/commercial/visitors', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify(visitor)
       });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.data) {
+        setCommercialVisitors(prev => [json.data, ...prev]);
+        addNotification('Visitor Pass Generated', `QR Gate pass issued for ${visitor.visitorName} (${visitor.hostCompany}).`, 'SYSTEM');
+      } else {
+        addNotification('Visitor Pass Failed', json.error || 'Could not create visitor pass.', 'SYSTEM');
+      }
     } catch (err) {
       console.error('[API /api/commercial/visitors] Create failed:', err);
     }
   };
 
-  const checkoutCommercialVisitor = (id: string) => {
-    setCommercialVisitors(prev => prev.map(v => v.id === id ? { ...v, status: 'Checked Out', checkOutTime: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) } : v));
-    addNotification('Visitor Checked Out', 'Visitor pass has been marked as checked out.', 'SYSTEM');
+  const checkoutCommercialVisitor = async (id: string) => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/commercial/visitors', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
+        body: JSON.stringify({ id })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setCommercialVisitors(prev => prev.map(v => v.id === id ? (json.data || { ...v, status: 'Checked Out' }) : v));
+        addNotification('Visitor Checked Out', 'Visitor pass marked as checked out in database.', 'SYSTEM');
+      }
+    } catch (err) {
+      console.error('[API /api/commercial/visitors] Checkout failed:', err);
+    }
   };
 
-  const deleteCommercialVisitor = (id: string) => {
-    setCommercialVisitors(prev => prev.filter(v => v.id !== id));
-    addNotification('Visitor Pass Removed', 'Visitor record deleted.', 'SYSTEM');
+  const deleteCommercialVisitor = async (id: string) => {
+    try {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch(`/api/commercial/visitors?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        }
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setCommercialVisitors(prev => prev.filter(v => v.id !== id));
+        addNotification('Visitor Pass Removed', 'Visitor record deleted from database.', 'SYSTEM');
+      }
+    } catch (err) {
+      console.error('[API /api/commercial/visitors] Delete failed:', err);
+    }
   };
 
   const addCamExpense = (expenseData: Omit<CAMExpenseItem, 'id'>) => {

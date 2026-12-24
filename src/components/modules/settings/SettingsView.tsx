@@ -1434,7 +1434,7 @@ This is a computer-generated tax invoice verified by digital certificate.
                 role: 'Chartered Accountant',
                 email: 'rajesh.k@cacafe.in',
                 phone: '+91 98410 44219',
-                permissions: ['Double-Entry Ledger', 'Section 24 Tax P&L', 'Invoices & TDS'],
+                permissions: ['Payment Reports', 'Section 24 Tax P&L', 'Invoices & TDS'],
                 status: 'ACTIVE' as const,
                 canWithdrawFunds: false
               },
@@ -1978,7 +1978,7 @@ This is a computer-generated tax invoice verified by digital certificate.
                     onChange={e => setDelegateForm({ ...delegateForm, allowLedger: e.target.checked })}
                     className="rounded text-[#06110c]"
                   />
-                  <span>View Double-Entry Ledger &amp; Tax P&amp;L</span>
+                  <span>View Payment Reports &amp; Tax P&amp;L</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input

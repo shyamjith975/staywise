@@ -40,9 +40,18 @@ export default function ViewElectricityBillDocumentModal({
 
   const handleDownloadPDF = () => {
     const filename = bill.attachmentName || `Electricity_Bill_Unit_${bill.unitNumber}.pdf`;
-    const docText = `========================================================================
-STAYWISE UTILITY CLEARING HOUSE - ELECTRICITY SUB-METER STATEMENT
-========================================================================
+    // Download the actual uploaded PDF/image file when available
+    if (bill.billDocumentUrl && bill.billDocumentUrl.startsWith('data:')) {
+      const a = document.createElement('a');
+      a.href = bill.billDocumentUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+
+    const docText = `STAYWISE ELECTRICITY SUB-METER STATEMENT
 Bill Reference: ${bill.id}
 Unit Number: Unit ${bill.unitNumber} (${bill.propertyName})
 Discom: ${bill.discom}
@@ -51,26 +60,17 @@ Billing Cycle: ${bill.billingMonth}
 Due Date: ${bill.dueDate}
 Status: ${bill.status}
 
-METER READINGS:
 Previous Reading: ${bill.previousReading} kWh
 Current Reading: ${bill.currentReading} kWh
 Net Units Consumed: ${bill.unitsConsumed} kWh
 Tariff Rate: INR ${bill.ratePerUnit} / kWh
-
-CHARGE BREAKDOWN:
-Energy Consumption Charges: INR ${(bill.unitsConsumed * bill.ratePerUnit).toLocaleString('en-IN')}
-Fixed Grid Charges: INR ${bill.fixedCharges.toLocaleString('en-IN')}
-------------------------------------------------------------------------
-TOTAL AMOUNT PAYABLE: INR ${bill.totalAmount.toLocaleString('en-IN')}
-------------------------------------------------------------------------
-Payment Gateway: UPI Instant Escrow Rail (Discom Direct Settlement)
-Verified by Staywise Smart Meter Gateway (BESCOM / KSEB / MSEDCL)
-========================================================================`;
-    const blob = new Blob([docText], { type: 'application/pdf' });
+Fixed Charges: INR ${bill.fixedCharges.toLocaleString('en-IN')}
+TOTAL AMOUNT PAYABLE: INR ${bill.totalAmount.toLocaleString('en-IN')}`;
+    const blob = new Blob([docText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+    a.download = filename.replace(/\.pdf$/i, '') + '_statement.txt';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -91,7 +91,7 @@ Verified by Staywise Smart Meter Gateway (BESCOM / KSEB / MSEDCL)
               <span>Official Discom Sub-meter Verified</span>
             </span>
             <span className="text-xs text-[#666666]">
-              {bill.attachmentName || 'BESCOM_Official_Bill.pdf'}
+              {bill.attachmentName || `Unit_${bill.unitNumber}_Statement`}
             </span>
           </div>
 
@@ -243,6 +243,28 @@ Verified by Staywise Smart Meter Gateway (BESCOM / KSEB / MSEDCL)
                 <span className="font-bold">Landlord / Manager Note: </span>
                 <span>{bill.notes}</span>
               </div>
+            </div>
+          )}
+
+          {/* Real uploaded document preview when available */}
+          {bill.billDocumentUrl && bill.billDocumentUrl.startsWith('data:') && (
+            <div className="space-y-2 pt-2 border-t border-[#E0E0E0]">
+              <div className="text-xs font-extrabold text-[#171717]">
+                Attached Official Document ({bill.attachmentName || 'Uploaded Bill'})
+              </div>
+              {bill.billDocumentUrl.startsWith('data:image/') ? (
+                <img
+                  src={bill.billDocumentUrl}
+                  alt={bill.attachmentName || 'Electricity bill'}
+                  className="w-full max-h-96 object-contain rounded-xl border border-[#D2DDD7] bg-white"
+                />
+              ) : (
+                <iframe
+                  src={bill.billDocumentUrl}
+                  title={bill.attachmentName || 'Electricity bill PDF'}
+                  className="w-full h-96 rounded-xl border border-[#D2DDD7] bg-white"
+                />
+              )}
             </div>
           )}
 

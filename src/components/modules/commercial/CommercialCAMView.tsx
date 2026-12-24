@@ -48,7 +48,7 @@ export default function CommercialCAMView() {
     setIsEditPropertyModalOpen
   } = useAppState();
 
-  const [activeTab, setActiveTab] = useState<'UNITS' | 'CAM_POOL' | 'FITOUT' | 'VISITORS' | 'PARKING'>('UNITS');
+  const [activeTab, setActiveTab] = useState<'UNITS' | 'CAM_POOL' | 'VISITORS' | 'PARKING'>('UNITS');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUnit, setSelectedUnit] = useState<CommercialUnit | null>(null);
 
@@ -228,7 +228,7 @@ export default function CommercialCAMView() {
             <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
               Commercial & CAM OS
             </span>
-            <span className="text-xs text-slate-500 font-medium">B2B Leases • Common Area Maintenance • Fit-out Tracker</span>
+            <span className="text-xs text-slate-500 font-medium">B2B Leases • Common Area Maintenance</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-[#171717]">
             Commercial Asset & CAM Command Center
@@ -265,17 +265,6 @@ export default function CommercialCAMView() {
           >
             <Layers className="h-3.5 w-3.5" />
             <span>CAM Management</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('FITOUT')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
-              activeTab === 'FITOUT'
-                ? 'bg-[#171717] text-white shadow-sm'
-                : 'text-[#666666] hover:text-[#171717]'
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            <span>Fit-Out Tracker</span>
           </button>
           <button
             onClick={() => setActiveTab('VISITORS')}
@@ -620,70 +609,6 @@ export default function CommercialCAMView() {
                     </button>
                   </div>
                 </form>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: FIT-OUT MANAGEMENT (Section 16) */}
-      {activeTab === 'FITOUT' && (
-        <div className="bg-white p-5 sm:p-6 rounded-3xl border border-[#D2DDD7] space-y-4">
-          <div>
-            <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider bg-amber-50 px-2.5 py-0.5 rounded-full">
-              Fit-Out Milestones
-            </span>
-            <h2 className="text-base font-extrabold text-slate-900 mt-1">Commercial Fit-Out Coordination</h2>
-            <p className="text-xs text-slate-500">
-              Track fit-out milestones from Lease Signing → Electrical & Interior → Internet & Furniture → Business Opens.
-            </p>
-          </div>
-
-          {!isDemoAccount && effectiveCommercialUnits.length === 0 ? (
-            <div className="p-12 text-center border border-dashed border-[#D2DDD7] rounded-2xl">
-              <Wrench className="h-10 w-10 text-[#D2DDD7] mx-auto mb-3 opacity-50" />
-              <h3 className="text-sm font-bold text-[#171717]">No ongoing fit-outs</h3>
-              <p className="text-xs text-[#666666] max-w-sm mx-auto mt-1">
-                Commercial tenant interior architectural approvals and electrical fit-out milestones will track here.
-              </p>
-            </div>
-          ) : (
-            <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/50 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-bold text-amber-900">Suite 301 • NexGen Cloud Solutions</span>
-                  <p className="text-[11px] text-amber-700">60-Day Rent-Free Fit-out Period (Ends 15 Nov 2026)</p>
-                </div>
-                <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-200 text-amber-900">
-                  Electrical & Interiors (Phase 3 of 5)
-                </span>
-              </div>
-
-              {/* Stepper Timeline */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2">
-                <div className="p-2.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 space-y-1">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <div className="text-[10px] font-bold">1. Lease Signed</div>
-                  <div className="text-[9px] text-slate-400">15 Sep 2026</div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 space-y-1">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <div className="text-[10px] font-bold">2. Architectural Layout</div>
-                  <div className="text-[9px] text-slate-400">Approved by Staywise</div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-white border border-amber-300 text-amber-900 space-y-1 shadow-sm">
-                  <Clock className="h-4 w-4 text-amber-600 animate-spin" />
-                  <div className="text-[10px] font-bold">3. Electrical & HVAC</div>
-                  <div className="text-[9px] text-amber-700">In Progress (80%)</div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 space-y-1">
-                  <div className="text-[10px] font-bold">4. Internet & Furnishing</div>
-                  <div className="text-[9px]">Pending Step 3</div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 space-y-1">
-                  <div className="text-[10px] font-bold">5. Business Opens</div>
-                  <div className="text-[9px]">Rent Billing Commences</div>
-                </div>
               </div>
             </div>
           )}

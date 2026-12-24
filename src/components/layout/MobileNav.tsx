@@ -225,8 +225,8 @@ export default function MobileNav() {
                           <CreditCard className="h-4 w-4" />
                         </div>
                         <div>
-                          <div className="text-xs font-bold">Payments &amp; Ledger</div>
-                          <div className={`text-[10px] ${activeView === 'rentflow' ? 'text-slate-300' : 'text-slate-500'}`}>Double-entry statutory audit ledger</div>
+                          <div className="text-xs font-bold">Payments &amp; Billing</div>
+                          <div className={`text-[10px] ${activeView === 'rentflow' ? 'text-slate-300' : 'text-slate-500'}`}>Rent collections, receipts &amp; reminders</div>
                         </div>
                       </div>
                       <ChevronRight className={`h-4 w-4 ${activeView === 'rentflow' ? 'text-white' : 'text-slate-400'}`} />

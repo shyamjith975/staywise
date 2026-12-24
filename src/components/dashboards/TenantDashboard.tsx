@@ -1114,7 +1114,15 @@ export default function TenantDashboard() {
 
   const unitBill = isDemoTenant
     ? electricityBills.find(b => b.unitNumber === '302')
-    : (currentTenant ? electricityBills.find(b => b.propertyId === currentTenant.propertyId && b.unitNumber === currentTenant.unitNumber) : null);
+    : (currentTenant
+        ? electricityBills.find(b =>
+            (b.propertyId === currentTenant.propertyId &&
+              (b.unitNumber || '').trim().toLowerCase() === (currentTenant.unitNumber || '').trim().toLowerCase()) ||
+            (b.roommateGroupId && currentTenant.roommateGroupId && b.roommateGroupId === currentTenant.roommateGroupId) ||
+            (b.tenantId && (b.tenantId === currentTenant.id || (currentTenant.userId && b.tenantId === currentTenant.userId))) ||
+            (Array.isArray(b.sharedWithTenants) && (b.sharedWithTenants.includes(currentTenant.id) || (currentTenant.userId ? b.sharedWithTenants.includes(currentTenant.userId) : false)))
+          )
+        : null);
 
   const renderConnectModal = () => {
     if (!isConnectModalOpen) return null;

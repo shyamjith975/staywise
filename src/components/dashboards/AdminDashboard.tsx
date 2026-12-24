@@ -461,7 +461,7 @@ export default function AdminDashboard() {
           }`}
         >
           <Database className="h-4 w-4" />
-          <span>Statutory Ledger</span>
+          <span>Payment Audit</span>
         </button>
 
         <button
@@ -1372,7 +1372,7 @@ export default function AdminDashboard() {
               <div>
                 <h3 className="text-sm font-extrabold text-[#171717] flex items-center gap-2">
                   <Database className="h-4 w-4 text-[#171717] shrink-0" />
-                  <span>Immutable Financial Ledger (Double-Entry Trace)</span>
+                  <span>Platform Transactions &amp; Payment Audit</span>
                 </h3>
                 <p className="text-[11px] text-[#666666]">Every adjustment and payment has an immutable statutory audit trace.</p>
               </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { 
   Receipt, 
@@ -33,6 +33,7 @@ export default function RentFlowOverview() {
   const { 
     invoices, 
     properties,
+    tenants,
     ledger, 
     activeRole, 
     currentUser,
@@ -50,6 +51,137 @@ export default function RentFlowOverview() {
 
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LEDGER' | 'ELECTRICITY' | 'SCHEDULE' | 'ECONOMICS'>('OVERVIEW');
   const [filter, setFilter] = useState<'ALL' | 'PAID' | 'PENDING' | 'OVERDUE'>('ALL');
+
+  // Automated Rent Reminders state (SQLite-backed via /api/reminders)
+  interface ReminderRule {
+    id: string;
+    phase: 'PRE_DUE' | 'OVERDUE';
+    offsetDays: number;
+    label: string;
+    enabled: boolean;
+    channels: { whatsapp: boolean; sms: boolean; email: boolean; inApp: boolean };
+    template: string;
+  }
+  interface ReminderLog {
+    id: string;
+    sentAt: string;
+    invoiceId: string;
+    ruleId: string;
+    ruleLabel: string;
+    tenantName: string;
+    tenantPhone?: string;
+    propertyName: string;
+    unitNumber: string;
+    amount: number;
+    dueDate: string;
+    channels: string[];
+    messageId?: string;
+    whatsappUrl?: string;
+  }
+  const [reminderRules, setReminderRules] = useState<ReminderRule[]>([]);
+  const [reminderHistory, setReminderHistory] = useState<ReminderLog[]>([]);
+  const [eligibleInvoices, setEligibleInvoices] = useState<Array<{
+    id: string; tenantName: string; propertyName: string; unitNumber: string; totalAmount: number; dueDate: string; status: string;
+  }>>([]);
+  const [isLoadingReminders, setIsLoadingReminders] = useState(false);
+  const [isSavingReminders, setIsSavingReminders] = useState(false);
+  const [isSendingReminders, setIsSendingReminders] = useState(false);
+  const [reminderFeedback, setReminderFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const getReminderToken = () => {
+    if (typeof window === 'undefined') return null;
+    return sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token');
+  };
+
+  const loadReminderState = useCallback(async () => {
+    if (activeRole === 'tenant') return;
+    setIsLoadingReminders(true);
+    try {
+      const token = getReminderToken();
+      const res = await fetch('/api/reminders', {
+        headers: token ? { 'Authorization': `Bearer ${token}` } : undefined,
+        cache: 'no-store'
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setReminderRules(Array.isArray(json.rules) ? json.rules : []);
+        setReminderHistory(Array.isArray(json.history) ? json.history : []);
+        setEligibleInvoices(Array.isArray(json.eligibleInvoices) ? json.eligibleInvoices : []);
+      }
+    } catch (err) {
+      console.error('Failed to load reminders:', err);
+    } finally {
+      setIsLoadingReminders(false);
+    }
+  }, [activeRole]);
+
+  useEffect(() => {
+    if (activeTab === 'SCHEDULE' && activeRole !== 'tenant') {
+      void loadReminderState();
+    }
+  }, [activeTab, activeRole, loadReminderState]);
+
+  const persistReminderRules = async (nextRules: ReminderRule[]) => {
+    setReminderRules(nextRules);
+    setIsSavingReminders(true);
+    setReminderFeedback(null);
+    try {
+      const token = getReminderToken();
+      const res = await fetch('/api/reminders', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ rules: nextRules })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setReminderFeedback({ type: 'error', text: json.error || 'Failed to save reminder schedule.' });
+      } else {
+        setReminderFeedback({ type: 'success', text: 'Reminder schedule saved to database.' });
+      }
+    } catch {
+      setReminderFeedback({ type: 'error', text: 'Network error while saving reminder schedule.' });
+    } finally {
+      setIsSavingReminders(false);
+    }
+  };
+
+  const handleDispatchReminders = async (invoiceId?: string) => {
+    setIsSendingReminders(true);
+    setReminderFeedback(null);
+    try {
+      const token = getReminderToken();
+      const res = await fetch('/api/reminders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify(invoiceId ? { invoiceId } : { action: 'RUN_SCHEDULE' })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setReminderFeedback({ type: 'error', text: json.error || 'Failed to send reminders.' });
+      } else {
+        if (Array.isArray(json.history)) setReminderHistory(json.history);
+        const count = Number(json.dispatchedCount || 0);
+        setReminderFeedback({ type: 'success', text: json.message || `Sent ${count} reminder(s).` });
+        if (count > 0) {
+          addNotification(
+            'Rent Reminders Sent',
+            `Dispatched ${count} rent reminder message${count === 1 ? '' : 's'} to tenant portal chats & notifications.`,
+            'RENT'
+          );
+        }
+      }
+    } catch {
+      setReminderFeedback({ type: 'error', text: 'Network error while dispatching reminders.' });
+    } finally {
+      setIsSendingReminders(false);
+    }
+  };
 
   // Electricity & Document Viewer State
   const [selectedBillForDocView, setSelectedBillForDocView] = useState<ElectricityBill | null>(null);
@@ -302,8 +434,16 @@ export default function RentFlowOverview() {
     ? (isDemoTenant
         ? electricityBills.filter(b => b.unitNumber === '302')
         : electricityBills.filter(b => {
-            const tenantUnits = scopedInvoices.map(i => i.unitNumber);
-            return (b as any).tenantId === currentUser?.id || (b.tenantName && currentUser?.name && b.tenantName.toLowerCase().includes(currentUser.name.toLowerCase())) || tenantUnits.includes(b.unitNumber);
+            const myTenancies = tenants.filter(t =>
+              t.userId === currentUser?.id ||
+              (currentUser?.email && t.email.toLowerCase() === currentUser.email.toLowerCase())
+            );
+            return myTenancies.some(ut =>
+              (b.propertyId === ut.propertyId && (b.unitNumber || '').trim().toLowerCase() === (ut.unitNumber || '').trim().toLowerCase()) ||
+              (b.roommateGroupId && ut.roommateGroupId && b.roommateGroupId === ut.roommateGroupId) ||
+              (b.tenantId && (b.tenantId === ut.id || b.tenantId === ut.userId)) ||
+              (Array.isArray(b.sharedWithTenants) && (b.sharedWithTenants.includes(ut.id) || (ut.userId ? b.sharedWithTenants.includes(ut.userId) : false)))
+            );
           }))
     : (isDemoAccount
         ? electricityBills
@@ -365,14 +505,16 @@ export default function RentFlowOverview() {
             >
               {activeRole === 'tenant' ? 'My Receipts' : 'Collections'}
             </button>
-            <button
-              onClick={() => setActiveTab('LEDGER')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition ${
-                activeTab === 'LEDGER' ? 'bg-[#171717] text-white' : 'text-[#666666] hover:text-[#171717]'
-              }`}
-            >
-              {activeRole === 'tenant' ? 'My Statement' : 'Double-Entry Ledger'}
-            </button>
+            {activeRole === 'tenant' && (
+              <button
+                onClick={() => setActiveTab('LEDGER')}
+                className={`px-3.5 py-1.5 rounded-xl font-bold transition ${
+                  activeTab === 'LEDGER' ? 'bg-[#171717] text-white' : 'text-[#666666] hover:text-[#171717]'
+                }`}
+              >
+                My Statement
+              </button>
+            )}
             <button
               onClick={() => setActiveTab('ELECTRICITY')}
               className={`px-3.5 py-1.5 rounded-xl font-bold transition ${
@@ -669,19 +811,17 @@ export default function RentFlowOverview() {
         );
       })()}
 
-      {/* TAB 2: Immutable Double-Entry Ledger */}
-      {activeTab === 'LEDGER' && (
+      {/* TAB 2: Tenant Personal Payment Statement (removed Statutory Double-Entry Ledger for Owners/Admins) */}
+      {activeTab === 'LEDGER' && activeRole === 'tenant' && (
         <div className="organic-card p-6 space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-extrabold text-[#171717] flex items-center gap-2">
                 <Database className="h-4 w-4 text-[#171717]" />
-                <span>{activeRole === 'tenant' ? 'My Statement & Transaction Ledger' : 'Statutory Double-Entry Ledger'}</span>
+                <span>My Payment Statement</span>
               </h3>
               <p className="text-[11px] text-[#666666]">
-                {activeRole === 'tenant' 
-                  ? (isDemoTenant ? 'All rent transfers, security deposit receipts, and utility payments for Unit 302' : 'All your personal rent transfers, security deposit receipts, and utility payments')
-                  : 'Balance is never the single source of truth. Every transaction logs an immutable debit/credit trail.'}
+                {isDemoTenant ? 'All rent transfers, security deposit receipts, and utility payments for Unit 302' : 'All your personal rent transfers, security deposit receipts, and utility payments'}
               </p>
             </div>
             <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
@@ -743,62 +883,195 @@ export default function RentFlowOverview() {
         </div>
       )}
 
-      {/* TAB 3: Automated Reminders Schedule (Owner Only) */}
+      {/* TAB 3: Automated Reminders Schedule (SQLite-backed & live message/notification dispatch) */}
       {activeTab === 'SCHEDULE' && activeRole !== 'tenant' && (
-        <div className="organic-card p-6 space-y-4">
-          <div>
-            <h3 className="text-sm font-extrabold text-[#171717]">Automated Rent Reminders Schedule</h3>
-            <p className="text-[11px] text-[#666666]">
-              Configurable schedule across WhatsApp, SMS, Email, and Push Notifications
-            </p>
+        <div className="organic-card p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-[#171717]">Automated Rent Reminders Schedule</h3>
+              <p className="text-[11px] text-[#666666]">
+                Toggle reminder rules, choose channels, and send live notifications &amp; tenant chat messages for pending/overdue rent.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={isSendingReminders || isLoadingReminders}
+              onClick={() => void handleDispatchReminders()}
+              className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition self-start sm:self-auto cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>
+                {isSendingReminders
+                  ? 'Sending Reminders...'
+                  : `Send Reminders Now (${eligibleInvoices.length} Pending)`}
+              </span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-3">
-              <span className="font-extrabold text-[#171717] flex items-center gap-2">
-                <Clock className="h-4 w-4 text-[#171717]" />
-                <span>Pre-Due Date Reminders</span>
-              </span>
-              <div className="space-y-2 text-[#171717]">
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7]">
-                  <span>7 days before due date</span>
-                  <span className="text-emerald-700 font-bold">Active (WhatsApp + Email)</span>
-                </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7]">
-                  <span>3 days before due date</span>
-                  <span className="text-emerald-700 font-bold">Active (WhatsApp + SMS)</span>
-                </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7]">
-                  <span>1 day before due date</span>
-                  <span className="text-emerald-700 font-bold">Active (Push + WhatsApp)</span>
-                </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7] font-bold">
-                  <span>Due Date Morning (09:00 AM)</span>
-                  <span className="text-[#171717]">Active (Instant UPI QR)</span>
-                </div>
-              </div>
+          {reminderFeedback && (
+            <div className={`p-3 rounded-xl text-xs font-semibold border ${
+              reminderFeedback.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-rose-50 text-rose-700 border-rose-200'
+            }`}>
+              {reminderFeedback.text}
             </div>
+          )}
 
-            <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-3">
-              <span className="font-extrabold text-[#171717] flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-rose-600" />
-                <span>Overdue Escalation Workflow</span>
-              </span>
-              <div className="space-y-2 text-[#171717]">
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7]">
-                  <span>1 day overdue</span>
-                  <span className="text-amber-700 font-bold">Polite WhatsApp Alert</span>
+          {isLoadingReminders ? (
+            <div className="py-8 text-center text-xs text-[#666666]">Loading reminder schedule from database...</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              {(['PRE_DUE', 'OVERDUE'] as const).map(phase => (
+                <div key={phase} className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] space-y-3">
+                  <span className="font-extrabold text-[#171717] flex items-center gap-2">
+                    {phase === 'PRE_DUE' ? (
+                      <Clock className="h-4 w-4 text-[#171717]" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 text-rose-600" />
+                    )}
+                    <span>{phase === 'PRE_DUE' ? 'Pre-Due Date Reminders' : 'Overdue Escalation Workflow'}</span>
+                  </span>
+
+                  <div className="space-y-2.5 text-[#171717]">
+                    {reminderRules.filter(r => r.phase === phase).map(rule => (
+                      <div key={rule.id} className="p-3 rounded-xl bg-white border border-[#D2DDD7] space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#171717]">{rule.label}</span>
+                          <button
+                            type="button"
+                            disabled={isSavingReminders}
+                            onClick={() => {
+                              const next = reminderRules.map(r => r.id === rule.id ? { ...r, enabled: !r.enabled } : r);
+                              void persistReminderRules(next);
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                              rule.enabled
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}
+                          >
+                            {rule.enabled ? 'Active' : 'Paused'}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {([
+                            ['whatsapp', 'WhatsApp'],
+                            ['sms', 'SMS'],
+                            ['email', 'Email'],
+                            ['inApp', 'In-App Chat']
+                          ] as const).map(([key, label]) => {
+                            const active = Boolean(rule.channels[key]);
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                disabled={isSavingReminders}
+                                onClick={() => {
+                                  const next = reminderRules.map(r =>
+                                    r.id === rule.id
+                                      ? { ...r, channels: { ...r.channels, [key]: !r.channels[key] } }
+                                      : r
+                                  );
+                                  void persistReminderRules(next);
+                                }}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-[#06110c] text-white border-[#06110c]'
+                                    : 'bg-[#F7F8F6] text-[#546E7A] border-[#D2DDD7]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7]">
-                  <span>3 days overdue</span>
-                  <span className="text-amber-700 font-bold">SMS + Manager Notification</span>
-                </div>
-                <div className="flex justify-between p-2.5 rounded-xl bg-white border border-[#D2DDD7]">
-                  <span>7 days overdue</span>
-                  <span className="text-rose-700 font-bold">Formal Overdue Escalation Notice</span>
-                </div>
-              </div>
+              ))}
             </div>
+          )}
+
+          {/* Eligible Pending / Overdue Invoices for Manual Per-Tenant Reminder */}
+          <div className="pt-3 border-t border-[#D2DDD7] space-y-2.5">
+            <h4 className="text-xs font-extrabold text-[#171717]">
+              Pending &amp; Overdue Rent Invoices ({eligibleInvoices.length})
+            </h4>
+            {eligibleInvoices.length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#F7F8F6] border border-dashed border-[#D2DDD7] text-xs text-[#666666]">
+                All current rent invoices are settled — no reminders needed right now.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {eligibleInvoices.map(inv => (
+                  <div key={inv.id} className="p-3 rounded-xl bg-white border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-[#171717]">{inv.tenantName}</span>
+                      <span className="text-[#666666]"> • {inv.propertyName} (Unit {inv.unitNumber})</span>
+                      <div className="text-[11px] text-[#546E7A]">
+                        ₹{inv.totalAmount.toLocaleString('en-IN')} • Due {inv.dueDate} •{' '}
+                        <span className={inv.status === 'Overdue' ? 'text-rose-700 font-bold' : 'text-amber-700 font-bold'}>
+                          {inv.status}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSendingReminders}
+                      onClick={() => void handleDispatchReminders(inv.id)}
+                      className="px-3 py-1.5 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold flex items-center gap-1 self-start sm:self-auto cursor-pointer"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>Remind Now</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Sent Reminders Log (Persisted in SQLite) */}
+          <div className="pt-3 border-t border-[#D2DDD7] space-y-2.5">
+            <h4 className="text-xs font-extrabold text-[#171717]">
+              Recent Sent Reminders Log ({reminderHistory.length})
+            </h4>
+            {reminderHistory.length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#F7F8F6] border border-dashed border-[#D2DDD7] text-xs text-[#666666]">
+                No reminders sent yet. Click &ldquo;Send Reminders Now&rdquo; to dispatch real notifications &amp; tenant chat messages.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {reminderHistory.map(log => (
+                  <div key={log.id} className="p-3 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-bold text-[#171717]">
+                        {log.tenantName} <span className="font-normal text-[#666666]">• {log.propertyName} (Unit {log.unitNumber})</span>
+                      </div>
+                      <div className="text-[11px] text-[#546E7A]">
+                        {log.ruleLabel} • ₹{log.amount.toLocaleString('en-IN')} • Via {log.channels.join(', ')}
+                      </div>
+                      <div className="text-[10px] text-[#666666]">
+                        Sent {new Date(log.sentAt).toLocaleString('en-IN')} {log.messageId ? '• Delivered to Tenant Chat' : ''}
+                      </div>
+                    </div>
+                    {log.whatsappUrl && (
+                      <a
+                        href={log.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold self-start sm:self-auto shrink-0"
+                      >
+                        Open WhatsApp
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

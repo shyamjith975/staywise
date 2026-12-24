@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
         roleLabel: 'Super Admin',
         avatar: '🛡️',
         title: 'Platform Governance & Risk',
-        desc: 'Statutory Double-Entry Ledger Surveillance'
+        desc: 'Platform Payment & Compliance Surveillance'
       }
     };
 
