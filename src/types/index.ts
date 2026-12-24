@@ -637,20 +637,26 @@ export interface DepositSettlementDispute {
   unitOrBed: string;
   tenantName: string;
   depositPaid: number;
-  deductions: { id: string; item: string; amount: number; evidenceUrl?: string; timestamp: string }[];
+  deductions: { id?: string; item?: string; reason?: string; category?: string; amount: number; evidenceUrl?: string; timestamp?: string }[];
   proposedRefund: number;
   disputedAmount: number;
   tenantNotes: string;
-  status: 'Pending Review' | 'Disputed' | 'Agreed' | 'Refund Processed';
+  status: 'Pending Review' | 'Disputed' | 'Agreed' | 'Refund Processed' | 'SETTLED_REFUNDED';
+  createdAt?: string;
 }
 
 export interface TenantReferralItem {
   id: string;
+  referrerUserId?: string;
+  referrerName?: string;
+  referrerRole?: string;
   referralCode: string;
   referredName: string;
+  referredEmail?: string;
+  referredPhone?: string;
   propertyType: string;
   rewardAmount: number;
-  status: 'Pending' | 'Converted' | 'Redeemed';
+  status: 'Pending' | 'Converted' | 'Redeemed' | 'PAID' | 'PENDING_MOVE_IN' | 'Rejected';
   date: string;
 }
 

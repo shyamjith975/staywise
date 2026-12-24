@@ -5,6 +5,7 @@ import { useAppState } from '../../../context/AppStateContext';
 import { isCommercialPropertyType } from '../../../lib/occupancy/calculator';
 import { PropertyExpense } from '../../../types';
 import PropertyExpensesPanel from './PropertyExpensesPanel';
+import DepositSettlementsPanel from '../deposits/DepositSettlementsPanel';
 import { 
   BarChart2, 
   TrendingUp, 
@@ -459,61 +460,65 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
 
   return (
     <div className="space-y-6 pb-12 font-sans text-[#171717]">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[#D2DDD7]">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#171717]">
-              Income, Expenses &amp; Returns
-            </h1>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] font-bold border border-[#D2DDD7]">
-              {hasProperties ? 'Accountant Ready' : 'No Properties Yet'}
-            </span>
+      {/* Header & Responsive Toolbar */}
+      <div className="bg-white rounded-3xl border border-[#D2DDD7] p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#171717]">
+                Income, Expenses &amp; Returns
+              </h1>
+              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] font-bold border border-[#D2DDD7] whitespace-nowrap shrink-0">
+                {hasProperties ? 'Accountant Ready' : 'No Properties Yet'}
+              </span>
+            </div>
+            <p className="text-xs text-[#546E7A] mt-1">
+              Track property income, actual upkeep costs, deposit settlements, and yearly tax summary
+            </p>
           </div>
-          <p className="text-xs text-[#546E7A] mt-0.5">
-            Track what each property earns, estimated upkeep costs, yearly profit, and rental tax summary
-          </p>
-        </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {/* Timeframe selector */}
-          <div className="flex items-center p-1 bg-white rounded-2xl border border-[#D2DDD7] text-xs">
-            {(['FY26-27', '12M', 'Q2', 'MTD'] as const).map(t => (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+            {/* Timeframe selector */}
+            <div className="inline-flex items-center p-1 bg-[#F7F8F6] rounded-2xl border border-[#D2DDD7] text-xs w-full sm:w-auto">
+              {(['FY26-27', '12M', 'Q2', 'MTD'] as const).map(t => (
+                <button
+                  key={t}
+                  onClick={() => setTimeframe(t)}
+                  className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl font-bold transition whitespace-nowrap cursor-pointer ${
+                    timeframe === t ? 'bg-[#06110c] text-white shadow-xs' : 'text-[#546E7A] hover:text-[#171717]'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-3 sm:flex items-center gap-2">
               <button
-                key={t}
-                onClick={() => setTimeframe(t)}
-                className={`px-3 py-1.5 rounded-xl font-bold transition ${
-                  timeframe === t ? 'bg-[#06110c] text-white shadow-xs' : 'text-[#546E7A] hover:text-[#171717]'
-                }`}
+                type="button"
+                onClick={() => setOpenExpenseModalTrigger(v => v + 1)}
+                className="px-3 py-2 rounded-2xl bg-[#E8F0EC] hover:bg-[#DCE8E1] border border-[#D2DDD7] text-[#06110c] text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
               >
-                {t}
+                <span>+ Expense</span>
               </button>
-            ))}
+
+              <button
+                onClick={handleExportPL}
+                className="px-3 py-2 rounded-2xl bg-white hover:bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <FileText className="h-3.5 w-3.5 text-[#06110c] shrink-0" />
+                <span>Tax Report</span>
+              </button>
+
+              <button
+                onClick={handleDownloadAudit}
+                className="px-3.5 py-2 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-[#a31c1b] shrink-0" />
+                <span>Audit Report</span>
+              </button>
+            </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setOpenExpenseModalTrigger(v => v + 1)}
-            className="px-3.5 py-2 rounded-2xl bg-[#E8F0EC] hover:bg-[#DCE8E1] border border-[#D2DDD7] text-[#06110c] text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
-          >
-            <span>+ Add Expense</span>
-          </button>
-
-          <button
-            onClick={handleExportPL}
-            className="px-3.5 py-2 rounded-2xl bg-white hover:bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
-          >
-            <FileText className="h-4 w-4 text-[#06110c]" />
-            <span>Download Tax Report</span>
-          </button>
-
-          <button
-            onClick={handleDownloadAudit}
-            className="px-4 py-2 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="h-4 w-4 text-[#a31c1b]" />
-            <span>Download Audit Report</span>
-          </button>
         </div>
       </div>
 
@@ -891,6 +896,12 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
         title="Actual Building, PG, Room & Owner Maintenance Expenses"
         subtitle="Add real expenses incurred by Owner or Manager — automatically synced to database and profit totals above"
         externalOpenTrigger={openExpenseModalTrigger}
+      />
+
+      {/* Row 5: Deposit Settlements & Itemized Deductions (Moved from MoveFlow) */}
+      <DepositSettlementsPanel
+        title="Escrow Deposit Settlements & Deductions"
+        subtitle="Track security deposits collected, held, refunded, and itemized painting/cleaning/repair deductions — synced with tenants & admin."
       />
     </div>
   );

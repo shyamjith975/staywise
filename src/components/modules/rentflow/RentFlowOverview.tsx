@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { ElectricityBill } from '../../../types';
 import ViewElectricityBillDocumentModal from './ViewElectricityBillDocumentModal';
+import DepositSettlementsPanel from '../deposits/DepositSettlementsPanel';
 
 export default function RentFlowOverview() {
   const { 
@@ -1405,6 +1406,12 @@ export default function RentFlowOverview() {
       {/* TAB 5: Deposit Assist & Payment Unit Economics */}
       {activeTab === 'ECONOMICS' && (
         <div className="space-y-6">
+          {/* Detailed Deposit Collected / Held / Refunded / Deductions (Painting, Cleaning, Maintenance, Dues) */}
+          <DepositSettlementsPanel
+            title="Deposit Collected, Refunded & Itemized Deductions"
+            subtitle="Complete SQLite-backed breakdown of deposits collected, held, refunded, and deductions for painting, cleaning, maintenance & dues."
+          />
+
           {/* Section Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>

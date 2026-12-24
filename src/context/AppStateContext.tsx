@@ -2266,37 +2266,54 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const resolveDepositDispute = async (disputeId: string, status: DepositSettlementDispute['status']) => {
-    setDepositDisputes(prev => prev.map(d => d.id === disputeId ? { ...d, status } : d));
-    addNotification('Deposit Settlement Updated', `Dispute ${disputeId} status transitioned to: ${status}`, 'RENT');
-
     try {
-      await fetch('/api/disputes', {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/disputes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({ id: disputeId, updates: { status } })
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        addNotification('Settlement Update Failed', json.error || 'Could not update deposit settlement.', 'SYSTEM');
+        return;
+      }
+      setDepositDisputes(prev => prev.map(d => d.id === disputeId ? (json.data || { ...d, status }) : d));
+      broadcastSync('DISPUTE_UPDATED', { disputeId, status });
+      addNotification('Deposit Settlement Updated', `Settlement ${disputeId} marked as ${status}.`, 'RENT');
     } catch (err) {
       console.error('[API /api/disputes] Update failed:', err);
     }
   };
 
   const addReferral = async (referral: Omit<TenantReferralItem, 'id' | 'date'>) => {
-    const newRef: TenantReferralItem = {
-      ...referral,
-      id: `ref-${Date.now()}`,
-      date: 'Today'
-    };
-    setReferrals(prev => [newRef, ...prev]);
-    addNotification('Referral Logged', `Referral registered for ${referral.referredName}. Reward balance credited!`, 'SYSTEM');
-
     try {
-      await fetch('/api/referrals', {
+      const effectiveToken = getMatchedAuthToken(currentUser?.id);
+      const res = await fetch('/api/referrals', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { 'Authorization': `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify(referral)
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        const msg = json.error || 'Failed to save referral to database.';
+        addNotification('Referral Failed', msg, 'SYSTEM');
+        throw new Error(msg);
+      }
+      if (json.data) {
+        setReferrals(prev => [json.data, ...prev]);
+      }
+      broadcastSync('REFERRAL_CREATED', json.data);
+      addNotification('Referral Submitted', json.message || `Referral registered for ${referral.referredName}.`, 'SYSTEM');
     } catch (err) {
       console.error('[API /api/referrals] Create failed:', err);
+      throw err;
     }
   };
 

@@ -394,7 +394,9 @@ export async function GET(req: NextRequest) {
         utilities: userUtilities,
         aiInsights: userProperties.length > 0 ? allAiInsights : [],
         moveFlowChecklist: userMoveFlowChecklist,
-        referrals: userProperties.length > 0 ? allReferrals : [],
+        referrals: isDemoOwner
+          ? allReferrals.filter(r => !r.referrerUserId || r.referrerUserId === targetUserId)
+          : allReferrals.filter(r => r.referrerUserId === targetUserId),
         users: allUsers.map(({ password, ...u }) => u),
         tenantConnectionRequests: allTenantConnections.filter(r => 
           r.tenantUserId === targetUserId || 

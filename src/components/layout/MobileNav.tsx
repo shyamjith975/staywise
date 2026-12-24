@@ -483,7 +483,7 @@ export default function MobileNav() {
                     <div className="flex items-center gap-3">
                       <Gift className="h-4 w-4 text-amber-600" />
                       <div>
-                        <div className="text-xs font-bold">Deposit Settlement &amp; Referrals</div>
+                        <div className="text-xs font-bold">Owner &amp; Tenant Referrals</div>
                         <div className="text-[10px] text-slate-500">Escrow security refund &amp; rewards</div>
                       </div>
                     </div>

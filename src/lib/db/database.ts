@@ -1261,6 +1261,11 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE commercial_visitors ADD COLUMN owner_id TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE commercial_visitors ADD COLUMN property_id TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE commercial_visitors ADD COLUMN check_out_time TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE referrals ADD COLUMN referrer_user_id TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE referrals ADD COLUMN referrer_name TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE referrals ADD COLUMN referrer_role TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE referrals ADD COLUMN referred_email TEXT;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE referrals ADD COLUMN referred_phone TEXT;'); } catch (e) {}
 
     // High-performance secondary indexes for sub-millisecond query execution
     const indexStatements = [
@@ -3928,7 +3933,8 @@ class DatabaseEngine {
         proposedRefund: r.proposed_refund,
         disputedAmount: r.disputed_amount,
         tenantNotes: r.tenant_notes || undefined,
-        status: r.status
+        status: r.status,
+        createdAt: r.created_at || undefined
       }));
     },
     create: async (dispute: Omit<DepositSettlementDispute, 'id'> & { id?: string }): Promise<DepositSettlementDispute> => {
@@ -3967,9 +3973,29 @@ class DatabaseEngine {
       if (updates.status) {
         this.sqlite.prepare('UPDATE deposit_disputes SET status = ? WHERE id = ?').run(updates.status, id);
       }
+      if (updates.deductions !== undefined) {
+        this.sqlite.prepare('UPDATE deposit_disputes SET deductions_json = ? WHERE id = ?').run(JSON.stringify(updates.deductions), id);
+      }
+      if (updates.proposedRefund !== undefined) {
+        this.sqlite.prepare('UPDATE deposit_disputes SET proposed_refund = ? WHERE id = ?').run(Number(updates.proposedRefund) || 0, id);
+      }
+      if (updates.tenantNotes !== undefined) {
+        this.sqlite.prepare('UPDATE deposit_disputes SET tenant_notes = ? WHERE id = ?').run(String(updates.tenantNotes), id);
+      }
+      if (updates.disputedAmount !== undefined) {
+        this.sqlite.prepare('UPDATE deposit_disputes SET disputed_amount = ? WHERE id = ?').run(Number(updates.disputedAmount) || 0, id);
+      }
       this.syncRootDb();
       const updated = (await this.disputes.findMany()).find(d => d.id === id);
       return updated || null;
+    },
+    delete: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM deposit_disputes WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     }
   };
 
@@ -4041,35 +4067,73 @@ class DatabaseEngine {
   // REFERRALS REPOSITORY
   // ==========================================
   public referrals = {
-    findMany: async (): Promise<TenantReferralItem[]> => {
-      const rows = this.sqlite.prepare('SELECT * FROM referrals ORDER BY date DESC').all();
+    findMany: async (filter?: { referrerUserId?: string }): Promise<TenantReferralItem[]> => {
+      let query = 'SELECT * FROM referrals';
+      const params: any[] = [];
+      if (filter?.referrerUserId) {
+        query += ' WHERE referrer_user_id = ?';
+        params.push(filter.referrerUserId);
+      }
+      query += ' ORDER BY date DESC, id DESC';
+      const rows = this.sqlite.prepare(query).all(...params) as any[];
       return rows.map(r => ({
         id: r.id,
+        referrerUserId: r.referrer_user_id || undefined,
+        referrerName: r.referrer_name || undefined,
+        referrerRole: r.referrer_role || undefined,
         referralCode: r.referral_code,
         referredName: r.referred_name,
+        referredEmail: r.referred_email || undefined,
+        referredPhone: r.referred_phone || undefined,
         propertyType: r.property_type,
-        rewardAmount: r.reward_amount,
+        rewardAmount: Number(r.reward_amount || 0),
         status: r.status,
         date: r.date
       }));
     },
+    findById: async (id: string): Promise<TenantReferralItem | null> => {
+      const all = await this.referrals.findMany();
+      return all.find(r => r.id === id) || null;
+    },
     create: async (referral: Omit<TenantReferralItem, 'id' | 'date'> & { id?: string; date?: string }): Promise<TenantReferralItem> => {
-      const id = referral.id || `ref-${Date.now()}`;
+      const id = referral.id || `ref-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const date = referral.date || new Date().toISOString().split('T')[0];
       this.sqlite.prepare(`
-        INSERT INTO referrals (id, referral_code, referred_name, property_type, reward_amount, status, date)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO referrals (
+          id, referrer_user_id, referrer_name, referrer_role,
+          referral_code, referred_name, referred_email, referred_phone,
+          property_type, reward_amount, status, date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
+        sb(referral.referrerUserId, null),
+        sb(referral.referrerName, null),
+        sb(referral.referrerRole, null),
         referral.referralCode,
         referral.referredName,
+        sb(referral.referredEmail, null),
+        sb(referral.referredPhone, null),
         referral.propertyType,
-        referral.rewardAmount,
-        referral.status,
+        Number(referral.rewardAmount) || 0,
+        referral.status || 'Pending',
         date
       );
       this.syncRootDb();
       return { id, date, ...referral };
+    },
+    updateStatus: async (id: string, status: TenantReferralItem['status']): Promise<TenantReferralItem | null> => {
+      const res = this.sqlite.prepare('UPDATE referrals SET status = ? WHERE id = ?').run(status, id);
+      if (res.changes === 0) return null;
+      this.syncRootDb();
+      return this.referrals.findById(id);
+    },
+    delete: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM referrals WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     }
   };
 

@@ -625,7 +625,7 @@ export default function PropertyExpensesPanel({
                   disabled={saving}
                   className="px-5 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {saving ? 'Saving...' : 'Save Expense to DB'}
+                  {saving ? 'Saving...' : 'Save'}
                 </button>
               </div>
             </form>
