@@ -1,245 +1,293 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
-import { ShieldCheck, FileText, AlertTriangle, Search, Download, CheckCircle2, Clock } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, Clock, KeyRound, Search, AlertCircle } from 'lucide-react';
+
+interface VerificationItem {
+  key: string;
+  label: string;
+  verified: boolean;
+  detail: string;
+}
 
 export default function RentProtectHub() {
   const { currentUser, activeRole, properties, addNotification } = useAppState();
-  const [applications, setApplications] = useState<any[]>([]);
-  const [guarantees, setGuarantees] = useState<any[]>([]);
-  const [claims, setClaims] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  const [searchId, setSearchId] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [loading, setLoading] = useState(false);
-
   const isAdmin = activeRole === 'admin';
   const isTenant = activeRole === 'tenant';
 
-  const fetchRentProtectData = async () => {
-    setLoading(true);
-    try {
-      const token = typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') : null;
-      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const [protectionActive, setProtectionActive] = useState(false);
+  const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
+  const [apiKeyMasked, setApiKeyMasked] = useState('');
+  const [providerName, setProviderName] = useState('CIBIL / Credit Bureau Partner');
+  const [rentalScore, setRentalScore] = useState(0);
+  const [checklist, setChecklist] = useState<VerificationItem[]>([]);
+  const [lastCibil, setLastCibil] = useState<any>(null);
 
-      if (isAdmin) {
-        const params = new URLSearchParams();
-        if (searchId.trim()) params.set('searchId', searchId.trim());
-        if (statusFilter) params.set('status', statusFilter);
-        const res = await fetch(`/api/rent-protect/admin?${params.toString()}`, { headers });
-        const json = await res.json();
-        if (json.success) {
-          setApplications(json.data.applications || []);
-          setGuarantees(json.data.guarantees || []);
-          setClaims(json.data.claims || []);
-          setAuditLogs(json.data.auditLogs || []);
-        }
-      } else {
-        const [appRes, guarRes, claimRes] = await Promise.all([
-          fetch('/api/rent-protect/applications', { headers }),
-          fetch('/api/rent-protect/guarantees', { headers }),
-          fetch('/api/rent-protect/claims', { headers })
-        ]);
-        const [aJson, gJson, cJson] = await Promise.all([appRes.json(), guarRes.json(), claimRes.json()]);
-        if (aJson.success) setApplications(aJson.data || []);
-        if (gJson.success) setGuarantees(gJson.data || []);
-        if (cJson.success) setClaims(cJson.data || []);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [panInput, setPanInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const getToken = () =>
+    typeof window !== 'undefined'
+      ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+      : null;
+
+  const loadConfig = useCallback(async () => {
+    const token = getToken();
+    if (!token) return;
+    try {
+      const res = await fetch('/api/rent-protect/config', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store'
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.data) {
+        setProtectionActive(Boolean(json.data.protectionActive));
+        setApiKeyConfigured(Boolean(json.data.apiKeyConfigured));
+        setApiKeyMasked(json.data.apiKeyMasked || '');
+        setProviderName(json.data.providerName || 'CIBIL / Credit Bureau Partner');
+        setRentalScore(Number(json.data.rentalScore || 0));
+        setChecklist(Array.isArray(json.data.verificationChecklist) ? json.data.verificationChecklist : []);
+        setLastCibil(json.data.lastCibilResult || null);
       }
-    } catch (e) {
-      console.error('[RentProtectHub] Load error:', e);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig, activeRole]);
+
+  const handleToggleProtection = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const token = getToken();
+      const next = !protectionActive;
+      const res = await fetch('/api/rent-protect/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ action: 'TOGGLE_PROTECTION', enabled: next })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setFeedback({ type: 'error', text: json.error || 'Could not update protection status.' });
+      } else {
+        setProtectionActive(next);
+        setFeedback({ type: 'success', text: json.message });
+        addNotification('Rent Protection Updated', json.message, 'SYSTEM');
+      }
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  useEffect(() => {
-    fetchRentProtectData();
-  }, [activeRole, statusFilter]);
+  const handleSaveApiKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const token = getToken();
+      const res = await fetch('/api/rent-protect/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ action: 'SAVE_API_KEY', apiKey: apiKeyInput.trim(), providerName })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setFeedback({ type: 'error', text: json.error || 'Failed to save API key.' });
+      } else {
+        setApiKeyConfigured(true);
+        setApiKeyMasked(json.apiKeyMasked);
+        setApiKeyInput('');
+        setFeedback({ type: 'success', text: json.message });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const handleExportCsv = async () => {
-    const token = typeof window !== 'undefined' ? sessionStorage.getItem('staywise_token') : null;
-    const res = await fetch('/api/rent-protect/admin?format=csv', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {}
-    });
-    if (res.ok) {
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'rent-protect-report.csv';
-      a.click();
-      addNotification('Report Exported', 'Rent Protect CSV report downloaded.', 'SYSTEM');
+  const handleCheckCibil = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const token = getToken();
+      const res = await fetch('/api/rent-protect/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ action: 'CHECK_CIBIL', pan: panInput.trim().toUpperCase() })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setFeedback({ type: 'error', text: json.error || 'CIBIL check failed.' });
+      } else {
+        setLastCibil(json.data);
+        setFeedback({ type: 'success', text: json.data.message });
+        await loadConfig();
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-6 font-sans bg-[#F7F8F6] text-[#171717]">
-      <div className="bg-white p-6 rounded-3xl border border-[#D2DDD7] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1.5">
+    <div className="space-y-6 font-sans text-[#171717]">
+      {/* Header + Activate/Deactivate Toggle */}
+      <div className="bg-white p-5 sm:p-6 rounded-3xl border border-[#D2DDD7] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-[#06110c] text-white">
             <ShieldCheck className="h-3.5 w-3.5 text-[#a31c1b]" />
-            Staywise Rent Protect
+            Rent Protect &amp; Rental Guarantee
           </span>
-          <h1 className="text-2xl font-black text-[#171717]">
-            Third-Party Rental Guarantee &amp; Claims Governance
+          <h1 className="text-xl sm:text-2xl font-black text-[#171717]">
+            {isTenant ? 'My Rent Protection & Eligibility' : isAdmin ? 'Rent Protect API & Verification Admin' : 'Rental Guarantee & Tenant Verification'}
           </h1>
           <p className="text-xs text-[#546E7A]">
-            Integrated with external guarantee partner underwriting. Staywise acts strictly as technology facilitator and never alters partner approvals.
+            Activate/deactivate protection in SQLite, verify CIBIL eligibility with a live 3rd-party API key, and track real verification status.
           </p>
         </div>
-        <div className="text-right">
-          <div className="text-xs font-bold text-[#06110c]">{currentUser?.name || 'Member'}</div>
-          <div className="text-[11px] text-[#546E7A] uppercase font-semibold">{activeRole}</div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="text-right">
+            <div className="text-[10px] font-bold uppercase text-[#546E7A]">Rental Score</div>
+            <div className="text-lg font-black text-[#06110c] font-tabular">{rentalScore} / 100</div>
+          </div>
+          {!isAdmin && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleToggleProtection()}
+              className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                protectionActive
+                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                  : 'bg-[#06110c] hover:bg-[#171717] text-white'
+              }`}
+            >
+              {protectionActive ? 'Deactivate Protection' : 'Activate Protection'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {feedback && (
+        <div className={`p-3 rounded-2xl text-xs font-semibold border ${
+          feedback.type === 'success'
+            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            : 'bg-rose-50 text-rose-700 border-rose-200'
+        }`}>
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Admin: 3rd-Party API Key Configuration */}
+      {isAdmin && (
+        <form onSubmit={handleSaveApiKey} className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 space-y-3 text-xs shadow-xs">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#171717]">
+              <KeyRound className="h-4 w-4 text-[#06110c]" />
+              <span>Third-Party CIBIL / Guarantee API Key</span>
+            </div>
+            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+              apiKeyConfigured ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'
+            }`}>
+              {apiKeyConfigured ? `Configured (${apiKeyMasked})` : 'Not Configured'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input value={providerName} onChange={e => setProviderName(e.target.value)} placeholder="Provider Name" className="px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+            <input type="password" required value={apiKeyInput} onChange={e => setApiKeyInput(e.target.value)} placeholder="Enter live API key" className="px-3 py-2 rounded-xl border border-[#D2DDD7] font-mono" />
+            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[#06110c] text-white font-bold cursor-pointer disabled:opacity-50">
+              Save API Key
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* CIBIL Score Eligibility Check */}
+      <form onSubmit={handleCheckCibil} className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 space-y-3 text-xs shadow-xs">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 className="text-sm font-extrabold text-[#171717]">CIBIL Score &amp; Eligibility Check</h2>
+            <p className="text-[11px] text-[#546E7A]">
+              Provider: <b>{providerName}</b> • {apiKeyConfigured ? 'API Key Connected' : 'Awaiting Admin API Key'}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search className="h-3.5 w-3.5 text-[#546E7A] absolute left-3 top-2.5" />
+            <input
+              type="text"
+              maxLength={10}
+              required
+              value={panInput}
+              onChange={e => setPanInput(e.target.value.toUpperCase())}
+              placeholder="Enter 10-character PAN (e.g. ABCDE1234F)"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#D2DDD7] font-mono uppercase"
+            />
+          </div>
+          <button type="submit" disabled={busy} className="px-5 py-2 rounded-xl bg-[#06110c] text-white font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap">
+            Check Eligibility
+          </button>
+        </div>
+        {lastCibil && (
+          <div className="p-3 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[11px] flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <b>PAN {lastCibil.pan}:</b> {lastCibil.message}
+            </div>
+          </div>
+        )}
+      </form>
+
+      {/* Complete Verification Checklist (Real DB Signals Only) */}
+      <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 space-y-4 shadow-xs">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 className="text-sm font-extrabold text-[#171717]">Complete Verification Checklist (Live from Database)</h2>
+            <p className="text-[11px] text-[#546E7A]">Every check below reflects your actual SQLite verification records — never fake approvals.</p>
+          </div>
+          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#E8F0EC] text-[#06110c]">
+            {checklist.filter(c => c.verified).length} / {checklist.length} Verified
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+          {checklist.map(item => (
+            <div
+              key={item.key}
+              className={`p-3 rounded-2xl border flex items-start gap-2.5 ${
+                item.verified ? 'bg-emerald-50/60 border-emerald-200' : 'bg-[#F7F8F6] border-[#D2DDD7]'
+              }`}
+            >
+              {item.verified ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+              ) : (
+                <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0">
+                <div className="font-bold text-[#171717]">{item.label}</div>
+                <div className="text-[10px] text-[#546E7A] mt-0.5">{item.detail}</div>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
       {!isAdmin && !isTenant && properties.length === 0 && (
-        <div className="bg-white p-8 rounded-3xl border border-[#D2DDD7] text-center space-y-2">
-          <FileText className="h-8 w-8 text-[#546E7A] mx-auto opacity-50" />
-          <h3 className="text-sm font-black text-[#171717]">No Properties Registered Yet</h3>
-          <p className="text-xs text-[#546E7A]">Add a residential, commercial, or PG property before initiating a Rent Protect application.</p>
-        </div>
-      )}
-
-      {isAdmin && (
-        <div className="bg-white p-4 rounded-2xl border border-[#D2DDD7] flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-            <Search className="h-4 w-4 text-[#546E7A]" />
-            <input
-              type="text"
-              value={searchId}
-              onChange={(e) => setSearchId(e.target.value)}
-              placeholder="Search application ID (e.g. rpapp-...)"
-              className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs"
-            />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs bg-white font-semibold"
-          >
-            <option value="">All Statuses</option>
-            <option value="NEW">New</option>
-            <option value="APPROVED">Approved</option>
-            <option value="REJECTED">Rejected</option>
-            <option value="PENDING">Pending</option>
-            <option value="ADDITIONAL_DOCS_REQUIRED">Additional Docs Required</option>
-            <option value="ISSUED">Issued</option>
-          </select>
-          <button
-            onClick={fetchRentProtectData}
-            className="px-4 py-2 rounded-xl bg-[#06110c] text-white text-xs font-bold cursor-pointer"
-          >
-            Apply Filters
-          </button>
-          <button
-            onClick={handleExportCsv}
-            className="px-4 py-2 rounded-xl border border-[#D2DDD7] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-[#D2DDD7]">
-          <div className="text-[11px] font-bold text-[#546E7A] uppercase">Applications</div>
-          <div className="text-2xl font-black mt-1">{applications.length}</div>
-        </div>
-        <div className="bg-white p-5 rounded-2xl border border-[#D2DDD7]">
-          <div className="text-[11px] font-bold text-[#546E7A] uppercase">Active / Issued Guarantees</div>
-          <div className="text-2xl font-black mt-1">{guarantees.filter(g => g.status === 'ACTIVE').length}</div>
-        </div>
-        <div className="bg-white p-5 rounded-2xl border border-[#D2DDD7]">
-          <div className="text-[11px] font-bold text-[#546E7A] uppercase">Protection Claims</div>
-          <div className="text-2xl font-black mt-1">{claims.length}</div>
-        </div>
-      </div>
-
-      {/* Applications Table */}
-      <div className="bg-white p-6 rounded-3xl border border-[#D2DDD7] space-y-3">
-        <h2 className="text-base font-black">Guarantee Applications</h2>
-        {loading ? (
-          <div className="text-xs text-[#546E7A] flex items-center gap-2"><Clock className="h-4 w-4" /> Loading Rent Protect records...</div>
-        ) : applications.length === 0 ? (
-          <div className="text-xs text-[#546E7A] p-4 bg-[#F7F8F6] rounded-xl">No Rent Protect applications recorded in your scope yet.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="border-b border-[#D2DDD7] text-[#546E7A] uppercase text-[10px]">
-                  <th className="py-2 px-3">App ID</th>
-                  <th className="py-2 px-3">Unit</th>
-                  <th className="py-2 px-3">Rent</th>
-                  <th className="py-2 px-3">Max Cover</th>
-                  <th className="py-2 px-3">Partner</th>
-                  <th className="py-2 px-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#D2DDD7]/50">
-                {applications.map(a => (
-                  <tr key={a.id}>
-                    <td className="py-2.5 px-3 font-mono font-bold">{a.id}</td>
-                    <td className="py-2.5 px-3">{a.unitNumber} ({a.propertyType})</td>
-                    <td className="py-2.5 px-3">₹{Number(a.monthlyRent).toLocaleString('en-IN')}</td>
-                    <td className="py-2.5 px-3 font-bold">₹{Number(a.maxCoverAmount).toLocaleString('en-IN')}</td>
-                    <td className="py-2.5 px-3">{a.partnerProvider}</td>
-                    <td className="py-2.5 px-3">
-                      <span className="px-2 py-0.5 rounded-full bg-[#E8F0EC] text-[#06110c] font-bold text-[10px]">
-                        {a.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Claims Table */}
-      {claims.length > 0 && (
-        <div className="bg-white p-6 rounded-3xl border border-[#D2DDD7] space-y-3">
-          <h2 className="text-base font-black flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-[#a31c1b]" />
-            Claims History
-          </h2>
-          <div className="space-y-2">
-            {claims.map(c => (
-              <div key={c.id} className="p-3 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] flex items-center justify-between text-xs">
-                <div>
-                  <span className="font-mono font-bold">{c.id}</span> — {c.description}
-                  {c.excessAmount > 0 && (
-                    <span className="ml-2 text-[#a31c1b] font-bold">(Excess above limit: ₹{c.excessAmount.toLocaleString('en-IN')})</span>
-                  )}
-                </div>
-                <div className="text-right">
-                  <span className="font-black">Claimed ₹{c.claimedAmount.toLocaleString('en-IN')}</span>
-                  <span className="ml-2 px-2 py-0.5 rounded-full bg-white border border-[#D2DDD7] font-bold text-[10px]">{c.status}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Admin Audit Logs */}
-      {isAdmin && auditLogs.length > 0 && (
-        <div className="bg-white p-6 rounded-3xl border border-[#D2DDD7] space-y-3">
-          <h2 className="text-base font-black flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-            Rent Protect Audit Trail
-          </h2>
-          <div className="space-y-1.5 text-xs">
-            {auditLogs.slice(0, 20).map((log: any) => (
-              <div key={log.id} className="p-2 rounded-lg bg-[#F7F8F6] font-mono text-[11px] flex justify-between">
-                <span>{log.action} • {log.entity_type}:{log.entity_id}</span>
-                <span className="text-[#546E7A]">{log.actor_role} ({log.created_at})</span>
-              </div>
-            ))}
-          </div>
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          Add a property first to enable full ownership, document, and tenant verification checks.
         </div>
       )}
     </div>

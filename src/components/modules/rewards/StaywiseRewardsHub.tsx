@@ -61,13 +61,86 @@ export default function StaywiseRewardsHub() {
   const [isRentCreditModalOpen, setIsRentCreditModalOpen] = useState(false);
   const [rentCreditPoints, setRentCreditPoints] = useState<number>(200);
 
-  // Fallback demo values if rewardsAccount is still hydrating
-  const balance = rewardsAccount?.currentBalance ?? 650;
-  const totalEarned = rewardsAccount?.totalEarned ?? 950;
-  const totalRedeemed = rewardsAccount?.totalRedeemed ?? 300;
-  const streak = rewardsAccount?.currentStreak ?? 5;
-  const tier = rewardsAccount?.tier ?? 'GOLD';
-  const inrValue = (balance * 0.1).toFixed(2); // 10 WisePoints = ₹1.00 (or 100 pts = ₹10)
+  // Real DB values only — zero hardcoded demo fallback balances
+  const balance = rewardsAccount?.currentBalance ?? 0;
+  const totalEarned = rewardsAccount?.totalEarned ?? 0;
+  const totalRedeemed = rewardsAccount?.totalRedeemed ?? 0;
+  const streak = rewardsAccount?.currentStreak ?? 0;
+  const tier = rewardsAccount?.tier ?? 'SILVER';
+  const inrValue = (balance * 0.1).toFixed(2); // 10 WisePoints = ₹1.00
+
+  // Admin voucher partner form state
+  const isAdmin = activeRole === 'admin';
+  const [adminOffers, setAdminOffers] = useState<MerchantOffer[]>(merchantOffers);
+  const [showAddOffer, setShowAddOffer] = useState(false);
+  const [offerError, setOfferError] = useState('');
+  const [offerSaving, setOfferSaving] = useState(false);
+  const [newOffer, setNewOffer] = useState({
+    partnerName: '',
+    category: 'Dining & Cafes',
+    offerTitle: '',
+    discountDescription: '',
+    pointsRequired: '500',
+    voucherCode: '',
+    terms: '',
+    expiryDate: ''
+  });
+
+  const getToken = () =>
+    typeof window !== 'undefined'
+      ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+      : null;
+
+  React.useEffect(() => {
+    setAdminOffers(merchantOffers);
+  }, [merchantOffers]);
+
+  const redeemedOfferIds = new Set(
+    rewardsLedger.filter(l => l.points < 0 && l.referenceId).map(l => l.referenceId as string)
+  );
+
+  const handleAdminCreateOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOfferError('');
+    setOfferSaving(true);
+    try {
+      const token = getToken();
+      const res = await fetch('/api/rewards/offers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          ...newOffer,
+          pointsRequired: Number(newOffer.pointsRequired)
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setOfferError(json.error || 'Could not add partner voucher.');
+        return;
+      }
+      setAdminOffers(prev => [json.data, ...prev]);
+      setNewOffer({ partnerName: '', category: 'Dining & Cafes', offerTitle: '', discountDescription: '', pointsRequired: '500', voucherCode: '', terms: '', expiryDate: '' });
+      setShowAddOffer(false);
+      addNotification('Voucher Added', `${json.data.partnerName} voucher "${json.data.voucherCode}" added to database.`, 'SYSTEM');
+    } finally {
+      setOfferSaving(false);
+    }
+  };
+
+  const handleAdminDeleteOffer = async (id: string) => {
+    const token = getToken();
+    const res = await fetch(`/api/rewards/offers?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    });
+    if (res.ok) {
+      setAdminOffers(prev => prev.filter(o => o.id !== id));
+      addNotification('Voucher Removed', 'Partner voucher deleted from database.', 'SYSTEM');
+    }
+  };
 
   // Handle Redeeming Merchant Offer
   const handleConfirmRedeem = async (offer: MerchantOffer) => {
@@ -107,6 +180,72 @@ export default function StaywiseRewardsHub() {
     addNotification('Voucher Code Copied! 📋', `Code "${code}" copied to clipboard.`, 'RENT');
     setTimeout(() => setCopiedCode(false), 2500);
   };
+
+  if (!isTenant && isAdmin) {
+    return (
+      <div className="space-y-6 font-sans text-[#171717]">
+        <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+          <div>
+            <h1 className="text-xl font-black text-[#171717]">Partner Voucher Management (Admin)</h1>
+            <p className="text-xs text-[#546E7A] mt-0.5">Add or remove real tenant reward vouchers stored in SQLite (duplicate codes blocked automatically).</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setOfferError(''); setShowAddOffer(v => !v); }}
+            className="px-4 py-2 rounded-2xl bg-[#06110c] text-white text-xs font-bold cursor-pointer self-start sm:self-auto"
+          >
+            {showAddOffer ? 'Close Form' : '+ Add Voucher Partner'}
+          </button>
+        </div>
+
+        {showAddOffer && (
+          <form onSubmit={handleAdminCreateOffer} className="bg-white rounded-3xl border border-[#D2DDD7] p-6 space-y-3 text-xs shadow-xs">
+            {offerError && <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">{offerError}</div>}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input required placeholder="Partner Name *" value={newOffer.partnerName} onChange={e => setNewOffer({ ...newOffer, partnerName: e.target.value })} className="px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+              <input required placeholder="Offer Title *" value={newOffer.offerTitle} onChange={e => setNewOffer({ ...newOffer, offerTitle: e.target.value })} className="px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+              <input required placeholder="Unique Voucher Code *" value={newOffer.voucherCode} onChange={e => setNewOffer({ ...newOffer, voucherCode: e.target.value.toUpperCase() })} className="px-3 py-2 rounded-xl border border-[#D2DDD7] font-mono uppercase" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input placeholder="Category (e.g. Dining, Travel)" value={newOffer.category} onChange={e => setNewOffer({ ...newOffer, category: e.target.value })} className="px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+              <input required type="number" min={1} placeholder="Points Required *" value={newOffer.pointsRequired} onChange={e => setNewOffer({ ...newOffer, pointsRequired: e.target.value })} className="px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+              <input type="date" value={newOffer.expiryDate} onChange={e => setNewOffer({ ...newOffer, expiryDate: e.target.value })} className="px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+            </div>
+            <input placeholder="Description" value={newOffer.discountDescription} onChange={e => setNewOffer({ ...newOffer, discountDescription: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+            <input placeholder="Terms & Conditions" value={newOffer.terms} onChange={e => setNewOffer({ ...newOffer, terms: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#D2DDD7]" />
+            <button type="submit" disabled={offerSaving} className="px-5 py-2.5 rounded-full bg-[#06110c] text-white font-bold cursor-pointer disabled:opacity-50">
+              {offerSaving ? 'Saving...' : 'Save Voucher'}
+            </button>
+          </form>
+        )}
+
+        <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 space-y-3 shadow-xs">
+          <h2 className="text-sm font-extrabold text-[#171717]">Active Partner Vouchers ({adminOffers.length})</h2>
+          {adminOffers.length === 0 ? (
+            <div className="p-8 text-center rounded-2xl bg-[#F7F8F6] border border-dashed border-[#D2DDD7] text-xs text-[#546E7A]">
+              No partner vouchers added yet. Click &ldquo;+ Add Voucher Partner&rdquo; to publish real offers for tenants.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {adminOffers.map(o => (
+                <div key={o.id} className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#F7F8F6] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-[#a31c1b] uppercase text-[10px]">{o.partnerName}</span>
+                    <span className="font-mono font-bold bg-white px-2 py-0.5 rounded border border-[#D2DDD7]">{o.voucherCode}</span>
+                  </div>
+                  <div className="font-extrabold text-[#171717]">{o.offerTitle}</div>
+                  <div className="text-[11px] text-[#546E7A]">{o.pointsRequired} WisePoints • ID: {o.id}</div>
+                  <button type="button" onClick={() => void handleAdminDeleteOffer(o.id)} className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer">
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!isTenant) {
     return (
@@ -339,9 +478,15 @@ export default function StaywiseRewardsHub() {
               </span>
             </div>
 
+            {merchantOffers.length === 0 ? (
+              <div className="p-8 text-center rounded-3xl bg-white border border-dashed border-[#D2DDD7] text-xs text-[#546E7A]">
+                No partner vouchers published yet. Admin can add partner offers from Rewards Management.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {merchantOffers.map((offer) => {
-                const canAfford = balance >= offer.pointsRequired;
+                const alreadyRedeemed = redeemedOfferIds.has(offer.id);
+                const canAfford = balance >= offer.pointsRequired && !alreadyRedeemed;
                 return (
                   <div 
                     key={offer.id}
@@ -371,13 +516,14 @@ export default function StaywiseRewardsHub() {
                       </div>
 
                       <div className="text-[10px] text-[#546E7A] bg-[#F7F8F6] p-2.5 rounded-xl border border-[#D2DDD7]/50">
-                        {offer.terms}
+                        <div>{offer.terms}</div>
+                        <div className="font-mono mt-1 text-[#06110c]">Voucher ID: {offer.id}</div>
                       </div>
                     </div>
 
                     <div className="pt-4 mt-3 border-t border-[#D2DDD7] flex items-center justify-between">
                       <span className="text-[10px] text-[#546E7A]">
-                        {canAfford ? 'Balance Eligible' : `Need ${offer.pointsRequired - balance} more pts`}
+                        {alreadyRedeemed ? 'Already Redeemed' : (canAfford ? 'Balance Eligible' : `Need ${offer.pointsRequired - balance} more pts`)}
                       </span>
 
                       <button
@@ -385,18 +531,19 @@ export default function StaywiseRewardsHub() {
                         disabled={!canAfford}
                         className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${
                           canAfford
-                            ? 'bg-[#06110c] text-white hover:bg-[#171717] active:scale-95 shadow-xs'
+                            ? 'bg-[#06110c] text-white hover:bg-[#171717] active:scale-95 shadow-xs cursor-pointer'
                             : 'bg-[#E8F0EC] text-[#546E7A] cursor-not-allowed opacity-60'
                         }`}
                       >
-                        <span>Redeem Voucher</span>
-                        <ChevronRight className="h-3.5 w-3.5" />
+                        <span>{alreadyRedeemed ? 'Redeemed' : 'Redeem Voucher'}</span>
+                        {!alreadyRedeemed && <ChevronRight className="h-3.5 w-3.5" />}
                       </button>
                     </div>
                   </div>
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Deposit Protect Offset Promo */}

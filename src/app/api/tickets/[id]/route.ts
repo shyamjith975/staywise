@@ -46,7 +46,8 @@ export async function PATCH(
     const rawUpdates = await req.json();
     const updates: Record<string, any> = {};
     if (rawUpdates.status !== undefined) updates.status = rawUpdates.status;
-    if (rawUpdates.actualCost !== undefined) updates.actualCost = Number(rawUpdates.actualCost);
+    if (rawUpdates.estimatedCost !== undefined) updates.estimatedCost = Math.max(0, Number(rawUpdates.estimatedCost) || 0);
+    if (rawUpdates.actualCost !== undefined) updates.actualCost = Math.max(0, Number(rawUpdates.actualCost) || 0);
     if (rawUpdates.ownerApproved !== undefined) updates.ownerApproved = Boolean(rawUpdates.ownerApproved);
     if (rawUpdates.vendorName !== undefined) updates.vendorName = String(rawUpdates.vendorName);
     if (rawUpdates.scheduledDate !== undefined) updates.scheduledDate = String(rawUpdates.scheduledDate);

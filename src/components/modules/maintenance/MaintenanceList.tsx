@@ -27,6 +27,8 @@ export default function MaintenanceList() {
   const [selectedTicketForPhotos, setSelectedTicketForPhotos] = useState<MaintenanceTicket | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'OPEN' | 'APPROVAL' | 'COMPLETED'>('ALL');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [costDrafts, setCostDrafts] = useState<Record<string, { estimatedCost: string; actualCost: string }>>({});
+  const [costFeedback, setCostFeedback] = useState<string>('');
 
   // Role-scoped tickets:
   // - Admin: all tenant maintenance requests across the platform
@@ -74,7 +76,42 @@ export default function MaintenanceList() {
   const handleStatusChange = async (ticketId: string, status: MaintenanceTicket['status']) => {
     setUpdatingId(ticketId);
     try {
-      await updateTicketStatus(ticketId, status);
+      const draft = costDrafts[ticketId];
+      const actualVal = draft && draft.actualCost !== '' ? Math.max(0, Number(draft.actualCost) || 0) : undefined;
+      await updateTicketStatus(ticketId, status, actualVal);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleSaveTicketCosts = async (ticket: MaintenanceTicket) => {
+    const draft = costDrafts[ticket.id] || {
+      estimatedCost: String(ticket.estimatedCost || 0),
+      actualCost: String(ticket.actualCost || '')
+    };
+    const est = Math.max(0, Number(draft.estimatedCost) || 0);
+    const act = draft.actualCost !== '' ? Math.max(0, Number(draft.actualCost) || 0) : undefined;
+    setUpdatingId(ticket.id);
+    setCostFeedback('');
+    try {
+      const token = typeof window !== 'undefined'
+        ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+        : null;
+      const res = await fetch(`/api/tickets/${ticket.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          estimatedCost: est,
+          ...(act !== undefined ? { actualCost: act } : {})
+        })
+      });
+      if (res.ok) {
+        setCostFeedback(`Saved costs for #${ticket.ticketNumber} (synced to Financial Analytics & Expenses).`);
+        await updateTicketStatus(ticket.id, ticket.status, act);
+      }
     } finally {
       setUpdatingId(null);
     }
@@ -153,6 +190,13 @@ export default function MaintenanceList() {
         </div>
       )}
 
+      {/* Cost Update Feedback (Owner/Admin only) */}
+      {costFeedback && activeRole !== 'tenant' && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+          {costFeedback}
+        </div>
+      )}
+
       {/* Tickets List */}
       <div className="space-y-4">
         {filteredTickets.length === 0 ? (
@@ -215,10 +259,56 @@ export default function MaintenanceList() {
                 </p>
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 text-xs border-t border-[#E0E0E0]">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#666666]">
-                    {t.estimatedCost > 0 && activeRole !== 'tenant' && (
-                      <span>Est. Cost: <b className="text-[#171717] font-tabular font-bold">₹{t.estimatedCost.toLocaleString('en-IN')}</b></span>
-                    )}
+                  <div className="flex flex-wrap items-center gap-2 text-[#666666]">
+                    {activeRole !== 'tenant' && (() => {
+                      const draft = costDrafts[t.id] || {
+                        estimatedCost: String(t.estimatedCost ?? 0),
+                        actualCost: t.actualCost !== undefined && t.actualCost !== null ? String(t.actualCost) : ''
+                      };
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 bg-[#F7F8F6] px-2.5 py-1.5 rounded-xl border border-[#D2DDD7]">
+                          <label className="flex items-center gap-1 text-[11px] font-semibold">
+                            <span>Est ₹</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.estimatedCost}
+                              onChange={e =>
+                                setCostDrafts(prev => ({
+                                  ...prev,
+                                  [t.id]: { ...draft, estimatedCost: e.target.value }
+                                }))
+                              }
+                              className="w-20 px-1.5 py-0.5 rounded bg-white border border-[#D2DDD7] font-bold text-[#171717]"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1 text-[11px] font-semibold">
+                            <span>Actual ₹</span>
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="0"
+                              value={draft.actualCost}
+                              onChange={e =>
+                                setCostDrafts(prev => ({
+                                  ...prev,
+                                  [t.id]: { ...draft, actualCost: e.target.value }
+                                }))
+                              }
+                              className="w-20 px-1.5 py-0.5 rounded bg-white border border-[#D2DDD7] font-bold text-[#06110c]"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSaveTicketCosts(t)}
+                            className="px-2.5 py-0.5 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      );
+                    })()}
                     {t.vendorName && (
                       <span>Assigned: <b className="text-[#171717] font-bold">{t.vendorName}</b></span>
                     )}

@@ -36,67 +36,58 @@ export interface ReminderLogItem {
 
 const DEFAULT_RULES: ReminderRuleConfig[] = [
   {
-    id: 'pre_7d',
+    id: 'pre_5d',
     phase: 'PRE_DUE',
-    offsetDays: 7,
-    label: '7 days before due date',
+    offsetDays: 5,
+    label: '5 days before due date (WhatsApp)',
     enabled: true,
-    channels: { whatsapp: true, sms: false, email: true, inApp: true },
-    template: 'Friendly reminder: your rent of ₹{amount} for {property} (Unit {unit}) is due on {dueDate}.'
-  },
-  {
-    id: 'pre_3d',
-    phase: 'PRE_DUE',
-    offsetDays: 3,
-    label: '3 days before due date',
-    enabled: true,
-    channels: { whatsapp: true, sms: true, email: false, inApp: true },
-    template: 'Upcoming rent alert: ₹{amount} for {property} (Unit {unit}) is due in 3 days ({dueDate}).'
+    channels: { whatsapp: true, sms: false, email: false, inApp: true },
+    template: 'Hi {tenant}, friendly WhatsApp reminder: your rent of ₹{amount} for {property} (Unit {unit}) is due in 5 days on {dueDate}.'
   },
   {
     id: 'pre_1d',
     phase: 'PRE_DUE',
     offsetDays: 1,
-    label: '1 day before due date',
+    label: '1 day before due date (WhatsApp)',
     enabled: true,
     channels: { whatsapp: true, sms: false, email: false, inApp: true },
-    template: 'Rent due tomorrow: please settle ₹{amount} for {property} (Unit {unit}) by {dueDate}.'
+    template: 'Hi {tenant}, your rent of ₹{amount} for {property} (Unit {unit}) is due TOMORROW ({dueDate}). Please keep payment ready.'
   },
   {
     id: 'due_0d',
     phase: 'PRE_DUE',
     offsetDays: 0,
-    label: 'Due Date Morning (09:00 AM)',
+    label: 'Due Date Morning (09:00 AM WhatsApp)',
     enabled: true,
-    channels: { whatsapp: true, sms: true, email: true, inApp: true },
-    template: 'Today is rent due date! Kindly pay ₹{amount} for {property} (Unit {unit}) via Staywise to avoid late fees.'
+    channels: { whatsapp: true, sms: false, email: false, inApp: true },
+    template: 'Hi {tenant}, today is your rent due date ({dueDate}). Kindly pay ₹{amount} for {property} (Unit {unit}) on Staywise today.'
   },
   {
     id: 'over_1d',
     phase: 'OVERDUE',
     offsetDays: 1,
-    label: '1 day overdue',
+    label: '1 day overdue — Must Pay Notice',
     enabled: true,
     channels: { whatsapp: true, sms: false, email: false, inApp: true },
-    template: 'Polite reminder: your rent of ₹{amount} for {property} (Unit {unit}) was due on {dueDate} and is now 1 day overdue.'
+    template: 'URGENT — Hi {tenant}, your rent of ₹{amount} for {property} (Unit {unit}) due on {dueDate} is OVERDUE. You must pay today to avoid late fees.'
   },
   {
     id: 'over_3d',
     phase: 'OVERDUE',
     offsetDays: 3,
-    label: '3 days overdue',
+    label: '3 days overdue — Escalation Notice',
     enabled: true,
-    channels: { whatsapp: true, sms: true, email: true, inApp: true },
-    template: 'Action required: ₹{amount} rent for {property} (Unit {unit}) is 3 days overdue. Please pay immediately.'
+    channels: { whatsapp: true, sms: true, email: false, inApp: true },
+    template: 'OVERDUE ESCALATION — Hi {tenant}, ₹{amount} rent for {property} (Unit {unit}, due {dueDate}) is 3 days overdue. Payment is mandatory immediately.'
   },
   {
     id: 'over_7d',
     phase: 'OVERDUE',
     offsetDays: 7,
-    label: '7 days overdue',
+    label: '7+ days overdue — Final Must-Pay Notice',
     enabled: true,
     channels: { whatsapp: true, sms: true, email: true, inApp: true },
-    template: 'Formal overdue notice: rent of ₹{amount} for {property} (Unit {unit}, due {dueDate}) is 7+ days overdue.'
+    template: 'FINAL OVERDUE NOTICE — {tenant}, your rent of ₹{amount} for {property} (Unit {unit}, due {dueDate}) is 7+ days overdue. Immediate payment is required.'
   }
 ];
 

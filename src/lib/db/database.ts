@@ -1392,19 +1392,7 @@ class DatabaseEngine {
         insertRule.run('rule-merchant-partner', 'RULE_MERCHANT_PURCHASE', 'Participating Merchant Spend', 'Bonus points sponsored by neighborhood brand partners', 150, 1, 'MERCHANT', 1500, 1);
       }
 
-      const offerCount = (this.sqlite.prepare('SELECT COUNT(*) as c FROM merchant_offers').get() as any)?.c || 0;
-      if (offerCount === 0) {
-        const insertOffer = this.sqlite.prepare(`
-          INSERT INTO merchant_offers (id, partner_name, category, offer_title, discount_description, points_required, voucher_code, image_url, terms, is_active, expiry_date)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        insertOffer.run('mo-cult', 'Cult.fit', 'Fitness', '1-Month All-Access Gym Pass', '₹1,500 off Annual Cultpass or 1 Free Month of group classes', 500, 'CULT-STAYWISE-FIT', 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400', 'Valid across 300+ Cult centers nationwide', 1, '2027-12-31');
-        insertOffer.run('mo-uc', 'Urban Company', 'Home Services', 'Deep Home & AC Cleaning', 'Flat ₹600 Instant Voucher on deep cleaning or AC service', 250, 'UC-STAYWISE-CLEAN', 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400', 'Valid on services above ₹1,499. One redemption per month.', 1, '2027-12-31');
-        insertOffer.run('mo-bt', 'Blue Tokai', 'Dining', 'BOGO Coffee & Café Voucher', 'Buy 1 Get 1 on all artisan pour-overs and whole bean packs', 150, 'BT-WISECOFFEE', 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=400', 'Valid in-store and online at Blue Tokai roasteries', 1, '2027-12-31');
-        insertOffer.run('mo-nb', "Nature's Basket", 'Groceries', '₹500 Gourmet Grocery Credit', 'Flat ₹500 off on fresh organic groceries and dairy', 200, 'NB-WISEGROCERY', 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=400', 'Valid on minimum order value of ₹2,000', 1, '2027-12-31');
-        insertOffer.run('mo-pepper', 'Pepperfry', 'Furnishing', '₹2,000 Home Furnishing Voucher', '₹2,000 off on furniture, study tables, and home decor', 400, 'PEPPER-STAYWISE-DECOR', 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=400', 'Applicable on orders above ₹8,000 at Pepperfry online/studios', 1, '2027-12-31');
-        insertOffer.run('mo-apollo', 'Apollo 24|7', 'Lifestyle', 'Health Check + ₹300 Meds Credit', 'Complimentary annual health screening + ₹300 medicine credit', 180, 'APOLLO-HEALTH-WISE', 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=400', 'Valid pan-India on Apollo 24|7 app bookings', 1, '2027-12-31');
-      }
+      // Demo merchant_offers seeding removed — Admin adds real partner vouchers via /api/rewards/offers.
 
       // Seed initial rewards account & ledger for demo tenant (Shyam Sundar)
       const tenantRow = this.sqlite.prepare('SELECT id, name FROM users WHERE email = ? LIMIT 1').get('tenant@staywise.com') as any;
@@ -6489,6 +6477,58 @@ class DatabaseEngine {
         isActive: Boolean(r.is_active),
         expiryDate: r.expiry_date || undefined
       }));
+    },
+
+    createOffer: async (input: {
+      partnerName: string;
+      category: string;
+      offerTitle: string;
+      discountDescription: string;
+      pointsRequired: number;
+      voucherCode: string;
+      terms?: string;
+      expiryDate?: string;
+    }): Promise<MerchantOffer> => {
+      const id = `mo-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+      const code = input.voucherCode.trim().toUpperCase();
+      this.sqlite.prepare(`
+        INSERT INTO merchant_offers (
+          id, partner_name, category, offer_title, discount_description,
+          points_required, voucher_code, image_url, terms, is_active, expiry_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)
+      `).run(
+        id,
+        input.partnerName.trim(),
+        input.category.trim() || 'Partner Voucher',
+        input.offerTitle.trim(),
+        input.discountDescription.trim() || input.offerTitle.trim(),
+        Math.max(1, Math.floor(Number(input.pointsRequired) || 100)),
+        code,
+        input.terms?.trim() || 'Valid for verified Staywise residents.',
+        input.expiryDate?.trim() || null
+      );
+      this.syncRootDb();
+      return {
+        id,
+        partnerName: input.partnerName.trim(),
+        category: (input.category.trim() || 'Lifestyle') as MerchantOffer['category'],
+        offerTitle: input.offerTitle.trim(),
+        discountDescription: input.discountDescription.trim() || input.offerTitle.trim(),
+        pointsRequired: Math.max(1, Math.floor(Number(input.pointsRequired) || 100)),
+        voucherCode: code,
+        terms: input.terms?.trim() || 'Valid for verified Staywise residents.',
+        isActive: true,
+        expiryDate: input.expiryDate?.trim() || undefined
+      };
+    },
+
+    deleteOffer: async (id: string): Promise<boolean> => {
+      const res = this.sqlite.prepare('DELETE FROM merchant_offers WHERE id = ?').run(id);
+      if (res.changes > 0) {
+        this.syncRootDb();
+        return true;
+      }
+      return false;
     },
 
     awardPoints: async (params: {

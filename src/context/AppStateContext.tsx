@@ -1050,7 +1050,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (inFlightPromiseRef.current) {
         return inFlightPromiseRef.current;
       }
-      if (Date.now() - lastLoadTimeRef.current < 1500) {
+      if (Date.now() - lastLoadTimeRef.current < 15000) {
         return;
       }
     }

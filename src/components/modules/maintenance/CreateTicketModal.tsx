@@ -37,9 +37,9 @@ export default function CreateTicketModal() {
   const [formData, setFormData] = useState({
     title: '',
     category: 'AC' as 'Electrical' | 'Plumbing' | 'AC' | 'Appliance' | 'Cleaning' | 'Structural' | 'Other',
+    customCategory: '',
     priority: 'Medium' as 'Emergency' | 'High' | 'Medium' | 'Low',
     description: '',
-    estimatedCost: 1800,
     photoAttached: false
   });
 
@@ -47,16 +47,27 @@ export default function CreateTicketModal() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const finalCategory = formData.category === 'Other' && formData.customCategory.trim()
+      ? (`Other: ${formData.customCategory.trim()}` as any)
+      : formData.category;
     createMaintenanceTicket({
       propertyId,
       title: formData.title,
-      category: formData.category,
+      category: finalCategory,
       priority: formData.priority,
       description: formData.description,
-      estimatedCost: Number(formData.estimatedCost),
+      estimatedCost: 0,
       unitNumber,
       propertyName,
       tenantName
+    });
+    setFormData({
+      title: '',
+      category: 'AC',
+      customCategory: '',
+      priority: 'Medium',
+      description: '',
+      photoAttached: false
     });
     setIsCreateTicketOpen(false);
   };
@@ -115,6 +126,7 @@ export default function CreateTicketModal() {
                 <option value="Appliance">Appliances</option>
                 <option value="Cleaning">Deep Cleaning</option>
                 <option value="Structural">Structural / Carpentry</option>
+                <option value="Other">Other (Custom Complaint)</option>
               </select>
             </div>
 
@@ -132,6 +144,20 @@ export default function CreateTicketModal() {
               </select>
             </div>
           </div>
+
+          {formData.category === 'Other' && (
+            <div>
+              <label className="block text-[#171717] font-semibold mb-1">Specify Complaint Type *</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Pest control, Intercom, Lift door, Security gate"
+                value={formData.customCategory}
+                onChange={(e) => setFormData({ ...formData, customCategory: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-[#E8F0EC]/50 border border-[#D2DDD7] text-[#171717] focus:outline-none focus:border-[#06110c] focus:bg-white"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-[#171717] font-semibold mb-1">Detailed Description</label>
