@@ -1345,6 +1345,106 @@ export default function OwnerDashboard() {
                 </div>
               )}
 
+              {/* Owner Verification Checklist (Live from Database) */}
+              {activeRole === 'owner' && (() => {
+                const approvedPropsCount = activeProperties.filter(p => p.verificationStatus === 'APPROVED').length;
+                const docsCount = activeProperties.reduce(
+                  (sum, p) => sum + (Array.isArray(p.submittedDocs) ? p.submittedDocs.length : 0),
+                  0
+                );
+                const completePropsCount = activeProperties.filter(
+                  p => p.verificationStatus === 'APPROVED' && Array.isArray(p.submittedDocs) && p.submittedDocs.length > 0
+                ).length;
+                const ownerChecks = [
+                  {
+                    label: 'Identity / KYC (Aadhaar & PAN)',
+                    ok: ownerKycVerified,
+                    detail: ownerKycVerified ? 'Verified in database' : 'Required before adding properties',
+                    action: !ownerKycVerified ? () => { setOwnerKycError(null); setIsOwnerKycModalOpen(true); } : undefined,
+                    actionLabel: 'Verify KYC'
+                  },
+                  {
+                    label: 'Landlord Verification',
+                    ok: ownerKycVerified,
+                    detail: ownerKycVerified ? 'Landlord eKYC completed' : 'Pending landlord eKYC'
+                  },
+                  {
+                    label: 'Payout Bank Account',
+                    ok: bankAccounts.length > 0,
+                    detail: bankAccounts.length > 0 ? `${bankAccounts.length} bank account(s) connected` : 'Connect bank for rent & deposit payouts',
+                    action: bankAccounts.length === 0 ? () => { setBankStep('details'); setIsAddBankModalOpen(true); } : undefined,
+                    actionLabel: 'Connect Bank'
+                  },
+                  {
+                    label: 'Property Ownership',
+                    ok: approvedPropsCount > 0,
+                    detail: activeProperties.length === 0
+                      ? 'Add a property after completing KYC & Bank'
+                      : `${approvedPropsCount} / ${activeProperties.length} property(s) approved by Admin`
+                  },
+                  {
+                    label: 'Documents Authenticity',
+                    ok: docsCount > 0,
+                    detail: docsCount > 0 ? `${docsCount} deed / agreement document(s) attached` : 'No property deed uploaded yet'
+                  },
+                  {
+                    label: 'Complete Property Verification',
+                    ok: completePropsCount > 0,
+                    detail: completePropsCount > 0 ? `${completePropsCount} property(s) fully verified` : 'Requires Admin approval + documents'
+                  }
+                ];
+                const completedCount = ownerChecks.filter(c => c.ok).length;
+
+                return (
+                  <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 shadow-xs space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#171717]">Owner Verification Checklist</h3>
+                        <p className="text-[11px] text-[#546E7A]">Live status from database — complete Identity KYC and Bank Account before adding properties.</p>
+                      </div>
+                      <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
+                        completedCount === ownerChecks.length
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}>
+                        {completedCount} / {ownerChecks.length} Verified
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                      {ownerChecks.map(item => (
+                        <div
+                          key={item.label}
+                          className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
+                            item.ok ? 'bg-emerald-50/60 border-emerald-200' : 'bg-[#F7F8F6] border-[#D2DDD7]'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            {item.ok ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                            ) : (
+                              <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#171717]">{item.label}</div>
+                              <div className="text-[10px] text-[#546E7A] mt-0.5">{item.detail}</div>
+                            </div>
+                          </div>
+                          {item.action && (
+                            <button
+                              type="button"
+                              onClick={item.action}
+                              className="px-2.5 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                            >
+                              {item.actionLabel}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* ========================================================================= */}
               {/* TOTAL PORTFOLIO GLANCE (DYNAMIC BASED ON ACTIVE PROPERTIES)              */}
               {/* ========================================================================= */}

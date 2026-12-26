@@ -3446,45 +3446,68 @@ Official copy registered in the Staywise Tenancy Portal.`;
                 </div>
               </div>
             </div>
-          ) : (
-            /* Commercial Tenancy & GST Card (No Food Option) */
-            <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D1D5DB] pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-10 w-10 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center font-bold">
-                    <Building className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#171717]">Commercial Lease &amp; Business GST</h3>
-                    <p className="text-xs text-[#546E7A]">Registered GSTIN, Input Tax Credit (ITC) tax invoice, and CAM schedule</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-extrabold px-3 py-1 rounded-full bg-[#06110c] text-white">
-                    Commercial Lease
-                  </span>
-                </div>
-              </div>
+          ) : (() => {
+            /* Commercial Tenancy & GST Card — Strictly Database-Backed (No Mock Data) */
+            const commercialGstin = String(currentTenant.gstin || (userConnection as any)?.gstin || '').trim();
+            const commercialCompany = String(currentTenant.companyName || '').trim();
+            const commercialDocsCount = Array.isArray(tenantProperty?.submittedDocs)
+              ? tenantProperty.submittedDocs.length
+              : 0;
+            const isCommercialPropApproved = tenantProperty?.verificationStatus === 'APPROVED';
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
-                  <div className="font-bold text-[#171717]">Registered Business GSTIN</div>
-                  <div className="text-[11px] text-[#06110c] mt-1 font-mono font-bold">29AABCS1429K1Z5</div>
-                  <div className="text-[10px] text-[#546E7A] mt-0.5">18% GST Input Credit applicable</div>
+            return (
+              <div className="rounded-3xl bg-white border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D1D5DB] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-10 w-10 rounded-2xl bg-[#E8F0EC] text-[#06110c] flex items-center justify-center font-bold">
+                      <Building className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-extrabold text-[#171717]">Commercial Lease &amp; Business GST</h3>
+                      <p className="text-xs text-[#546E7A]">
+                        {commercialCompany ? `${commercialCompany} • ` : ''}Registered GSTIN, maintenance / CAM schedule, and property compliance from database
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-extrabold px-3 py-1 rounded-full bg-[#06110c] text-white">
+                      {isWarehouseTenancy ? 'Warehouse Lease' : 'Commercial Lease'}
+                    </span>
+                  </div>
                 </div>
-                <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
-                  <div className="font-bold text-[#171717]">Monthly CAM Charges</div>
-                  <div className="text-[11px] text-[#06110c] mt-1 font-mono font-bold">₹4,500 / month</div>
-                  <div className="text-[10px] text-[#546E7A] mt-0.5">Common area maintenance &amp; HVAC</div>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
-                  <div className="font-bold text-[#171717]">Loading Dock &amp; Safety</div>
-                  <div className="text-[11px] text-[#06110c] mt-1 font-mono font-bold">NOC Compliant (Active)</div>
-                  <div className="text-[10px] text-[#546E7A] mt-0.5">Commercial cargo access Bay 2</div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
+                    <div className="font-bold text-[#171717]">Registered Business GSTIN</div>
+                    <div className="text-[11px] text-[#06110c] mt-1 font-mono font-bold">
+                      {commercialGstin || 'Not provided'}
+                    </div>
+                    <div className="text-[10px] text-[#546E7A] mt-0.5">
+                      {commercialGstin ? '18% GST Input Credit applicable' : 'Add GSTIN in lease onboarding'}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
+                    <div className="font-bold text-[#171717]">Monthly Maintenance / CAM</div>
+                    <div className="text-[11px] text-[#06110c] mt-1 font-mono font-bold">
+                      ₹{effectiveMaintenance.toLocaleString('en-IN')} / month
+                    </div>
+                    <div className="text-[10px] text-[#546E7A] mt-0.5">
+                      {effectiveMaintenance > 0 ? 'Fetched from property lease record' : 'No monthly maintenance / CAM set'}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
+                    <div className="font-bold text-[#171717]">Property Safety &amp; Approval</div>
+                    <div className="text-[11px] text-[#06110c] mt-1 font-mono font-bold">
+                      {isCommercialPropApproved ? 'Admin Approved' : 'Pending Approval'}
+                    </div>
+                    <div className="text-[10px] text-[#546E7A] mt-0.5">
+                      {commercialDocsCount > 0 ? `${commercialDocsCount} compliance doc(s) attached` : 'No compliance docs uploaded yet'}
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
         </div>
 
@@ -3699,6 +3722,106 @@ Official copy registered in the Staywise Tenancy Portal.`;
         </div>
 
       </div>
+
+      {/* Tenant Verification Checklist (Live from Database) */}
+      {(() => {
+        const tInvs = invoices.filter(
+          i => i.tenantId === currentTenant.id || (currentTenant.email && (i as any).tenantEmail?.toLowerCase() === currentTenant.email.toLowerCase())
+        );
+        const tPaid = tInvs.filter(i => i.status === 'Paid').length;
+        const tOverdue = tInvs.filter(i => i.status === 'Overdue').length;
+        const tIdentityOk = ekycStatus === 'Verified';
+        const tAgreementOk = Boolean(userConnection?.agreementUrl);
+        const tRiskOk = tIdentityOk && tOverdue === 0;
+        const tenantChecks = [
+          {
+            label: 'Identity / KYC (Aadhaar & PAN)',
+            ok: tIdentityOk,
+            detail: tIdentityOk ? 'Verified in database' : 'Pending KYC submission',
+            action: !tIdentityOk ? () => setIsEKYCModalOpen(true) : undefined,
+            actionLabel: 'Verify KYC'
+          },
+          {
+            label: 'Tenant Verification',
+            ok: tIdentityOk,
+            detail: tIdentityOk ? 'Tenant eKYC completed' : 'Pending eKYC verification'
+          },
+          {
+            label: 'Bank Account & Auto-Debit',
+            ok: tenantBankConfirmed,
+            detail: tenantBankConfirmed
+              ? (tenantAutopayEnabled ? 'Bank linked & auto-debit active' : 'Bank linked (enable auto-debit)')
+              : 'Required for refunds & rent auto-debit',
+            action: !tenantBankConfirmed ? () => setIsTenantBankModalOpen(true) : undefined,
+            actionLabel: 'Verify Bank'
+          },
+          {
+            label: 'Agreement e-Signed',
+            ok: tAgreementOk,
+            detail: tAgreementOk ? 'Lease agreement linked in DB' : 'No e-signed agreement attached yet'
+          },
+          {
+            label: 'Rental History / Past Tenancies',
+            ok: tPaid > 0,
+            detail: `${tPaid} paid invoice(s) recorded`
+          },
+          {
+            label: 'Risk Assessment',
+            ok: tRiskOk,
+            detail: tOverdue > 0 ? `${tOverdue} overdue invoice(s)` : (tIdentityOk ? 'Zero overdue dues' : 'Complete KYC first')
+          }
+        ];
+        const doneCount = tenantChecks.filter(c => c.ok).length;
+
+        return (
+          <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-[#171717]">Tenant Verification Checklist</h3>
+                <p className="text-[11px] text-[#546E7A]">Live status from database. For CIBIL eligibility checks &amp; activating Rent Protection, visit the Rent Protect tab.</p>
+              </div>
+              <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
+                doneCount === tenantChecks.length
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}>
+                {doneCount} / {tenantChecks.length} Verified
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {tenantChecks.map(item => (
+                <div
+                  key={item.label}
+                  className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
+                    item.ok ? 'bg-emerald-50/60 border-emerald-200' : 'bg-[#F7F8F6] border-[#D2DDD7]'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    {item.ok ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                    ) : (
+                      <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#171717]">{item.label}</div>
+                      <div className="text-[10px] text-[#546E7A] mt-0.5">{item.detail}</div>
+                    </div>
+                  </div>
+                  {item.action && (
+                    <button
+                      type="button"
+                      onClick={item.action}
+                      className="px-2.5 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                    >
+                      {item.actionLabel}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
       </>
       )}
 

@@ -19,18 +19,6 @@ interface TenantProtectionRow {
   rentalScore: number;
 }
 
-interface TenantVerificationSummary {
-  ekycVerified: boolean;
-  bankVerified: boolean;
-  autopayEnabled: boolean;
-  backgroundConsent: boolean;
-  agreementSigned: boolean;
-  cibilChecked: boolean;
-  paidInvoices: number;
-  overdueInvoices: number;
-  complete: boolean;
-}
-
 export default function RentProtectHub() {
   const { activeRole, addNotification } = useAppState();
   const isAdmin = activeRole === 'admin';
@@ -44,7 +32,6 @@ export default function RentProtectHub() {
   const [rentalScore, setRentalScore] = useState(0);
   const [lastCibil, setLastCibil] = useState<any>(null);
   const [tenantProtections, setTenantProtections] = useState<TenantProtectionRow[]>([]);
-  const [tenantVerification, setTenantVerification] = useState<TenantVerificationSummary | null>(null);
 
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [panInput, setPanInput] = useState('');
@@ -77,7 +64,6 @@ export default function RentProtectHub() {
         setRentalScore(Number(json.data.rentalScore || 0));
         setLastCibil(json.data.lastCibilResult || null);
         setTenantProtections(Array.isArray(json.data.tenantProtections) ? json.data.tenantProtections : []);
-        setTenantVerification(json.data.tenantVerification || null);
       }
     } catch {
       // keep existing UI state on transient error
@@ -299,51 +285,6 @@ export default function RentProtectHub() {
               </div>
             )}
           </form>
-
-          {tenantVerification && (
-            <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <h2 className="text-sm font-extrabold text-[#171717]">My Tenant Verification Status</h2>
-                  <p className="text-[11px] text-[#546E7A]">Complete Identity KYC and Bank Verification to unlock full dashboard access.</p>
-                </div>
-                <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
-                  tenantVerification.complete
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                }`}>
-                  {tenantVerification.complete ? 'Mandatory Steps Complete' : 'Verification Pending'}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-                {[
-                  { label: 'Identity / KYC', ok: tenantVerification.ekycVerified, desc: tenantVerification.ekycVerified ? 'Aadhaar & PAN verified' : 'Pending KYC submission' },
-                  { label: 'Bank & Auto-Debit', ok: tenantVerification.bankVerified, desc: tenantVerification.bankVerified ? 'Bank account linked' : 'Pending bank verification' },
-                  { label: 'Agreement e-Signed', ok: tenantVerification.agreementSigned, desc: tenantVerification.agreementSigned ? 'Lease agreement linked' : 'Not attached yet' },
-                  { label: 'Background Consent', ok: tenantVerification.backgroundConsent, desc: tenantVerification.backgroundConsent ? 'Consent granted' : 'Not granted yet' },
-                  { label: 'CIBIL / Financial Check', ok: tenantVerification.cibilChecked, desc: tenantVerification.cibilChecked ? 'Check submitted' : 'Not checked yet' },
-                  { label: 'Payment Track Record', ok: tenantVerification.paidInvoices > 0 && tenantVerification.overdueInvoices === 0, desc: `${tenantVerification.paidInvoices} paid • ${tenantVerification.overdueInvoices} overdue` }
-                ].map(item => (
-                  <div
-                    key={item.label}
-                    className={`p-3 rounded-2xl border flex items-start gap-2.5 ${
-                      item.ok ? 'bg-emerald-50/60 border-emerald-200' : 'bg-[#F7F8F6] border-[#D2DDD7]'
-                    }`}
-                  >
-                    {item.ok ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
-                    ) : (
-                      <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-bold text-[#171717]">{item.label}</div>
-                      <div className="text-[10px] text-[#546E7A] mt-0.5">{item.desc}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </>
       )}
 
