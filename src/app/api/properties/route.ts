@@ -155,13 +155,37 @@ export async function POST(req: NextRequest) {
       ? rawBody.submittedDocs.map((d: any) => String(d || '').trim()).filter(Boolean)
       : [];
 
-    // 1d. Enforce configurable Subscription Plan Building & Room limits (skip for Admin & demo account)
+    // 1d. Enforce mandatory Owner Verification (eKYC + Payout Bank) & Subscription Plan limits (skip for Admin & demo account)
     const isDemoOrAdmin =
       auth?.user.role === 'admin' ||
       effectiveOwnerId === 'user-owner-vikram' ||
       auth?.user.email === 'owner@staywise.com';
 
     if (!isDemoOrAdmin) {
+      // Mandatory post-signup Owner Verification before adding a property
+      const ownerRecord = await db.users.findById(effectiveOwnerId);
+      const ownerSettings = await db.settings.getForUser(effectiveOwnerId);
+      const hasOwnerKyc = Boolean(
+        ownerRecord?.ekycVerified || (ownerRecord?.aadhaarNumber && ownerRecord?.panNumber)
+      );
+      const hasOwnerBank = Boolean(
+        (ownerSettings?.bankAccount && String(ownerSettings.bankAccount).trim().length >= 6) ||
+        (Array.isArray(ownerSettings?.preferences?.ownerBankAccounts) && ownerSettings.preferences.ownerBankAccounts.length > 0)
+      );
+      if (!hasOwnerKyc || !hasOwnerBank) {
+        const missing = [!hasOwnerKyc ? 'Owner eKYC (Aadhaar & PAN)' : '', !hasOwnerBank ? 'Payout Bank Account' : '']
+          .filter(Boolean)
+          .join(' and ');
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'OWNER_VERIFICATION_REQUIRED',
+            error: `Complete mandatory verification before adding a property: missing ${missing}.`
+          },
+          { status: 403 }
+        );
+      }
+
       const ownerSub = await db.subscriptions.getForUser(effectiveOwnerId);
       const limits = getPlanLimits(ownerSub?.planId || 'starter');
 

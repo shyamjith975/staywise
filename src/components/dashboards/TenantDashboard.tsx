@@ -2325,8 +2325,89 @@ export default function TenantDashboard() {
     }
   }[normalizedCategory];
 
+  const isTenantVerificationGateActive =
+    !isDemoTenant && tenantBankLoaded && (ekycStatus !== 'Verified' || !tenantBankConfirmed);
+
   return (
     <div className="space-y-6 pb-12 font-sans text-[#171717]">
+      {isTenantVerificationGateActive ? (
+        <div className="max-w-2xl mx-auto mt-4 bg-white rounded-3xl border-2 border-amber-300 p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="h-12 w-12 rounded-2xl bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center shrink-0">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <div>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-900 border border-amber-300">
+                Mandatory Post-Signup Verification
+              </span>
+              <h1 className="text-xl sm:text-2xl font-black text-[#171717] mt-1">
+                Complete Your Verification to Unlock Dashboard
+              </h1>
+              <p className="text-xs text-[#546E7A] mt-1">
+                Finish both tenant verification steps below after account creation. Your full dashboard, lease details, rent payments, and Rent Protection unlock immediately once verified.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              ekycStatus === 'Verified' ? 'bg-emerald-50 border-emerald-200' : 'bg-[#F7F8F6] border-[#D2DDD7]'
+            }`}>
+              <div className="min-w-0">
+                <div className="font-extrabold text-sm text-[#171717] flex items-center gap-2">
+                  {ekycStatus === 'Verified' ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <Fingerprint className="h-4 w-4 text-amber-700 shrink-0" />}
+                  <span>1. Tenant Identity / eKYC (Aadhaar &amp; PAN)</span>
+                </div>
+                <p className="text-xs text-[#546E7A] mt-0.5">
+                  {ekycStatus === 'Verified' ? 'Verified and permanently recorded in database.' : 'Required to verify your identity as a Staywise tenant.'}
+                </p>
+              </div>
+              {ekycStatus !== 'Verified' ? (
+                <button
+                  type="button"
+                  onClick={() => setIsEKYCModalOpen(true)}
+                  className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  Verify eKYC
+                </button>
+              ) : (
+                <span className="text-xs font-bold text-emerald-700 shrink-0">Completed ✓</span>
+              )}
+            </div>
+
+            <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              tenantBankConfirmed ? 'bg-emerald-50 border-emerald-200' : 'bg-[#F7F8F6] border-[#D2DDD7]'
+            }`}>
+              <div className="min-w-0">
+                <div className="font-extrabold text-sm text-[#171717] flex items-center gap-2">
+                  {tenantBankConfirmed ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <CreditCard className="h-4 w-4 text-amber-700 shrink-0" />}
+                  <span>2. Bank Account &amp; Auto-Debit Verification</span>
+                </div>
+                <p className="text-xs text-[#546E7A] mt-0.5">
+                  {tenantBankConfirmed ? 'Bank account linked and verified for rent & deposit refunds.' : 'Required for safe deposit refunds and seamless rent auto-debit.'}
+                </p>
+              </div>
+              {!tenantBankConfirmed ? (
+                <button
+                  type="button"
+                  onClick={() => setIsTenantBankModalOpen(true)}
+                  className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  Verify Bank Account
+                </button>
+              ) : (
+                <span className="text-xs font-bold text-emerald-700 shrink-0">Completed ✓</span>
+              )}
+            </div>
+          </div>
+
+          <div className="text-[11px] text-[#546E7A] flex items-center justify-between pt-2 border-t border-[#EEF2F0]">
+            <span>Progress: <b className="text-[#171717]">{[ekycStatus === 'Verified', tenantBankConfirmed].filter(Boolean).length} / 2 completed</b></span>
+            <span>Need help? Use the Help &amp; Support tab.</span>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Resident Greeting Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-3 sm:pb-4 border-b border-[#D2DDD7]">
         <div className="space-y-1">
@@ -3618,6 +3699,8 @@ Official copy registered in the Staywise Tenancy Portal.`;
         </div>
 
       </div>
+      </>
+      )}
 
       {/* Modal Add Roommate (Persists to SQLite + Generates Account & eKYC Invite Link) */}
       {isAddRoommateModalOpen && (

@@ -485,6 +485,20 @@ export default function OwnerDashboard() {
     }
   };
 
+  const handleOpenAddProperty = () => {
+    if (!isDemoAccount && activeRole === 'owner' && (!ownerKycVerified || bankAccounts.length === 0)) {
+      if (!ownerKycVerified) {
+        setOwnerKycError('Complete your Owner eKYC (Aadhaar & PAN) first before adding a property.');
+        setIsOwnerKycModalOpen(true);
+      } else {
+        setBankStep('details');
+        setIsAddBankModalOpen(true);
+      }
+      return;
+    }
+    setIsAddPropertyOpen(true);
+  };
+
   // Document Vault State (Persisted & Scoped per user)
   const [documents, setDocuments] = useState<StoredDocument[]>(() => {
     if (typeof window !== 'undefined' && currentUser?.id) {
@@ -1056,18 +1070,18 @@ export default function OwnerDashboard() {
           </div>
         )}
 
-        {/* Mandatory Compliance Banner: Owner eKYC & Bank Account Setup After Adding a Property */}
-        {ownerProperties.length > 0 && (!ownerKycVerified || bankAccounts.length === 0) && activeRole === 'owner' && (
+        {/* Mandatory Compliance Banner: Owner eKYC & Bank Account Setup Before Adding Properties */}
+        {!isDemoAccount && (!ownerKycVerified || bankAccounts.length === 0) && activeRole === 'owner' && (
           <div className="p-4 sm:p-5 rounded-3xl bg-amber-50 border-2 border-amber-300 shadow-sm space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-sm font-black text-amber-950">
-                    Mandatory Owner Setup Required
+                    Mandatory Owner Verification Required
                   </h3>
                   <p className="text-xs text-amber-800 mt-0.5">
-                    You have registered {ownerProperties.length} {ownerProperties.length === 1 ? 'property' : 'properties'}. Complete both steps below to activate rent collection, escrow settlements, and payouts.
+                    Complete both steps below after account creation to unlock adding properties, rent collection, escrow settlements, and payouts.
                   </p>
                 </div>
               </div>
@@ -1302,7 +1316,7 @@ export default function OwnerDashboard() {
                 <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-dashed border-[#D2DDD7] text-center space-y-4 animate-in fade-in duration-200">
                   <button
                     type="button"
-                    onClick={() => setIsAddPropertyOpen(true)}
+                    onClick={handleOpenAddProperty}
                     className="w-14 h-14 rounded-full bg-[#E8F0EC] hover:bg-[#DCE8E1] border border-[#D2DDD7] hover:border-[#171717] flex items-center justify-center mx-auto text-[#06110c] hover:scale-105 transition-all shadow-xs cursor-pointer group"
                     title="Add Property"
                     aria-label="Add Property"
@@ -1318,7 +1332,7 @@ export default function OwnerDashboard() {
                   <div className="flex flex-col items-center justify-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setIsAddPropertyOpen(true)}
+                      onClick={handleOpenAddProperty}
                       className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#a31c1b] hover:bg-[#8e1817] text-white text-xs font-black shadow-md hover:shadow-lg transition cursor-pointer"
                     >
                       <Plus className="h-4 w-4" />
@@ -2135,7 +2149,7 @@ export default function OwnerDashboard() {
               <div className="py-12 text-center bg-white rounded-2xl border border-dashed border-[#D2DDD7] p-8 space-y-3">
                 <button
                   type="button"
-                  onClick={() => setIsAddPropertyOpen(true)}
+                  onClick={handleOpenAddProperty}
                   className="w-12 h-12 rounded-full bg-[#E8F0EC] hover:bg-[#DCE8E1] border border-[#D2DDD7] hover:border-[#171717] flex items-center justify-center mx-auto text-[#06110c] hover:scale-105 transition-all shadow-xs cursor-pointer group"
                   title="Add Property"
                   aria-label="Add Property"
@@ -2147,7 +2161,7 @@ export default function OwnerDashboard() {
                 <div>
                   <button
                     type="button"
-                    onClick={() => setIsAddPropertyOpen(true)}
+                    onClick={handleOpenAddProperty}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#171717] hover:bg-[#06110c] text-white text-xs font-bold transition shadow-xs cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />

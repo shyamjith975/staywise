@@ -2,6 +2,30 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
 import { getAuthenticatedUser } from '../../../../lib/security/authorization';
 
+export interface TenantProtectionRow {
+  tenantId: string;
+  userId: string;
+  name: string;
+  email: string;
+  propertyName: string;
+  unitNumber: string;
+  protectionActive: boolean;
+  ekycVerified: boolean;
+  bankVerified: boolean;
+  backgroundConsent: boolean;
+  cibilChecked: boolean;
+  rentalScore: number;
+}
+
+function hasBankDetails(settings: any): boolean {
+  if (!settings) return false;
+  if (settings.bankAccount && String(settings.bankAccount).trim().length >= 6) return true;
+  const prefs = settings.preferences || {};
+  if (prefs.tenantBankConfirmed) return true;
+  if (Array.isArray(prefs.ownerBankAccounts) && prefs.ownerBankAccounts.length > 0) return true;
+  return false;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const auth = await getAuthenticatedUser(req);
@@ -42,40 +66,112 @@ export async function GET(req: NextRequest) {
     const hasAgreement = Boolean(myConn?.agreementUrl);
     const hasDocs = Boolean(myProp && Array.isArray(myProp.submittedDocs) && myProp.submittedDocs.length > 0);
     const identityVerified = Boolean(myUser?.ekycVerified || (myUser?.aadhaarNumber && myUser?.panNumber));
+    const bankVerified = hasBankDetails(userSettings);
     const landlordVerified = Boolean(landlordUser?.ekycVerified);
     const propertyApproved = Boolean(myProp && myProp.verificationStatus === 'APPROVED');
 
     // Compute transparent rental score strictly from real DB verification signals (0-100)
     let rentalScore = 0;
     if (identityVerified) rentalScore += 20;
-    if (propertyApproved) rentalScore += 20;
+    if (bankVerified) rentalScore += 15;
+    if (propertyApproved) rentalScore += 15;
     if (hasDocs) rentalScore += 15;
     if (hasAgreement) rentalScore += 15;
-    if (landlordVerified) rentalScore += 10;
-    if (paidCount > 0 && overdueCount === 0) rentalScore += 20;
-    else if (myInvoices.length > 0 && overdueCount === 0) rentalScore += 10;
+    if (landlordVerified) rentalScore += 5;
+    if (paidCount > 0 && overdueCount === 0) rentalScore += 15;
+    else if (myInvoices.length > 0 && overdueCount === 0) rentalScore += 5;
 
-    const verificationChecklist = [
-      { key: 'identity', label: 'Identity / KYC', verified: identityVerified, detail: identityVerified ? 'Aadhaar & PAN verified in DB' : 'Pending KYC submission' },
-      { key: 'property', label: 'Property Ownership', verified: propertyApproved, detail: propertyApproved ? `${myProp?.name} approved by Admin` : 'Pending admin property approval' },
-      { key: 'documents', label: 'Documents Authenticity', verified: hasDocs, detail: hasDocs ? `${myProp?.submittedDocs?.length} document(s) attached` : 'No property deed uploaded' },
-      { key: 'rental_history', label: 'Rental History / Past Tenancies', verified: paidCount > 0, detail: `${paidCount} paid invoice(s) recorded` },
-      { key: 'background', label: 'Background Check (With Consent)', verified: Boolean(userSettings?.preferences?.backgroundConsent), detail: userSettings?.preferences?.backgroundConsent ? 'Consent granted' : 'Consent not granted yet' },
-      { key: 'agreement', label: 'Agreement e-Signed', verified: hasAgreement, detail: hasAgreement ? 'Lease agreement linked' : 'No e-signed agreement attached' },
-      { key: 'risk', label: 'Risk Assessment', verified: overdueCount === 0 && identityVerified, detail: overdueCount > 0 ? `${overdueCount} overdue invoice(s)` : 'Zero overdue dues' },
-      { key: 'tenant_ver', label: 'Tenant Verification', verified: identityVerified, detail: identityVerified ? 'Verified' : 'Pending' },
-      { key: 'landlord_ver', label: 'Landlord Verification', verified: landlordVerified, detail: landlordVerified ? 'Verified' : 'Pending landlord eKYC' },
-      { key: 'society_ver', label: 'Society Verification', verified: Boolean(userSettings?.preferences?.societyVerified), detail: userSettings?.preferences?.societyVerified ? 'Confirmed' : 'Pending society confirmation' },
-      { key: 'complete_prop', label: 'Complete Property Verification', verified: propertyApproved && hasDocs, detail: propertyApproved && hasDocs ? 'Complete' : 'Incomplete' },
-      { key: 'financial_check', label: 'Financial History Check', verified: Boolean(userSettings?.preferences?.lastCibilResult), detail: userSettings?.preferences?.lastCibilResult ? `Checked (${userSettings.preferences.lastCibilResult.status})` : 'Not checked yet' },
-      { key: 'police_ver', label: 'Police Verification', verified: Boolean(userSettings?.preferences?.policeVerified), detail: userSettings?.preferences?.policeVerified ? 'Verified' : 'Pending external verification' },
-      { key: 'court_check', label: 'Court Records Check', verified: Boolean(userSettings?.preferences?.courtCheckDone), detail: userSettings?.preferences?.courtCheckDone ? 'Verified' : 'Pending external verification' },
-      { key: 'rental_score', label: 'Rental Score', verified: rentalScore >= 60, detail: `${rentalScore} / 100` }
-    ];
+    // For Owner & Admin: build tenant protections list showing which tenants activated Rent Protection
+    let tenantProtections: TenantProtectionRow[] = [];
+    if (auth.user.role === 'owner' || auth.user.role === 'admin') {
+      const isDemoOwner = auth.user.id === 'user-owner-vikram' || auth.user.email === 'owner@staywise.com';
+      const ownerPropIds = new Set(
+        allProps
+          .filter(p =>
+            auth.user.role === 'admin' ||
+            p.ownerId === auth.user.id ||
+            (isDemoOwner && p.ownerId === 'user-owner-vikram')
+          )
+          .map(p => p.id)
+      );
+
+      const scopedTenants = allTenants.filter(
+        t => t.status !== 'Moved Out' && (auth.user.role === 'admin' || (t.propertyId && ownerPropIds.has(t.propertyId)))
+      );
+
+      const userMap = new Map(allUsers.map(u => [u.id, u]));
+      const userByEmail = new Map(allUsers.map(u => [u.email.toLowerCase(), u]));
+      const propMap = new Map(allProps.map(p => [p.id, p]));
+
+      tenantProtections = await Promise.all(
+        scopedTenants.map(async (t) => {
+          const linkedUser = (t.userId && userMap.get(t.userId)) || (t.email ? userByEmail.get(t.email.toLowerCase()) : undefined);
+          const tSettings = linkedUser ? await db.settings.getForUser(linkedUser.id) : null;
+          const tProp = t.propertyId ? propMap.get(t.propertyId) : undefined;
+          const tInvoices = allInvoices.filter(i => i.tenantId === t.id);
+          const tPaid = tInvoices.filter(i => i.status === 'Paid').length;
+          const tOverdue = tInvoices.filter(i => i.status === 'Overdue').length;
+          const tConn = allConns.find(
+            c => (linkedUser && c.tenantUserId === linkedUser.id) || (t.email && c.tenantEmail?.toLowerCase() === t.email.toLowerCase())
+          );
+
+          const tIdentity = Boolean(linkedUser?.ekycVerified || (linkedUser?.aadhaarNumber && linkedUser?.panNumber));
+          const tBank = hasBankDetails(tSettings);
+          const tPropApproved = Boolean(tProp && tProp.verificationStatus === 'APPROVED');
+          const tDocs = Boolean(tProp && Array.isArray(tProp.submittedDocs) && tProp.submittedDocs.length > 0);
+          const tAgreement = Boolean(tConn?.agreementUrl);
+
+          let tScore = 0;
+          if (tIdentity) tScore += 20;
+          if (tBank) tScore += 15;
+          if (tPropApproved) tScore += 15;
+          if (tDocs) tScore += 15;
+          if (tAgreement) tScore += 15;
+          if (tPaid > 0 && tOverdue === 0) tScore += 20;
+          else if (tInvoices.length > 0 && tOverdue === 0) tScore += 10;
+
+          return {
+            tenantId: t.id,
+            userId: linkedUser?.id || t.userId || '',
+            name: t.name,
+            email: t.email,
+            propertyName: t.propertyName || tProp?.name || 'Property',
+            unitNumber: t.unitNumber || '-',
+            protectionActive: Boolean(tSettings?.preferences?.rentProtectionActive),
+            ekycVerified: tIdentity,
+            bankVerified: tBank,
+            backgroundConsent: Boolean(tSettings?.preferences?.backgroundConsent),
+            cibilChecked: Boolean(tSettings?.preferences?.lastCibilResult),
+            rentalScore: tScore
+          };
+        })
+      );
+    }
+
+    const ownerVerification = {
+      ekycVerified: identityVerified,
+      bankVerified,
+      propertiesApproved: propertyApproved,
+      documentsUploaded: hasDocs,
+      complete: identityVerified && bankVerified
+    };
+
+    const tenantVerification = {
+      ekycVerified: identityVerified,
+      bankVerified,
+      autopayEnabled: Boolean(userSettings?.preferences?.tenantAutopayEnabled),
+      backgroundConsent: Boolean(userSettings?.preferences?.backgroundConsent),
+      agreementSigned: hasAgreement,
+      cibilChecked: Boolean(userSettings?.preferences?.lastCibilResult),
+      paidInvoices: paidCount,
+      overdueInvoices: overdueCount,
+      complete: identityVerified && bankVerified
+    };
 
     return NextResponse.json({
       success: true,
       data: {
+        role: auth.user.role,
         protectionActive: Boolean(userSettings?.preferences?.rentProtectionActive),
         backgroundConsent: Boolean(userSettings?.preferences?.backgroundConsent),
         apiKeyConfigured: Boolean(rawKey),
@@ -83,7 +179,9 @@ export async function GET(req: NextRequest) {
         providerName,
         lastCibilResult: userSettings?.preferences?.lastCibilResult || null,
         rentalScore,
-        verificationChecklist
+        ownerVerification,
+        tenantVerification,
+        tenantProtections
       }
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
@@ -102,8 +200,14 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || '').toUpperCase();
 
-    // 1. Tenant / Owner toggle Rent Protection Activate / Deactivate
+    // 1. Tenant-only toggle Rent Protection Activate / Deactivate
     if (action === 'TOGGLE_PROTECTION') {
+      if (auth.user.role !== 'tenant') {
+        return NextResponse.json(
+          { success: false, error: 'FORBIDDEN: Rent Protection activation is available strictly for tenants.' },
+          { status: 403 }
+        );
+      }
       const enabled = Boolean(body.enabled);
       await db.settings.save({
         userId: auth.user.id,
@@ -145,8 +249,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 3. CIBIL Score & Eligibility Check
+    // 3. Tenant-only CIBIL Score & Eligibility Check
     if (action === 'CHECK_CIBIL') {
+      if (auth.user.role !== 'tenant') {
+        return NextResponse.json(
+          { success: false, error: 'FORBIDDEN: CIBIL score & eligibility checks are strictly for tenants.' },
+          { status: 403 }
+        );
+      }
       const pan = String(body.pan || '').trim().toUpperCase();
       if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
         return NextResponse.json(
