@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
+import { computePropertyOccupancy } from '../../../lib/occupancy/calculator';
+import ParkingManagementPanel from '../parking/ParkingManagementPanel';
 import { PGBed, PGBedStatus } from '../../../types';
 import { 
   BedDouble, 
@@ -31,22 +33,38 @@ import {
   Warehouse,
   SlidersHorizontal,
   ExternalLink,
-  MapPin
+  MapPin,
+  UserPlus,
+  LayoutGrid,
+  List,
+  Car
 } from 'lucide-react';
 
 export default function PGBedManagementView() {
   const { 
+    currentUser,
+    activeRole,
     pgBeds, 
     pgRooms, 
     pgMeals, 
+    addPgMeal,
+    updatePgMeal,
+    deletePgMeal,
     properties,
+    tenants,
+    invoices,
     updatePGBedStatus, 
     addNotification,
     setIsAddPropertyOpen,
-    setActiveView 
+    setIsExistingTenantWizardOpen,
+    setTenantWizardPrefill,
+    setActiveView,
+    foodMenuItems,
+    addFoodMenuItem,
+    deleteFoodMenuItem
   } = useAppState();
 
-  const [activeTab, setActiveTab] = useState<'LISTINGS' | 'BEDS' | 'ELECTRICITY' | 'MEALS' | 'HOSTEL'>('LISTINGS');
+  const [activeTab, setActiveTab] = useState<'LISTINGS' | 'BEDS' | 'MEALS' | 'HOSTEL' | 'PARKING'>('LISTINGS');
   const [listingCategoryFilter, setListingCategoryFilter] = useState<'ALL' | 'PG' | 'ROOM' | 'COMMERCIAL' | 'RESIDENTIAL'>('ALL');
   const [selectedFloor, setSelectedFloor] = useState<number | 'ALL'>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
@@ -55,19 +73,437 @@ export default function PGBedManagementView() {
   const [selectedRoomFilter, setSelectedRoomFilter] = useState<string | null>(null);
   const [selectedPropertyFilter, setSelectedPropertyFilter] = useState<string | null>(null);
 
-  // PG Dashboard Metrics
-  const totalBeds = 120; // PG Portfolio Capacity
-  const occupiedBeds = pgBeds.filter(b => b.status === 'Occupied').length + 89; // active inventory
-  const vacantBeds = pgBeds.filter(b => b.status === 'Available').length + 17;
-  const reservedBeds = pgBeds.filter(b => b.status === 'Reserved').length + 4;
-  const noticeBeds = pgBeds.filter(b => b.status === 'Notice Given').length;
-  const occupancyPercent = ((occupiedBeds / totalBeds) * 100).toFixed(1);
-  const expectedRevenue = 840000;
-  const collectedRevenue = 790000;
-  const pendingRevenue = 50000;
+  const openAssignModalForBed = (bed?: PGBed | null) => {
+    if (bed) {
+      setTenantWizardPrefill({
+        propertyId: bed.propertyId,
+        roomNumber: bed.roomNumber,
+        bedCode: bed.bedCode,
+        sharingType: bed.sharingType,
+        monthlyRent: Number(bed.monthlyRent) || 0,
+        deposit: Number(bed.deposit) || (Number(bed.monthlyRent) || 0) * 2,
+        tenancyType: 'PG'
+      });
+    } else {
+      setTenantWizardPrefill(null);
+    }
+    setIsExistingTenantWizardOpen(true);
+  };
+  const [bedViewMode, setBedViewMode] = useState<'ROOM_WISE' | 'GRID'>('ROOM_WISE');
 
-  // Filtered Beds - strictly matches selectedRoomFilter if chosen
-  const filteredBeds = pgBeds.filter(bed => {
+  // Meal Modal State
+  const [isMealModalOpen, setIsMealModalOpen] = useState(false);
+  const [editingMealId, setEditingMealId] = useState<string | null>(null);
+  const [mealForm, setMealForm] = useState<{
+    propertyId: string;
+    mealType: 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks';
+    menu: string;
+    vendor: string;
+    costPerMeal: number;
+    optedInCount: number;
+  }>({
+    propertyId: '',
+    mealType: 'Breakfast',
+    menu: '',
+    vendor: '',
+    costPerMeal: 0,
+    optedInCount: 0
+  });
+  const [isSavingMeal, setIsSavingMeal] = useState(false);
+  const [mealError, setMealError] = useState('');
+  const [confirmDeleteMealId, setConfirmDeleteMealId] = useState<string | null>(null);
+  const [deletingMealId, setDeletingMealId] = useState<string | null>(null);
+
+  // Submeter modal state
+  const [isUpdateSubmeterModalOpen, setIsUpdateSubmeterModalOpen] = useState(false);
+  const [meterModalRoomId, setMeterModalRoomId] = useState<string>('');
+  const [meterModalReading, setMeterModalReading] = useState<number>(0);
+  const [meterModalSplitMethod, setMeterModalSplitMethod] = useState<'Equal' | 'Submeter' | 'Room-level'>('Submeter');
+  const [meterModalRate, setMeterModalRate] = useState<number>(8.5);
+
+  // Total building bill state for electricity split calculation
+  const isDemoAccountInitial = currentUser?.email === 'owner@staywise.com' || currentUser?.id === 'user-owner-vikram' || activeRole === 'admin';
+  const [totalBuildingBill, setTotalBuildingBill] = useState<number>(isDemoAccountInitial ? 20000 : 0);
+
+  // Local room overrides for manual submeter updates
+  const [roomOverrides, setRoomOverrides] = useState<Record<string, { submeterReading: number; electricitySplitMethod: 'Equal' | 'Submeter' | 'Room-level' }>>({});
+
+  // Daily Food Menu Item Modal State
+  const [isFoodModalOpen, setIsFoodModalOpen] = useState(false);
+  const [foodItemForm, setFoodItemForm] = useState({
+    propertyId: '',
+    name: '',
+    category: 'Standard' as 'Standard' | 'Special' | 'Add-on',
+    mealType: 'Breakfast' as 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks',
+    dietaryTag: 'Vegetarian' as 'Vegetarian' | 'Non-Vegetarian' | 'Jain',
+    price: 0,
+    availableTimings: '07:30 - 10:00 AM',
+    description: ''
+  });
+  const [isSavingFood, setIsSavingFood] = useState(false);
+  const [foodError, setFoodError] = useState('');
+  const [confirmDeleteFoodId, setConfirmDeleteFoodId] = useState<string | null>(null);
+  const [deletingFoodId, setDeletingFoodId] = useState<string | null>(null);
+
+  // Check demo account vs real new onboarded owner
+  const isDemoAccount = currentUser?.email === 'owner@staywise.com' || currentUser?.id === 'user-owner-vikram' || activeRole === 'admin';
+
+  // Demo vs dynamic guardian & visitor states
+  const [guardianContacts, setGuardianContacts] = useState(isDemoAccount ? [
+    { id: 'g-1', studentName: 'Aditya Verma (Bed 101-A)', guardianName: 'Rajesh Verma (Father)', phone: '+91 98410 88219', status: 'Verified' },
+    { id: 'g-2', studentName: 'Varun Nair (Bed 101-B)', guardianName: 'S. Nair (Mother)', phone: '+91 94470 33100', status: 'Verified' }
+  ] : []);
+  const [isAddGuardianModalOpen, setIsAddGuardianModalOpen] = useState(false);
+  const [guardianForm, setGuardianForm] = useState({
+    studentName: '',
+    guardianName: '',
+    relationship: 'Father',
+    phone: ''
+  });
+
+  const [hostelVisitors, setHostelVisitors] = useState(isDemoAccount ? [
+    { id: 'v-1', name: 'Meenakshi Verma', purpose: 'Visiting Aditya (Room 101) • 4:00 PM - 6:30 PM', status: 'Checked Out' },
+    { id: 'v-2', name: 'Praveen K. (Laptop Repair)', purpose: 'Authorized Tech Vendor • In Common Room', status: 'Inside Campus' }
+  ] : []);
+  const [isLogVisitorModalOpen, setIsLogVisitorModalOpen] = useState(false);
+  const [visitorForm, setVisitorForm] = useState({
+    name: '',
+    purpose: '',
+    status: 'Inside Campus' as 'Inside Campus' | 'Checked Out'
+  });
+
+  // Helper to classify property types cleanly
+  const isPgPropertyType = (t?: string) => {
+    const l = (t || '').toLowerCase();
+    return l.includes('pg') || l.includes('hostel') || l.includes('co-living') || l.includes('coliving') || l.includes('dorm') || l.includes('student housing') || l.includes('working-professional');
+  };
+  const isCommercialPropertyType = (t?: string) => {
+    const l = (t || '').toLowerCase();
+    return l.includes('commercial') || l.includes('office') || l.includes('warehouse') || l.includes('godown') || l.includes('industrial') || l.includes('retail') || l.includes('shop') || l.includes('coworking') || l.includes('factory');
+  };
+
+  // Scope properties strictly to owner (Admin sees ALL properties platform-wide, including newly approved PGs!)
+  const userOwnedProperties = React.useMemo(
+    () => (activeRole === 'admin' ? properties : properties.filter(p => p.ownerId === currentUser?.id)),
+    [activeRole, properties, currentUser?.id]
+  );
+  const pgPropertiesList = React.useMemo(
+    () => userOwnedProperties.filter(p => isPgPropertyType(p.type)),
+    [userOwnedProperties]
+  );
+  const commercialPropertiesList = React.useMemo(
+    () => userOwnedProperties.filter(p => isCommercialPropertyType(p.type)),
+    [userOwnedProperties]
+  );
+  const residentialPropertiesList = React.useMemo(
+    () => userOwnedProperties.filter(p => !isPgPropertyType(p.type) && !isCommercialPropertyType(p.type)),
+    [userOwnedProperties]
+  );
+
+  // Build room->property lookup for exact matching (prevents Room 101 collisions across multiple PGs)
+  const roomToPropId = React.useMemo(() => {
+    const map = new Map<string, string>();
+    pgRooms.forEach(r => map.set(r.id, r.propertyId));
+    return map;
+  }, [pgRooms]);
+
+  const propNameById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    properties.forEach(p => map.set(p.id, p.name));
+    return map;
+  }, [properties]);
+
+  // Real DB rooms scoped to user's PG properties
+  const dbPgRooms = React.useMemo(() => {
+    const allowedIds = new Set(userOwnedProperties.map(p => p.id));
+    return pgRooms.filter(r => allowedIds.has(r.propertyId));
+  }, [pgRooms, userOwnedProperties]);
+
+  // Per-property beds: use real DB pg_beds when available, synthesize ONLY for PG properties that have zero DB beds
+  const { allEffectiveBeds, allEffectiveRooms } = React.useMemo(() => {
+    const targetProps = pgPropertiesList;
+    const allBedsOut: (PGBed & { propertyId: string; propertyName: string })[] = [];
+    const allRoomsOut: Array<{
+      id: string;
+      propertyId: string;
+      propertyName: string;
+      roomNumber: string;
+      floor: number;
+      sharingType: string;
+      electricitySplitMethod: 'Equal' | 'Submeter' | 'Room-level';
+      submeterReading?: number;
+      roomRentTotal: number;
+    }> = [];
+
+    targetProps.forEach(prop => {
+      const propDbRooms = dbPgRooms.filter(r => r.propertyId === prop.id);
+      const propDbRoomIds = new Set(propDbRooms.map(r => r.id));
+      const propDbBeds = pgBeds.filter(
+        b => b.propertyId === prop.id || propDbRoomIds.has(b.roomId) || roomToPropId.get(b.roomId) === prop.id
+      );
+
+      if (propDbRooms.length > 0 && propDbBeds.length > 0) {
+        propDbRooms.forEach(r => {
+          allRoomsOut.push({
+            id: r.id,
+            propertyId: prop.id,
+            propertyName: prop.name,
+            roomNumber: r.roomNumber,
+            floor: r.floor,
+            sharingType: r.sharingType,
+            electricitySplitMethod: r.electricitySplitMethod || 'Submeter',
+            submeterReading: r.submeterReading,
+            roomRentTotal: r.roomRentTotal
+          });
+        });
+        propDbBeds.forEach(b => {
+          const matchedRoom = propDbRooms.find(r => r.id === b.roomId);
+          // If the bed's assigned tenant has already Moved Out, treat the bed as Available immediately!
+          const bedTenantRecord = b.tenantId ? tenants.find(t => t.id === b.tenantId) : undefined;
+          const isStaleMovedOut = Boolean(bedTenantRecord && bedTenantRecord.status === 'Moved Out');
+
+          // Fallback live tenant match for legacy onboarded PG tenants whose bed row wasn't flipped to Occupied yet
+          const matchedTenant = (b.status !== 'Occupied' || isStaleMovedOut)
+            ? tenants.find(t =>
+                t.status !== 'Moved Out' &&
+                t.propertyId === prop.id &&
+                b.bedCode &&
+                String(t.unitNumber || '').trim().toLowerCase() === b.bedCode.trim().toLowerCase()
+              )
+            : undefined;
+          allBedsOut.push({
+            ...b,
+            sharingType: matchedRoom?.sharingType || b.sharingType,
+            status: matchedTenant ? 'Occupied' : (isStaleMovedOut ? 'Available' : b.status),
+            tenantId: matchedTenant ? matchedTenant.id : (isStaleMovedOut ? undefined : b.tenantId),
+            tenantName: matchedTenant ? matchedTenant.name : (isStaleMovedOut ? undefined : b.tenantName),
+            tenantPhone: matchedTenant ? matchedTenant.phone : (isStaleMovedOut ? undefined : b.tenantPhone),
+            propertyId: prop.id,
+            propertyName: prop.name
+          });
+        });
+      } else if (propDbRooms.length > 0) {
+        // Property has real DB rooms with room-wise sharing types, but zero beds saved yet:
+        // preserve EACH room's exact sharingType & rent instead of defaulting to 2-Sharing!
+        const propTenants = tenants.filter(t => t.propertyId === prop.id && t.status !== 'Moved Out');
+        let tCursor = 0;
+
+        const bedsCountFromSharing = (s?: string): number => {
+          if (!s) return 2;
+          const m = String(s).match(/(\d+)/);
+          if (m) return Math.min(8, Math.max(1, parseInt(m[1], 10)));
+          const sl = String(s).toLowerCase();
+          if (sl.includes('single')) return 1;
+          if (sl.includes('triple')) return 3;
+          if (sl.includes('quad')) return 4;
+          return 2;
+        };
+
+        propDbRooms.forEach(r => {
+          const bedCount = bedsCountFromSharing(r.sharingType);
+          const perBedRent = Math.max(500, Math.round((Number(r.roomRentTotal) || 0) / bedCount));
+          allRoomsOut.push({
+            id: r.id,
+            propertyId: prop.id,
+            propertyName: prop.name,
+            roomNumber: r.roomNumber,
+            floor: r.floor,
+            sharingType: r.sharingType,
+            electricitySplitMethod: r.electricitySplitMethod || 'Submeter',
+            submeterReading: r.submeterReading,
+            roomRentTotal: r.roomRentTotal
+          });
+          for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+            const bedCode = `${r.roomNumber}-${String.fromCharCode(65 + bIdx)}`;
+            const matchedTenant = propTenants.find(
+              t => t.unitNumber && String(t.unitNumber).trim().toLowerCase() === bedCode.toLowerCase()
+            ) || propTenants[tCursor++];
+            allBedsOut.push({
+              id: `synth-bed-${prop.id}-${bedCode}`,
+              bedCode,
+              roomId: r.id,
+              propertyId: prop.id,
+              propertyName: prop.name,
+              roomNumber: r.roomNumber,
+              floor: r.floor,
+              sharingType: r.sharingType,
+              status: matchedTenant ? 'Occupied' : 'Available',
+              monthlyRent: matchedTenant?.monthlyRent || perBedRent,
+              deposit: (matchedTenant?.monthlyRent || perBedRent) * 2,
+              tenantId: matchedTenant?.id,
+              tenantName: matchedTenant?.name,
+              tenantPhone: matchedTenant?.phone,
+              ac: true,
+              attachedBath: true,
+              foodIncluded: Boolean(matchedTenant?.hasFood),
+              wifiIncluded: true,
+              laundryIncluded: true
+            });
+          }
+        });
+      } else {
+        // Synthesize fallback room/bed inventory ONLY for this property
+        const propTenants = tenants.filter(t => t.propertyId === prop.id && t.status !== 'Moved Out');
+        const totalUnits = Math.max(1, prop.totalUnits || 1);
+        const rentPerUnit = Math.max(500, Math.round((prop.expectedMonthlyRent || 10000) / totalUnits));
+        const roomsCount = Math.max(1, Math.ceil(totalUnits / 2));
+        let remaining = totalUnits;
+        let tCursor = 0;
+
+        for (let rIdx = 1; rIdx <= roomsCount; rIdx++) {
+          const floor = Math.ceil(rIdx / 4);
+          const roomNum = `${floor}${String(((rIdx - 1) % 4) + 1).padStart(2, '0')}`;
+          const roomId = `synth-room-${prop.id}-${roomNum}`;
+          const bedCount = Math.min(2, Math.max(1, remaining));
+          remaining -= bedCount;
+          const sharingLabel = bedCount === 1 ? 'Single' : '2-Sharing';
+
+          allRoomsOut.push({
+            id: roomId,
+            propertyId: prop.id,
+            propertyName: prop.name,
+            roomNumber: roomNum,
+            floor,
+            sharingType: sharingLabel,
+            electricitySplitMethod: 'Submeter',
+            submeterReading: 0,
+            roomRentTotal: rentPerUnit * bedCount
+          });
+
+          for (let bIdx = 0; bIdx < bedCount; bIdx++) {
+            const bedCode = `${roomNum}-${String.fromCharCode(65 + bIdx)}`;
+            const assignedTenant = propTenants[tCursor++];
+            allBedsOut.push({
+              id: `synth-bed-${prop.id}-${bedCode}`,
+              bedCode,
+              roomId,
+              propertyId: prop.id,
+              propertyName: prop.name,
+              roomNumber: roomNum,
+              floor,
+              sharingType: sharingLabel,
+              status: assignedTenant ? 'Occupied' : 'Available',
+              monthlyRent: assignedTenant?.monthlyRent || rentPerUnit,
+              deposit: (assignedTenant?.monthlyRent || rentPerUnit) * 2,
+              tenantId: assignedTenant?.id,
+              tenantName: assignedTenant?.name,
+              tenantPhone: assignedTenant?.phone,
+              ac: true,
+              attachedBath: true,
+              foodIncluded: Boolean(assignedTenant?.hasFood),
+              wifiIncluded: true,
+              laundryIncluded: true
+            });
+          }
+        }
+      }
+    });
+
+    return { allEffectiveBeds: allBedsOut, allEffectiveRooms: allRoomsOut };
+  }, [pgPropertiesList, dbPgRooms, pgBeds, tenants, roomToPropId]);
+
+  // Exact rent status lookup per tenant/bed from real invoices
+  const getBedPaymentInfo = React.useCallback((bed: PGBed & { propertyId: string }) => {
+    if (bed.status !== 'Occupied') {
+      return { paidAmount: 0, dueAmount: 0, paymentStatus: bed.status === 'Available' ? 'Unrented' as const : 'N/A' as const };
+    }
+    const matchingInvoices = invoices.filter(inv =>
+      (bed.tenantId && inv.tenantId === bed.tenantId) ||
+      (bed.tenantName && inv.propertyId === bed.propertyId && inv.tenantName?.toLowerCase() === bed.tenantName.toLowerCase())
+    );
+    if (matchingInvoices.length === 0) {
+      return { paidAmount: 0, dueAmount: bed.monthlyRent || 0, paymentStatus: 'Due' as const };
+    }
+    const paidAmount = matchingInvoices.reduce((s, i) => s + (Number(i.paidAmount) || 0), 0);
+    const totalAmount = matchingInvoices.reduce((s, i) => s + (Number(i.totalAmount) || 0), 0);
+    const dueAmount = Math.max(0, totalAmount - paidAmount);
+    const hasOverdue = matchingInvoices.some(i => i.status === 'Overdue');
+    const paymentStatus = paidAmount >= totalAmount && totalAmount > 0
+      ? 'Paid' as const
+      : paidAmount > 0
+      ? 'Partial' as const
+      : hasOverdue
+      ? 'Overdue' as const
+      : 'Due' as const;
+    return { paidAmount, dueAmount, paymentStatus };
+  }, [invoices]);
+
+  // Compute exact metrics for any property
+  const getPropertyPgMetrics = React.useCallback((propId: string) => {
+    const pRooms = allEffectiveRooms.filter(r => r.propertyId === propId);
+    const pBeds = allEffectiveBeds.filter(b => b.propertyId === propId);
+    const occupied = pBeds.filter(b => b.status === 'Occupied');
+    const vacant = pBeds.filter(b => b.status === 'Available');
+    const expectedFromBeds = pBeds.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+    const unrentedLoss = vacant.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+    const propObj = properties.find(p => p.id === propId);
+    const paidInvoicesSum = invoices
+      .filter(i => i.propertyId === propId && (i.status === 'Paid' || Number(i.paidAmount) > 0))
+      .reduce((s, i) => s + (Number(i.paidAmount) || 0), 0);
+    const collectedExact = Math.max(paidInvoicesSum, Number(propObj?.collectedRent) || 0);
+    const occupiedRentTotal = occupied.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+    const pendingFromOccupied = Math.max(0, occupiedRentTotal - paidInvoicesSum);
+
+    const sharingCounts: Record<string, number> = {};
+    pRooms.forEach(r => {
+      sharingCounts[r.sharingType] = (sharingCounts[r.sharingType] || 0) + 1;
+    });
+
+    return {
+      roomsCount: pRooms.length,
+      totalBeds: pBeds.length,
+      occupiedCount: occupied.length,
+      vacantCount: vacant.length,
+      occupancyPct: pBeds.length > 0 ? Math.round((occupied.length / pBeds.length) * 1000) / 10 : 0,
+      expectedRent: expectedFromBeds > 0 ? expectedFromBeds : (propObj?.expectedMonthlyRent || 0),
+      collectedRent: collectedExact,
+      unrentedLoss,
+      pendingFromOccupied,
+      sharingCounts
+    };
+  }, [allEffectiveRooms, allEffectiveBeds, properties, invoices]);
+
+  // Apply selectedPropertyFilter to active beds & rooms
+  const scopedBeds = React.useMemo(
+    () => (selectedPropertyFilter ? allEffectiveBeds.filter(b => b.propertyId === selectedPropertyFilter) : allEffectiveBeds),
+    [allEffectiveBeds, selectedPropertyFilter]
+  );
+  const activePgRooms = React.useMemo(
+    () => (selectedPropertyFilter ? allEffectiveRooms.filter(r => r.propertyId === selectedPropertyFilter) : allEffectiveRooms),
+    [allEffectiveRooms, selectedPropertyFilter]
+  );
+  const availableFloors = React.useMemo(
+    () => Array.from(new Set(scopedBeds.map(b => b.floor))).sort((a, b) => a - b),
+    [scopedBeds]
+  );
+
+  // Dynamic PG Dashboard Metrics (exact from scoped beds + invoices!)
+  const totalBeds = scopedBeds.length;
+  const occupiedBedsList = scopedBeds.filter(b => b.status === 'Occupied');
+  const vacantBedsList = scopedBeds.filter(b => b.status === 'Available');
+  const occupiedBeds = occupiedBedsList.length;
+  const vacantBeds = vacantBedsList.length;
+  const reservedBeds = scopedBeds.filter(b => b.status === 'Reserved').length;
+  const occupancyPercent = totalBeds > 0 ? ((occupiedBeds / totalBeds) * 100).toFixed(1) : '0.0';
+
+  const expectedRevenue = scopedBeds.reduce((acc, b) => acc + (Number(b.monthlyRent) || 0), 0);
+  const unrentedRevenueLoss = vacantBedsList.reduce((acc, b) => acc + (Number(b.monthlyRent) || 0), 0);
+  const collectedRevenue = React.useMemo(() => {
+    const propIds = selectedPropertyFilter ? [selectedPropertyFilter] : pgPropertiesList.map(p => p.id);
+    const invSum = invoices
+      .filter(i => propIds.includes(i.propertyId) && (i.status === 'Paid' || Number(i.paidAmount) > 0))
+      .reduce((s, i) => s + (Number(i.paidAmount) || 0), 0);
+    const propCollectedSum = pgPropertiesList
+      .filter(p => propIds.includes(p.id))
+      .reduce((s, p) => s + (Number(p.collectedRent) || 0), 0);
+    return Math.max(invSum, propCollectedSum);
+  }, [selectedPropertyFilter, pgPropertiesList, invoices]);
+  const occupiedExpectedRent = occupiedBedsList.reduce((acc, b) => acc + (Number(b.monthlyRent) || 0), 0);
+  const pendingRevenue = Math.max(0, expectedRevenue - collectedRevenue);
+  const pendingFromOccupiedTotal = Math.max(0, occupiedExpectedRent - collectedRevenue);
+
+  // Filtered Beds
+  const filteredBeds = scopedBeds.filter(bed => {
     if (selectedRoomFilter && bed.roomNumber !== selectedRoomFilter) return false;
     if (selectedFloor !== 'ALL' && bed.floor !== selectedFloor) return false;
     if (selectedStatus !== 'ALL' && bed.status !== selectedStatus) return false;
@@ -75,12 +511,51 @@ export default function PGBedManagementView() {
       const q = searchQuery.toLowerCase();
       return (
         bed.bedCode.toLowerCase().includes(q) ||
-        bed.roomNumber.includes(q) ||
+        bed.roomNumber.toLowerCase().includes(q) ||
+        bed.propertyName.toLowerCase().includes(q) ||
         (bed.tenantName && bed.tenantName.toLowerCase().includes(q))
       );
     }
     return true;
   });
+
+  // Group filtered beds by Room (unique by propertyId + roomNumber)
+  const groupedRooms = React.useMemo(() => {
+    const map = new Map<string, {
+      key: string;
+      propertyId: string;
+      propertyName: string;
+      roomNumber: string;
+      floor: number;
+      sharingType: string;
+      beds: (PGBed & { propertyId: string; propertyName: string })[];
+    }>();
+    filteredBeds.forEach(bed => {
+      const key = `${bed.propertyId}::${bed.roomNumber}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.beds.push(bed);
+      } else {
+        map.set(key, {
+          key,
+          propertyId: bed.propertyId,
+          propertyName: bed.propertyName,
+          roomNumber: bed.roomNumber,
+          floor: bed.floor,
+          sharingType: bed.sharingType,
+          beds: [bed]
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.propertyName !== b.propertyName) return a.propertyName.localeCompare(b.propertyName);
+      if (a.floor !== b.floor) return a.floor - b.floor;
+      return a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true });
+    });
+  }, [filteredBeds]);
+
+  // Suppress unused helper warning
+  void propNameById; void pendingFromOccupiedTotal;
 
   const getStatusColor = (status: PGBedStatus) => {
     switch (status) {
@@ -112,7 +587,7 @@ export default function PGBedManagementView() {
     <div className="space-y-6 font-sans">
       
       {/* Top Banner & Overview */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-[#e3e1d8] shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-[#D2DDD7] shadow-sm">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
@@ -120,22 +595,22 @@ export default function PGBedManagementView() {
             </span>
             <span className="text-xs text-slate-500 font-medium">PGs • Private Rooms • Commercial Buildings • Residential</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#19251f]">
+          <h1 className="text-xl sm:text-2xl font-black text-[#171717]">
             Bed, Room &amp; Building Universe
           </h1>
-          <p className="text-xs text-[#6e7972]">
+          <p className="text-xs text-[#666666]">
             Comprehensive multi-asset inventory management with PG bed state machines, private rooms, commercial floors, and sub-meter power.
           </p>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#f7f6f2] border border-[#e8e6de] self-start md:self-auto overflow-x-auto max-w-full">
+        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] self-start md:self-auto overflow-x-auto max-w-full">
           <button
             onClick={() => setActiveTab('LISTINGS')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
               activeTab === 'LISTINGS'
-                ? 'bg-[#19251f] text-white shadow-sm'
-                : 'text-[#6e7972] hover:text-[#19251f]'
+                ? 'bg-[#06110c] text-white shadow-xs'
+                : 'text-[#546E7A] hover:text-[#171717]'
             }`}
           >
             <Building2 className="h-3.5 w-3.5" />
@@ -145,30 +620,19 @@ export default function PGBedManagementView() {
             onClick={() => setActiveTab('BEDS')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
               activeTab === 'BEDS'
-                ? 'bg-[#19251f] text-white shadow-sm'
-                : 'text-[#6e7972] hover:text-[#19251f]'
+                ? 'bg-[#06110c] text-white shadow-xs'
+                : 'text-[#546E7A] hover:text-[#171717]'
             }`}
           >
             <BedDouble className="h-3.5 w-3.5" />
             <span>Bed Grid</span>
           </button>
           <button
-            onClick={() => setActiveTab('ELECTRICITY')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
-              activeTab === 'ELECTRICITY'
-                ? 'bg-[#19251f] text-white shadow-sm'
-                : 'text-[#6e7972] hover:text-[#19251f]'
-            }`}
-          >
-            <Zap className="h-3.5 w-3.5" />
-            <span>Electricity Split</span>
-          </button>
-          <button
             onClick={() => setActiveTab('MEALS')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
               activeTab === 'MEALS'
-                ? 'bg-[#19251f] text-white shadow-sm'
-                : 'text-[#6e7972] hover:text-[#19251f]'
+                ? 'bg-[#06110c] text-white shadow-xs'
+                : 'text-[#546E7A] hover:text-[#171717]'
             }`}
           >
             <Utensils className="h-3.5 w-3.5" />
@@ -178,34 +642,45 @@ export default function PGBedManagementView() {
             onClick={() => setActiveTab('HOSTEL')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
               activeTab === 'HOSTEL'
-                ? 'bg-[#19251f] text-white shadow-sm'
-                : 'text-[#6e7972] hover:text-[#19251f]'
+                ? 'bg-[#06110c] text-white shadow-xs'
+                : 'text-[#546E7A] hover:text-[#171717]'
             }`}
           >
             <Users className="h-3.5 w-3.5" />
             <span>Hostel &amp; Visitors</span>
           </button>
+          <button
+            onClick={() => setActiveTab('PARKING')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+              activeTab === 'PARKING'
+                ? 'bg-[#06110c] text-white shadow-xs'
+                : 'text-[#546E7A] hover:text-[#171717]'
+            }`}
+          >
+            <Car className="h-3.5 w-3.5" />
+            <span>Bike &amp; Car Parking</span>
+          </button>
         </div>
       </div>
 
-      {/* SECTION 5: PG Dashboard Key Metrics Cards */}
+      {/* SECTION 5: PG Dashboard Key Metrics Cards (Live & Scoped to Active Property) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-        <div className="p-3.5 rounded-2xl bg-white border border-[#e3e1d8] shadow-sm">
+        <div className="p-3.5 rounded-2xl bg-white border border-[#D2DDD7] shadow-sm">
           <div className="text-[10px] uppercase font-bold text-slate-400">Total Beds</div>
           <div className="text-xl font-black text-slate-900 mt-1">{totalBeds}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">3 Floors • 24 Rooms</div>
+          <div className="text-[10px] text-slate-500 mt-0.5">{activePgRooms.length} Active Rooms</div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white border border-indigo-200/80 shadow-sm">
-          <div className="text-[10px] uppercase font-bold text-indigo-600">Occupied</div>
+          <div className="text-[10px] uppercase font-bold text-indigo-600">Rented / Occupied</div>
           <div className="text-xl font-black text-indigo-950 mt-1">{occupiedBeds}</div>
           <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">{occupancyPercent}% Occupancy</div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white border border-emerald-200 shadow-sm">
-          <div className="text-[10px] uppercase font-bold text-emerald-700">Vacant Beds</div>
+          <div className="text-[10px] uppercase font-bold text-emerald-700">Vacant / Unrented</div>
           <div className="text-xl font-black text-emerald-950 mt-1">{vacantBeds}</div>
-          <div className="text-[10px] text-emerald-600 font-medium mt-0.5">Ready for Check-in</div>
+          <div className="text-[10px] text-emerald-600 font-medium mt-0.5">{vacantBeds > 0 ? 'Ready to Rent' : 'Fully Rented'}</div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white border border-amber-200 shadow-sm">
@@ -214,22 +689,34 @@ export default function PGBedManagementView() {
           <div className="text-[10px] text-amber-600 font-medium mt-0.5">Deposits Received</div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-white border border-[#e3e1d8] shadow-sm">
-          <div className="text-[10px] uppercase font-bold text-slate-400">Expected Rev</div>
-          <div className="text-xl font-black text-slate-900 mt-1">₹8.4L</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">₹7,000 avg/bed</div>
+        <div className="p-3.5 rounded-2xl bg-white border border-[#D2DDD7] shadow-sm">
+          <div className="text-[10px] uppercase font-bold text-slate-400">Expected (Full)</div>
+          <div className="text-xl font-black text-slate-900 mt-1">
+            ₹{expectedRevenue.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[10px] text-slate-500 mt-0.5">
+            {totalBeds > 0 ? `₹${Math.round(expectedRevenue / totalBeds).toLocaleString('en-IN')} avg/bed` : '₹0 avg'}
+          </div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-white border border-[#e3e1d8] shadow-sm">
-          <div className="text-[10px] uppercase font-bold text-emerald-700">Collected</div>
-          <div className="text-xl font-black text-emerald-900 mt-1">₹7.9L</div>
-          <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">94.0% Collected</div>
+        <div className="p-3.5 rounded-2xl bg-white border border-emerald-300 shadow-sm">
+          <div className="text-[10px] uppercase font-bold text-emerald-700">Rent Collected</div>
+          <div className="text-xl font-black text-emerald-900 mt-1">
+            ₹{collectedRevenue.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">
+            {expectedRevenue > 0 ? `${Math.round((collectedRevenue / expectedRevenue) * 100)}% Collected` : '0%'}
+          </div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white border border-rose-200 shadow-sm col-span-2 sm:col-span-1">
-          <div className="text-[10px] uppercase font-bold text-rose-600">Pending Rent</div>
-          <div className="text-xl font-black text-rose-950 mt-1">₹50K</div>
-          <div className="text-[10px] text-rose-600 font-medium mt-0.5">4 Tenants Overdue</div>
+          <div className="text-[10px] uppercase font-bold text-rose-600">Unrented Loss</div>
+          <div className="text-xl font-black text-rose-950 mt-1">
+            ₹{unrentedRevenueLoss.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[10px] text-rose-600 font-medium mt-0.5">
+            {vacantBeds} unrented • ₹{pendingRevenue.toLocaleString('en-IN')} total gap
+          </div>
         </div>
       </div>
 
@@ -237,7 +724,7 @@ export default function PGBedManagementView() {
       {activeTab === 'LISTINGS' && (
         <div className="space-y-5">
           {/* Controls Bar */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#e3e1d8] shadow-sm">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#D2DDD7] shadow-sm">
             {/* Category Filter Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
               {[
@@ -252,8 +739,8 @@ export default function PGBedManagementView() {
                   onClick={() => setListingCategoryFilter(cat.id as any)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
                     listingCategoryFilter === cat.id
-                      ? 'bg-[#19251f] text-white shadow-sm'
-                      : 'bg-[#f7f6f2] text-slate-600 hover:text-slate-900 hover:bg-[#edece6]'
+                      ? 'bg-[#171717] text-white shadow-sm'
+                      : 'bg-[#E8F0EC] text-slate-600 hover:text-slate-900 hover:bg-[#E8F0EC]'
                   }`}
                 >
                   {cat.icon}
@@ -261,479 +748,384 @@ export default function PGBedManagementView() {
                 </button>
               ))}
             </div>
-
-            {/* Quick Action: Add Property / Space */}
-            <button
-              onClick={() => setIsAddPropertyOpen(true)}
-              className="py-2 px-4 rounded-xl bg-[#274235] hover:bg-[#1e352a] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              <span>+ Add to Universe</span>
-            </button>
           </div>
 
-          {/* ASSET SECTION 1: PG & Co-Living Properties */}
-          {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'PG') && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <BedDouble className="h-4 w-4 text-indigo-600" />
-                  <h2 className="font-extrabold text-[#19251f] text-sm">Managed PG &amp; Co-Living Buildings</h2>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                    2 Properties • 168 Total Beds
-                  </span>
-                </div>
-                <button 
-                  onClick={() => setActiveTab('BEDS')}
-                  className="text-xs font-bold text-indigo-700 hover:underline flex items-center gap-1"
-                >
-                  <span>Open Bed Grid State Machine</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
+          {userOwnedProperties.length === 0 ? (
+            <div className="bg-white rounded-3xl p-10 border-2 border-dashed border-[#D2DDD7] text-center space-y-4 animate-in fade-in duration-200">
+              <Building2 className="h-12 w-12 text-slate-300 mx-auto" />
+              <div className="space-y-1">
+                <h3 className="text-base font-extrabold text-[#171717]">No assets or properties registered yet</h3>
+                <p className="text-xs text-[#666666] max-w-md mx-auto">
+                  Your asset universe is currently clean. Use the <span className="font-semibold text-[#06110c]">+ Add Property</span> button to start managing rooms, beds, and tenants.
+                </p>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Staywise Urban PG */}
-                <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] shadow-sm hover:shadow-md transition space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-indigo-600 tracking-wider flex items-center gap-1.5 flex-wrap">
-                        <span>PG / Co-Living • Bangalore</span>
-                        <span className="px-2 py-0.5 rounded bg-indigo-100/80 text-indigo-900 font-mono text-[9px] font-black">ID: PG-BLR-001</span>
-                      </div>
-                      <h3 className="text-base font-black text-slate-900">Staywise Urban PG &amp; Co-Living</h3>
-                      <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                        <MapPin className="h-3 w-3 text-slate-400" />
-                        <span>Koramangala 4th Block, Bangalore</span>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      80.8% Occupied
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-[#f7f6f2] border border-[#e8e6de] text-center">
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Capacity</span>
-                      <span className="text-sm font-black text-slate-800">120 Beds</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Rooms</span>
-                      <span className="text-sm font-black text-slate-800">24 Rooms</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Monthly Rev</span>
-                      <span className="text-sm font-black text-emerald-700">₹8.4L/mo</span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">3 Meals Included</span>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">Sub-meter Power</span>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">Biometric Gate</span>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">High-Speed Wi-Fi</span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#f0eee6]">
-                    <button
-                      onClick={() => {
-                        setSelectedRoomFilter(null);
-                        setSelectedPropertyFilter('Staywise Urban PG');
-                        setActiveTab('BEDS');
-                      }}
-                      className="py-2 px-2 rounded-xl bg-[#19251f] hover:bg-[#274235] text-white text-xs font-bold text-center transition"
-                    >
-                      Bed Grid
-                    </button>
-                    <button
-                      onClick={() => {
-                        setSelectedRoomFilter(null);
-                        setSelectedPropertyFilter('Staywise Urban PG');
-                        setActiveTab('ELECTRICITY');
-                      }}
-                      className="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold text-center transition"
-                    >
-                      Power Split
-                    </button>
-                    <button
-                      onClick={() => setActiveTab('MEALS')}
-                      className="py-2 px-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-bold text-center transition"
-                    >
-                      Mess / Meals
-                    </button>
-                  </div>
-                </div>
-
-                {/* Indiranagar Co-Living */}
-                <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] shadow-sm hover:shadow-md transition space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-indigo-600 tracking-wider flex items-center gap-1.5 flex-wrap">
-                        <span>Hostel &amp; Co-Living • Bangalore</span>
-                        <span className="px-2 py-0.5 rounded bg-indigo-100/80 text-indigo-900 font-mono text-[9px] font-black">ID: PG-BLR-002</span>
-                      </div>
-                      <h3 className="text-base font-black text-slate-900">Indiranagar Executive Co-Living</h3>
-                      <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                        <MapPin className="h-3 w-3 text-slate-400" />
-                        <span>100 Feet Road, Indiranagar</span>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      91.6% Occupied
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-[#f7f6f2] border border-[#e8e6de] text-center">
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Capacity</span>
-                      <span className="text-sm font-black text-slate-800">48 Beds</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Rooms</span>
-                      <span className="text-sm font-black text-slate-800">12 Rooms</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 font-bold block">Monthly Rev</span>
-                      <span className="text-sm font-black text-emerald-700">₹4.2L/mo</span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">Single &amp; 2-Sharing</span>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">Rooftop Lounge</span>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-600">CCTV &amp; Warden</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#f0eee6]">
-                    <button
-                      onClick={() => setActiveTab('HOSTEL')}
-                      className="py-2 px-3 rounded-xl bg-[#19251f] hover:bg-[#274235] text-white text-xs font-bold text-center transition"
-                    >
-                      Warden &amp; Visitors
-                    </button>
-                    <button
-                      onClick={() => {
-                        setSelectedRoomFilter(null);
-                        setSelectedPropertyFilter('Indiranagar Executive Co-Living');
-                        setActiveTab('BEDS');
-                      }}
-                      className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold text-center transition"
-                    >
-                      Inspect Beds
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <button
+                onClick={() => setIsAddPropertyOpen(true)}
+                className="px-4 py-2 rounded-xl bg-[#06110c] text-white text-xs font-bold cursor-pointer"
+              >
+                + Add Property
+              </button>
             </div>
-          )}
-
-          {/* ASSET SECTION 2: Individual Rentable Rooms & Studios */}
-          {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'ROOM') && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <DoorOpen className="h-4 w-4 text-emerald-600" />
-                  <h2 className="font-extrabold text-[#19251f] text-sm">Individual Rooms &amp; Studio Suites</h2>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    4 Active Units
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                {[
-                  {
-                    code: 'Room 101',
-                    uniqueId: 'ROOM-101',
-                    roomNumber: '101',
-                    type: 'Private Single Studio',
-                    property: 'Staywise Urban PG',
-                    floor: 1,
-                    rent: 18000,
-                    occupant: 'Rohan Verma',
-                    status: 'Occupied',
-                    ac: true,
-                    submeter: 'SUB-101 (248 kWh)',
-                    attachedBath: true
-                  },
-                  {
-                    code: 'Room 102',
-                    uniqueId: 'ROOM-102',
-                    roomNumber: '102',
-                    type: 'Deluxe 2-Bed Sharing',
-                    property: 'Staywise Urban PG',
-                    floor: 1,
-                    rent: 24000,
-                    occupant: 'Shyam Nair & 1 Vacant',
-                    status: 'Partially Occupied',
-                    ac: true,
-                    submeter: 'SUB-102 (312 kWh)',
-                    attachedBath: true
-                  },
-                  {
-                    code: 'Room 201',
-                    uniqueId: 'ROOM-201',
-                    roomNumber: '201',
-                    type: 'Executive Balcony Studio',
-                    property: 'Staywise Urban PG',
-                    floor: 2,
-                    rent: 18000,
-                    occupant: 'Priya Menon',
-                    status: 'Occupied',
-                    ac: true,
-                    submeter: 'SUB-201 (189 kWh)',
-                    attachedBath: true
-                  },
-                  {
-                    code: 'Room 304',
-                    uniqueId: 'ROOM-304',
-                    roomNumber: '304',
-                    type: 'Single Working Professional',
-                    property: 'Staywise Urban PG',
-                    floor: 3,
-                    rent: 16500,
-                    occupant: 'None (Ready)',
-                    status: 'Available',
-                    ac: false,
-                    submeter: 'SUB-304 (0 kWh)',
-                    attachedBath: true
-                  },
-                ].map((room, idx) => (
-                  <div key={idx} className="bg-white p-4 rounded-2xl border border-[#e3e1d8] space-y-3 shadow-sm hover:border-[#274235] transition">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-black text-slate-900">{room.code}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 font-mono text-[9px] font-bold">
-                          {room.uniqueId}
-                        </span>
-                      </div>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                        room.status === 'Available' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                      }`}>
-                        {room.status}
+          ) : (
+            <>
+              {/* ASSET SECTION 1: LIVE PG & Co-Living Properties (Includes ALL Approved & Pending PGs) */}
+              {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'PG') && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BedDouble className="h-4 w-4 text-indigo-600" />
+                      <h2 className="font-extrabold text-[#171717] text-sm">Managed PG &amp; Co-Living Buildings</h2>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {pgPropertiesList.length} {pgPropertiesList.length === 1 ? 'Property' : 'Properties'} • {allEffectiveBeds.length} Total Beds
                       </span>
                     </div>
-
-                    <div className="space-y-1">
-                      <div className="text-xs font-bold text-slate-800">{room.type}</div>
-                      <div className="text-[11px] text-slate-500">{room.property} • Floor {room.floor}</div>
-                      <div className="text-sm font-black text-[#19251f] pt-1">₹{room.rent.toLocaleString('en-IN')}<span className="text-[10px] font-medium text-slate-400">/mo</span></div>
-                    </div>
-
-                    <div className="pt-2 border-t border-[#f0eee6] space-y-1 text-[11px] text-slate-600">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400 font-medium">Tenant:</span>
-                        <span className="font-bold text-slate-800 truncate max-w-[120px]">{room.occupant}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400 font-medium">Power Meter:</span>
-                        <span className="font-mono text-[10px] font-bold text-amber-700">{room.submeter}</span>
-                      </div>
-                    </div>
-
-                    {/* Choose Room's Bed Grid OR Power Option */}
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        onClick={() => {
-                          setSelectedRoomFilter(room.roomNumber);
-                          setActiveTab('BEDS');
-                        }}
-                        className="py-1.5 px-2 rounded-xl bg-[#19251f] hover:bg-[#274235] text-white text-[11px] font-bold transition flex items-center justify-center gap-1 shadow-sm"
-                        title={`View Bed Grid for Room ${room.roomNumber} only`}
-                      >
-                        <BedDouble className="h-3 w-3" />
-                        <span>Bed Grid</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setSelectedRoomFilter(room.roomNumber);
-                          setActiveTab('ELECTRICITY');
-                        }}
-                        className="py-1.5 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold transition flex items-center justify-center gap-1"
-                        title={`View Electricity Split for Room ${room.roomNumber} only`}
-                      >
-                        <Zap className="h-3 w-3 text-amber-600" />
-                        <span>Power Split</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ASSET SECTION 3: Commercial Buildings & Complex Units */}
-          {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'COMMERCIAL') && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Briefcase className="h-4 w-4 text-teal-600" />
-                  <h2 className="font-extrabold text-[#19251f] text-sm">Commercial Buildings, Offices &amp; Logistics</h2>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
-                    2 Properties • 50,500 sq.ft
-                  </span>
-                </div>
-                <button 
-                  onClick={() => setActiveView('commercial')}
-                  className="text-xs font-bold text-teal-700 hover:underline flex items-center gap-1"
-                >
-                  <span>Open Commercial &amp; CAM Hub</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Commercial Tech Park */}
-                <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] shadow-sm space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-teal-600 tracking-wider flex items-center gap-1.5 flex-wrap">
-                        <span>Commercial Office Building • Bangalore</span>
-                        <span className="px-2 py-0.5 rounded bg-teal-100/80 text-teal-900 font-mono text-[9px] font-black">ID: COMM-BLR-001</span>
-                      </div>
-                      <h3 className="text-base font-black text-slate-900">Prestige Meridian Commercial Centre</h3>
-                      <div className="text-xs text-slate-500">4 Floors • 18,500 sq.ft Carpet Area • ₹18/sq.ft CAM Pool</div>
-                    </div>
-                    <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      90.2% Leased
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-[#f7f6f2] border border-[#e8e6de] space-y-2 text-xs">
-                    <div className="flex items-center justify-between font-bold text-slate-700">
-                      <span>Floor 1: Suite 101 — BlueFin Capital</span>
-                      <span className="font-black text-slate-900">₹1,80,000 + ₹57,600 CAM</span>
-                    </div>
-                    <div className="flex items-center justify-between font-bold text-slate-700">
-                      <span>Floor 2: Suite 201 — AeroSys Technologies</span>
-                      <span className="font-black text-slate-900">₹2,40,000 + ₹81,000 CAM</span>
-                    </div>
-                    <div className="flex items-center justify-between font-bold text-slate-700">
-                      <span>Floor 3: Suite 304 — Vacant Mid-size Office</span>
-                      <span className="font-bold text-amber-700">₹65,000 asking</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#f0eee6]">
                     <button
-                      onClick={() => setActiveView('commercial')}
-                      className="py-2 px-3 rounded-xl bg-[#19251f] hover:bg-[#274235] text-white text-xs font-bold text-center transition"
+                      onClick={() => {
+                        setSelectedPropertyFilter(null);
+                        setSelectedRoomFilter(null);
+                        setActiveTab('BEDS');
+                      }}
+                      className="text-xs font-bold text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
                     >
-                      Commercial Leases
-                    </button>
-                    <button
-                      onClick={() => setActiveView('commercial')}
-                      className="py-2 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 text-xs font-bold text-center transition"
-                    >
-                      CAM Expense Audit
+                      <span>Open Room &amp; Bed Grid</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                </div>
 
-                {/* Logistics & Cargo Park */}
-                <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] shadow-sm space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-teal-600 tracking-wider flex items-center gap-1.5 flex-wrap">
-                        <span>Industrial Warehouse &amp; Logistics • Kochi</span>
-                        <span className="px-2 py-0.5 rounded bg-teal-100/80 text-teal-900 font-mono text-[9px] font-black">ID: COMM-COK-002</span>
-                      </div>
-                      <h3 className="text-base font-black text-slate-900">Cochin Port Logistics &amp; Cargo Hub</h3>
-                      <div className="text-xs text-slate-500">32,000 sq.ft • 4 Heavy Loading Docks • Fire Safety Certified</div>
+                  {pgPropertiesList.length === 0 ? (
+                    <div className="bg-white p-6 rounded-2xl border border-dashed border-[#D2DDD7] text-center text-xs text-slate-500">
+                      No PG or Co-Living properties added yet. Click <b>+ Add Property</b> and select <b>PG / Co-Living</b> to configure room-wise sharing.
                     </div>
-                    <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      100% Leased
-                    </span>
-                  </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {pgPropertiesList.map(prop => {
+                        const m = getPropertyPgMetrics(prop.id);
+                        const isApproved = prop.verificationStatus !== 'PENDING' && prop.verificationStatus !== 'REJECTED';
+                        const sharingEntries = Object.entries(m.sharingCounts);
+                        return (
+                          <div key={prop.id} className="bg-white p-5 rounded-3xl border border-[#D2DDD7] shadow-sm hover:shadow-md transition space-y-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="text-[10px] uppercase font-bold text-indigo-600 tracking-wider flex items-center gap-1.5 flex-wrap">
+                                  <span>{prop.type} • {prop.city || 'India'}</span>
+                                  <span className={`px-2 py-0.5 rounded font-bold text-[9px] border ${
+                                    isApproved
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}>
+                                    {isApproved ? 'Approved & Live' : prop.verificationStatus || 'Pending Audit'}
+                                  </span>
+                                </div>
+                                <h3 className="text-base font-black text-slate-900 mt-0.5 truncate">{prop.name}</h3>
+                                <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+                                  <MapPin className="h-3 w-3 text-slate-400 shrink-0" />
+                                  <span className="truncate">{prop.address}</span>
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                                {m.occupancyPct}% Rented
+                              </span>
+                            </div>
 
-                  <div className="p-3 rounded-2xl bg-[#f7f6f2] border border-[#e8e6de] space-y-2 text-xs">
-                    <div className="flex items-center justify-between font-bold text-slate-700">
-                      <span>Zone A: Bay 1-2 — TransIndia Cold Storage</span>
-                      <span className="font-black text-slate-900">₹2,80,000/mo</span>
+                            <div className="grid grid-cols-4 gap-2 p-3 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] text-center">
+                              <div>
+                                <span className="text-[9px] text-slate-500 font-bold block uppercase">Rooms</span>
+                                <span className="text-sm font-black text-slate-900">{m.roomsCount}</span>
+                              </div>
+                              <div>
+                                <span className="text-[9px] text-indigo-700 font-bold block uppercase">Rented</span>
+                                <span className="text-sm font-black text-indigo-900">{m.occupiedCount}/{m.totalBeds}</span>
+                              </div>
+                              <div>
+                                <span className="text-[9px] text-emerald-700 font-bold block uppercase">Vacant</span>
+                                <span className="text-sm font-black text-emerald-800">{m.vacantCount}</span>
+                              </div>
+                              <div>
+                                <span className="text-[9px] text-rose-700 font-bold block uppercase">Unrented ₹</span>
+                                <span className="text-xs font-black text-rose-800">₹{m.unrentedLoss.toLocaleString('en-IN')}</span>
+                              </div>
+                            </div>
+
+                            {/* Exact Rent Collected Strip */}
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                                <span className="text-[10px] font-bold text-emerald-800">Rent Collected</span>
+                                <span className="font-black text-emerald-950">₹{m.collectedRent.toLocaleString('en-IN')}</span>
+                              </div>
+                              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                                <span className="text-[10px] font-bold text-slate-600">Full Potential</span>
+                                <span className="font-black text-slate-900">₹{m.expectedRent.toLocaleString('en-IN')}</span>
+                              </div>
+                            </div>
+
+                            {/* Room-Wise Sharing Breakdown Pills */}
+                            <div className="flex flex-wrap gap-1.5 text-[10px]">
+                              {sharingEntries.length > 0 ? sharingEntries.map(([tier, cnt]) => (
+                                <span key={tier} className="px-2 py-0.5 rounded-md bg-white border border-[#D2DDD7] font-bold text-slate-700">
+                                  {cnt} {cnt === 1 ? 'room' : 'rooms'} • {tier}
+                                </span>
+                              )) : (
+                                <span className="px-2 py-0.5 rounded-md bg-white border border-[#D2DDD7] font-semibold text-slate-500">
+                                  {prop.totalUnits} Beds Configured
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E8F0EC]">
+                              <button
+                                onClick={() => {
+                                  setSelectedPropertyFilter(prop.id);
+                                  setSelectedRoomFilter(null);
+                                  setSelectedStatus('ALL');
+                                  setSelectedFloor('ALL');
+                                  setBedViewMode('ROOM_WISE');
+                                  setActiveTab('BEDS');
+                                }}
+                                className="py-2 px-2 rounded-xl bg-[#171717] hover:bg-[#06110c] text-white text-xs font-bold text-center transition cursor-pointer"
+                              >
+                                Rooms &amp; Beds
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setSelectedPropertyFilter(prop.id);
+                                  setSelectedRoomFilter(null);
+                                  setSelectedStatus('Available');
+                                  setSelectedFloor('ALL');
+                                  setBedViewMode('ROOM_WISE');
+                                  setActiveTab('BEDS');
+                                }}
+                                className="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold text-center transition cursor-pointer"
+                              >
+                                Vacant ({m.vacantCount})
+                              </button>
+                              <button
+                                onClick={() => setActiveView('reports')}
+                                className="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold text-center transition cursor-pointer"
+                              >
+                                Expenses
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <div className="flex items-center justify-between font-bold text-slate-700">
-                      <span>Zone B: Bay 3-4 — Apex E-Commerce Fulfillment</span>
-                      <span className="font-black text-slate-900">₹1,70,000/mo</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#f0eee6]">
-                    <button
-                      onClick={() => setActiveView('commercial')}
-                      className="py-2 px-3 rounded-xl bg-[#19251f] hover:bg-[#274235] text-white text-xs font-bold text-center transition"
-                    >
-                      Bay Compliance
-                    </button>
-                    <button
-                      onClick={() => setActiveView('maintenance')}
-                      className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold text-center transition"
-                    >
-                      AMC Work Orders
-                    </button>
-                  </div>
+                  )}
                 </div>
-              </div>
-            </div>
-          )}
+              )}
 
-          {/* ASSET SECTION 4: Residential Apartments & Flats */}
-          {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'RESIDENTIAL') && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Home className="h-4 w-4 text-amber-600" />
-                  <h2 className="font-extrabold text-[#19251f] text-sm">Residential Apartments, Villas &amp; Duplexes</h2>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                    2 Buildings • 8 Total Units
-                  </span>
-                </div>
-                <button 
-                  onClick={() => setActiveView('properties')}
-                  className="text-xs font-bold text-amber-700 hover:underline flex items-center gap-1"
-                >
-                  <span>Open Properties &amp; Units</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Beach Road */}
-                <div className="bg-white p-4 rounded-2xl border border-[#e3e1d8] space-y-2">
+              {/* ASSET SECTION 2: Room-Level Overview (Live rooms from DB) */}
+              {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'ROOM') && activePgRooms.length > 0 && (
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-slate-900 text-xs">Beach Road Luxury Apartments</h3>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[9px] font-bold">ID: RES-CCJ-001</span>
+                      <DoorOpen className="h-4 w-4 text-emerald-600" />
+                      <h2 className="font-extrabold text-[#171717] text-sm">Individual PG Rooms Overview</h2>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        {activePgRooms.length} Active Rooms
+                      </span>
                     </div>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">100% Occupied</span>
                   </div>
-                  <p className="text-[11px] text-slate-500">4 Luxury 3BHK Oceanfront units • Kozhikode Beach</p>
-                  <div className="text-xs font-black text-slate-900">₹1,40,000/mo Total Rent Collected</div>
-                </div>
 
-                {/* Palm Grove */}
-                <div className="bg-white p-4 rounded-2xl border border-[#e3e1d8] space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    {activePgRooms.slice(0, 12).map(room => {
+                      const rBeds = allEffectiveBeds.filter(b => b.roomId === room.id);
+                      const occ = rBeds.filter(b => b.status === 'Occupied').length;
+                      const vac = rBeds.filter(b => b.status === 'Available').length;
+                      const roomTotalRent = rBeds.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+                      return (
+                        <div key={room.id} className="bg-white p-4 rounded-2xl border border-[#D2DDD7] space-y-2.5 shadow-sm hover:border-[#171717] transition">
+                          <div className="flex items-center justify-between gap-1">
+                            <div>
+                              <span className="text-xs font-black text-slate-900">Room {room.roomNumber}</span>
+                              <span className="block text-[10px] text-slate-500 truncate max-w-[140px]">{room.propertyName}</span>
+                            </div>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                              vac === 0
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : occ === 0
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}>
+                              {vac === 0 ? 'Full' : occ === 0 ? 'All Vacant' : `${vac} Vacant`}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 flex items-center justify-between">
+                            <span className="font-bold text-indigo-700">{room.sharingType}</span>
+                            <span className="font-semibold">Floor {room.floor} • {occ}/{rBeds.length} Rented</span>
+                          </div>
+                          <div className="text-sm font-black text-[#171717]">
+                            ₹{roomTotalRent.toLocaleString('en-IN')}<span className="text-[10px] font-medium text-slate-400">/mo</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <button
+                              onClick={() => {
+                                setSelectedPropertyFilter(room.propertyId);
+                                setSelectedRoomFilter(room.roomNumber);
+                                setBedViewMode('ROOM_WISE');
+                                setActiveTab('BEDS');
+                              }}
+                              className="py-1.5 px-2 rounded-xl bg-[#171717] text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              Inspect Beds
+                            </button>
+                            <button
+                              onClick={() => setActiveView('reports')}
+                              className="py-1.5 px-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer"
+                            >
+                              Expenses
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* ASSET SECTION 3: Commercial Buildings (Live from DB) */}
+              {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'COMMERCIAL') && commercialPropertiesList.length > 0 && (
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-slate-900 text-xs">Palm Grove Residences</h3>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[9px] font-bold">ID: RES-COK-002</span>
+                      <Briefcase className="h-4 w-4 text-teal-600" />
+                      <h2 className="font-extrabold text-[#171717] text-sm">Commercial Buildings, Offices &amp; Warehouses</h2>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                        {commercialPropertiesList.length} Properties
+                      </span>
                     </div>
-                    <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">75% Occupied</span>
+                    <button
+                      onClick={() => setActiveView('commercial')}
+                      className="text-xs font-bold text-teal-700 hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Open Commercial &amp; CAM Hub</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                  <p className="text-[11px] text-slate-500">4 Gated Duplex Units • Kakkanad, Kochi</p>
-                  <div className="text-xs font-black text-slate-900">₹1,10,000/mo Total Rent Collected</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {commercialPropertiesList.map(prop => {
+                      const occ = computePropertyOccupancy(prop, tenants);
+                      return (
+                      <div key={prop.id} className="bg-white p-5 rounded-3xl border border-[#D2DDD7] shadow-sm space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] font-bold uppercase text-teal-700">{prop.type} • {prop.city}</span>
+                            <h3 className="text-base font-black text-slate-900">{prop.name}</h3>
+                            <p className="text-xs text-slate-500">{prop.address}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-block">
+                              {occ.occupiedUnits}/{occ.totalUnits} Suites Leased
+                            </span>
+                            <span className="text-[9px] font-semibold text-slate-500 block mt-0.5">{occ.detailLabel}</span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                            <span className="text-[10px] text-emerald-800 block">Collected</span>
+                            <span className="font-black text-emerald-950">₹{(prop.collectedRent || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <span className="text-[10px] text-slate-600 block">Expected</span>
+                            <span className="font-black text-slate-900">₹{(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            </div>
+              )}
+
+              {/* ASSET SECTION 4: Residential Apartments & Flats (Live from DB) */}
+              {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'RESIDENTIAL') && residentialPropertiesList.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Home className="h-4 w-4 text-amber-600" />
+                      <h2 className="font-extrabold text-[#171717] text-sm">Residential Apartments, Flats &amp; Villas</h2>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                        {residentialPropertiesList.length} Properties
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => setActiveView('properties')}
+                      className="text-xs font-bold text-amber-700 hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Open Properties &amp; Units</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {residentialPropertiesList.map(prop => {
+                      const occ = computePropertyOccupancy(prop, tenants);
+                      return (
+                      <div key={prop.id} className="bg-white p-4 rounded-2xl border border-[#D2DDD7] space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-slate-900 text-xs truncate">{prop.name}</h3>
+                            <p className="text-[11px] text-slate-500">{prop.type} • {prop.city}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded inline-block">
+                              {occ.shortLabel}
+                            </span>
+                            <span className="text-[9px] font-semibold text-slate-500 block mt-0.5">
+                              {occ.detailLabel}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-xs font-black text-slate-900">
+                          ₹{(prop.collectedRent || 0).toLocaleString('en-IN')} collected / ₹{(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')} expected
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
         </div>
       )}
 
-      {/* TAB 2: BED GRID & STATE MACHINE */}
+      {/* TAB 2: BED GRID & ROOM-WISE OCCUPANCY / RENT TRACKER */}
       {activeTab === 'BEDS' && (
         <div className="space-y-4">
-          
+
+          {/* Property Selector Bar (Switch between All PGs or any individual approved/pending PG) */}
+          {pgPropertiesList.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-2xl border border-[#D2DDD7] min-w-0 max-w-full overflow-hidden">
+              <span className="text-[10px] uppercase font-bold text-slate-500 px-1">PG Property:</span>
+              <button
+                onClick={() => { setSelectedPropertyFilter(null); setSelectedRoomFilter(null); setSelectedFloor('ALL'); }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  !selectedPropertyFilter ? 'bg-[#06110c] text-white' : 'bg-[#E8F0EC] text-[#171717] hover:bg-[#D2DDD7]'
+                }`}
+              >
+                All PGs ({allEffectiveBeds.length} beds)
+              </button>
+              {pgPropertiesList.map(prop => {
+                const pm = getPropertyPgMetrics(prop.id);
+                const active = selectedPropertyFilter === prop.id;
+                return (
+                  <button
+                    key={prop.id}
+                    onClick={() => { setSelectedPropertyFilter(prop.id); setSelectedRoomFilter(null); setSelectedFloor('ALL'); }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                      active ? 'bg-[#06110c] text-white' : 'bg-[#E8F0EC] text-[#171717] hover:bg-[#D2DDD7]'
+                    }`}
+                  >
+                    <span>{prop.name}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-white text-slate-700'}`}>
+                      {pm.occupiedCount}/{pm.totalBeds} • {pm.vacantCount} vacant
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Active Room Filter Banner */}
           {selectedRoomFilter && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 shadow-sm">
@@ -744,13 +1136,13 @@ export default function PGBedManagementView() {
                     Showing Beds for: <span className="font-black text-indigo-900">Room {selectedRoomFilter}</span>
                   </span>
                   <span className="text-[11px] text-indigo-700 ml-2 font-mono font-semibold">
-                    (Asset ID: ROOM-{selectedRoomFilter}) • {filteredBeds.length} Bed(s) Listed
+                    {filteredBeds.length} Bed(s) Listed
                   </span>
                 </div>
               </div>
               <button
                 onClick={() => setSelectedRoomFilter(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-indigo-100 text-indigo-900 text-xs font-bold border border-indigo-300 shadow-sm transition shrink-0"
+                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-indigo-100 text-indigo-900 text-xs font-bold border border-indigo-300 shadow-sm transition shrink-0 cursor-pointer"
               >
                 Clear Filter / Show All Rooms
               </button>
@@ -758,36 +1150,36 @@ export default function PGBedManagementView() {
           )}
 
           {/* Controls & Filter Bar */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-[#e3e1d8]">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-[#D2DDD7] overflow-hidden min-w-0">
             {/* Search */}
-            <div className="relative flex-1 max-w-sm">
+            <div className="relative flex-1 min-w-0 lg:max-w-sm">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search bed code, room, or tenant..."
+                placeholder="Search property, room, bed code, or tenant..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3.5 py-1.5 rounded-xl bg-[#f7f6f2] border border-[#e3e1d8] text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#274235]"
+                className="w-full pl-9 pr-3.5 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#171717]"
               />
             </div>
 
-            {/* Filter Buttons */}
-            <div className="flex items-center gap-2 overflow-x-auto">
-              <div className="flex items-center gap-1 bg-[#f7f6f2] p-1 rounded-xl border border-[#e3e1d8]">
+            {/* Filter Buttons & View Switcher */}
+            <div className="flex flex-wrap items-center gap-2 min-w-0 w-full lg:w-auto">
+              <div className="flex flex-wrap items-center gap-1 bg-[#E8F0EC] p-1 rounded-xl border border-[#D2DDD7] max-w-full min-w-0">
                 <button
                   onClick={() => setSelectedFloor('ALL')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                    selectedFloor === 'ALL' ? 'bg-[#19251f] text-white' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                    selectedFloor === 'ALL' ? 'bg-[#171717] text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   All Floors
                 </button>
-                {[1, 2, 3].map(floor => (
+                {availableFloors.map(floor => (
                   <button
                     key={floor}
                     onClick={() => setSelectedFloor(floor)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                      selectedFloor === floor ? 'bg-[#19251f] text-white' : 'text-slate-600 hover:text-slate-900'
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                      selectedFloor === floor ? 'bg-[#171717] text-white' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     Floor {floor}
@@ -798,99 +1190,306 @@ export default function PGBedManagementView() {
               <select
                 value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
-                className="px-3 py-1.5 rounded-xl bg-[#f7f6f2] border border-[#e3e1d8] text-xs font-semibold text-slate-800"
+                className="px-3 py-1.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs font-semibold text-slate-800"
               >
-                <option value="ALL">All Statuses (7 States)</option>
-                <option value="Available">Available</option>
-                <option value="Occupied">Occupied</option>
+                <option value="ALL">All Statuses</option>
+                <option value="Available">Vacant / Available</option>
+                <option value="Occupied">Rented / Occupied</option>
                 <option value="Reserved">Reserved</option>
                 <option value="Notice Given">Notice Given</option>
                 <option value="Cleaning">Cleaning</option>
                 <option value="Maintenance">Maintenance</option>
                 <option value="Blocked">Blocked</option>
               </select>
+
+              {/* View Mode Switcher */}
+              <div className="flex items-center gap-1 bg-[#E8F0EC] p-1 rounded-xl border border-[#D2DDD7]">
+                <button
+                  onClick={() => setBedViewMode('ROOM_WISE')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                    bedViewMode === 'ROOM_WISE' ? 'bg-[#06110c] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  <List className="h-3 w-3" />
+                  <span>Room-Wise</span>
+                </button>
+                <button
+                  onClick={() => setBedViewMode('GRID')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                    bedViewMode === 'GRID' ? 'bg-[#06110c] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  <LayoutGrid className="h-3 w-3" />
+                  <span>Bed Grid</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Bed Inventory Cards Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
-            {filteredBeds.map((bed) => (
-              <div
-                key={bed.id}
-                className="bg-white rounded-2xl border border-[#e3e1d8] p-3.5 shadow-sm hover:border-[#274235] hover:shadow-md transition flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-1 mb-2">
-                    <div className="flex items-center gap-1.5">
-                      <DoorOpen className="h-3.5 w-3.5 text-slate-500" />
-                      <span className="font-extrabold text-xs text-slate-900">Room {bed.roomNumber}</span>
-                      <span className="text-[9px] font-mono font-bold text-indigo-700 bg-indigo-50 px-1 rounded">ROOM-{bed.roomNumber}</span>
-                    </div>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${getStatusColor(bed.status)}`}>
-                      {bed.status}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-b border-slate-100 py-2 my-2">
-                    <div>
-                      <div className="text-[10px] text-slate-400 font-medium">Bed Identity</div>
-                      <div className="text-sm font-black text-[#19251f]">{bed.bedCode}</div>
-                      <div className="text-[9px] font-mono text-indigo-600 font-bold">BED-{bed.roomNumber}{bed.bedCode.replace(/^R\d+-?/, '') || bed.bedCode}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-[10px] text-slate-400 font-medium">Monthly Rent</div>
-                      <div className="text-xs font-black text-emerald-800">₹{bed.monthlyRent.toLocaleString('en-IN')}</div>
-                      <div className="text-[9px] text-slate-400">{bed.sharingType}</div>
-                    </div>
-                  </div>
-
-                  {/* Tenant Details or Vacancy Info */}
-                  {bed.tenantName ? (
-                    <div className="space-y-1 my-1">
-                      <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1">
-                        <Users className="h-3 w-3 text-indigo-600 shrink-0" />
-                        <span className="truncate">{bed.tenantName}</span>
+          {/* Room-Wise Occupancy & Exact Rent Breakdown View */}
+          {filteredBeds.length === 0 ? (
+            <div className="py-12 text-center bg-white rounded-3xl border border-dashed border-[#D2DDD7] p-8 space-y-3">
+              <BedDouble className="h-10 w-10 text-slate-300 mx-auto" />
+              <h3 className="font-bold text-slate-800 text-sm">No PG Beds Match Filter</h3>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                Try clearing filters or use <b>+ Add Property</b> to add a PG with room-wise sharing.
+              </p>
+            </div>
+          ) : bedViewMode === 'ROOM_WISE' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {groupedRooms.map(room => {
+                const roomOcc = room.beds.filter(b => b.status === 'Occupied').length;
+                const roomVac = room.beds.filter(b => b.status === 'Available').length;
+                const roomCollected = room.beds.reduce((s, b) => s + getBedPaymentInfo(b).paidAmount, 0);
+                const roomUnrented = room.beds
+                  .filter(b => b.status === 'Available')
+                  .reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+                const roomExpected = room.beds.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+                return (
+                  <div key={room.key} className="bg-white rounded-3xl border border-[#D2DDD7] p-4 shadow-sm space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-sm font-black text-[#171717]">Room {room.roomNumber}</h3>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            {room.sharingType}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-500">Floor {room.floor}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{room.propertyName}</div>
                       </div>
-                      {bed.tenantPhone && (
-                        <div className="text-[10px] text-slate-500 flex items-center gap-1">
-                          <Phone className="h-2.5 w-2.5" />
-                          <span>{bed.tenantPhone}</span>
+                      <div className="text-right text-[10px]">
+                        <div className="font-black text-slate-900">
+                          {roomOcc}/{room.beds.length} Rented • <span className={roomVac > 0 ? 'text-emerald-700' : 'text-slate-400'}>{roomVac} Vacant</span>
                         </div>
-                      )}
-                      {bed.status === 'Notice Given' && (
-                        <div className="text-[10px] text-purple-700 bg-purple-50 p-1 rounded-md font-semibold mt-1">
-                          Notice: Vacates on {bed.expectedVacantDate}
+                        <div className="mt-0.5 flex items-center justify-end gap-2">
+                          <span className="text-emerald-700 font-bold">Collected: ₹{roomCollected.toLocaleString('en-IN')}</span>
+                          {roomUnrented > 0 && (
+                            <span className="text-rose-700 font-bold">Unrented: ₹{roomUnrented.toLocaleString('en-IN')}</span>
+                          )}
                         </div>
-                      )}
+                        <div className="text-[9px] text-slate-400">Room Expected: ₹{roomExpected.toLocaleString('en-IN')}/mo</div>
+                      </div>
                     </div>
-                  ) : (
-                    <div className="text-[11px] text-slate-400 italic py-1">
-                      {bed.status === 'Cleaning' ? 'Housekeeping in progress' : 'Ready for tenant placement'}
-                    </div>
-                  )}
 
-                  {/* Amenities Badges */}
-                  <div className="flex items-center gap-1 mt-2">
-                    {bed.ac && <span title="AC" className="p-1 rounded bg-slate-100 text-slate-700 text-[10px]"><Wind className="h-2.5 w-2.5" /></span>}
-                    {bed.wifiIncluded && <span title="Wi-Fi" className="p-1 rounded bg-slate-100 text-slate-700 text-[10px]"><Wifi className="h-2.5 w-2.5" /></span>}
-                    {bed.foodIncluded && <span title="Food" className="p-1 rounded bg-slate-100 text-slate-700 text-[10px]"><Utensils className="h-2.5 w-2.5" /></span>}
-                    <span className="text-[9px] font-bold text-slate-500 ml-auto">{bed.sharingType}</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {room.beds.map(bed => {
+                        const pay = getBedPaymentInfo(bed);
+                        const isVacant = bed.status === 'Available';
+                        const isOccupied = bed.status === 'Occupied';
+                        return (
+                          <div
+                            key={bed.id}
+                            className={`rounded-2xl border p-3 flex flex-col justify-between gap-2 transition ${
+                              isVacant
+                                ? 'bg-emerald-50/40 border-emerald-200'
+                                : isOccupied
+                                ? 'bg-indigo-50/40 border-indigo-200'
+                                : 'bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1">
+                              <div>
+                                <div className="text-xs font-black text-[#171717] font-mono">{bed.bedCode}</div>
+                                <div className="text-[11px] font-bold text-slate-800">
+                                  ₹{bed.monthlyRent.toLocaleString('en-IN')}<span className="text-[9px] font-normal text-slate-500">/mo</span>
+                                </div>
+                              </div>
+                              <div className="flex flex-col items-end gap-1">
+                                <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${getStatusColor(bed.status)}`}>
+                                  {isVacant ? 'Vacant / Not Rented' : bed.status}
+                                </span>
+                                {isOccupied && (
+                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                                    pay.paymentStatus === 'Paid'
+                                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                      : pay.paymentStatus === 'Partial'
+                                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                      : 'bg-rose-100 text-rose-800 border-rose-300'
+                                  }`}>
+                                    {pay.paymentStatus === 'Paid'
+                                      ? `Paid ₹${pay.paidAmount.toLocaleString('en-IN')}`
+                                      : `Due ₹${pay.dueAmount.toLocaleString('en-IN')}`}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {bed.tenantName ? (
+                              <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1 truncate">
+                                <Users className="h-3 w-3 text-indigo-600 shrink-0" />
+                                <span className="truncate">{bed.tenantName}</span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-emerald-800 font-semibold italic">
+                                {isVacant ? 'Bed is vacant — ready to assign tenant' : bed.status}
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5 pt-1 border-t border-white/70">
+                              {isVacant && (
+                                <button
+                                  onClick={() => openAssignModalForBed(bed)}
+                                  className="flex-1 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer flex items-center justify-center gap-1"
+                                >
+                                  <UserPlus className="h-2.5 w-2.5" />
+                                  <span>Assign</span>
+                                </button>
+                              )}
+                              <button
+                                onClick={() => setSelectedBedForAction(bed)}
+                                className={`${isVacant ? 'px-2.5' : 'flex-1'} py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer`}
+                              >
+                                Update State
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-
-                {/* State Machine Transition Trigger */}
-                <div className="mt-3 pt-2 border-t border-slate-100">
-                  <button
-                    onClick={() => setSelectedBedForAction(bed)}
-                    className="w-full py-1.5 rounded-xl bg-slate-100 hover:bg-[#19251f] hover:text-white text-slate-700 text-[10px] font-bold transition flex items-center justify-center gap-1"
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+              {filteredBeds.map((bed) => {
+                const pay = getBedPaymentInfo(bed);
+                return (
+                  <div
+                    key={bed.id}
+                    className="bg-white rounded-2xl border border-[#D2DDD7] p-3.5 shadow-sm hover:border-[#171717] hover:shadow-md transition flex flex-col justify-between"
                   >
-                    <span>Update State</span>
-                    <ChevronRight className="h-3 w-3" />
-                  </button>
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <span className="text-[9px] font-bold text-slate-500 truncate">{bed.propertyName}</span>
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border shrink-0 ${getStatusColor(bed.status)}`}>
+                          {bed.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <DoorOpen className="h-3.5 w-3.5 text-slate-500" />
+                        <span className="font-extrabold text-xs text-slate-900">Room {bed.roomNumber}</span>
+                        <span className="text-[9px] text-indigo-700 font-bold ml-auto">{bed.sharingType}</span>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-b border-slate-100 py-2 my-2">
+                        <div>
+                          <div className="text-[10px] text-slate-400 font-medium">Bed</div>
+                          <div className="text-sm font-black text-[#171717] font-mono">{bed.bedCode}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] text-slate-400 font-medium">Rent</div>
+                          <div className="text-xs font-black text-emerald-800">₹{bed.monthlyRent.toLocaleString('en-IN')}</div>
+                          {bed.status === 'Occupied' && (
+                            <div className={`text-[9px] font-bold ${pay.paymentStatus === 'Paid' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {pay.paymentStatus === 'Paid' ? 'Paid' : `Due ₹${pay.dueAmount.toLocaleString('en-IN')}`}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {bed.tenantName ? (
+                        <div className="space-y-1 my-1">
+                          <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1">
+                            <Users className="h-3 w-3 text-indigo-600 shrink-0" />
+                            <span className="truncate">{bed.tenantName}</span>
+                          </div>
+                          {bed.tenantPhone && (
+                            <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                              <Phone className="h-2.5 w-2.5" />
+                              <span>{bed.tenantPhone}</span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-emerald-700 font-semibold italic py-1">
+                          Not Rented — Vacant
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center gap-1.5">
+                      {bed.status === 'Available' && (
+                        <button
+                          onClick={() => openAssignModalForBed(bed)}
+                          className="flex-1 py-1.5 rounded-xl bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Assign
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setSelectedBedForAction(bed)}
+                        className={`${bed.status === 'Available' ? 'px-2' : 'w-full'} py-1.5 rounded-xl bg-slate-100 hover:bg-[#171717] hover:text-white text-slate-700 text-[10px] font-bold transition flex items-center justify-center gap-1 cursor-pointer`}
+                      >
+                        <span>State</span>
+                        <ChevronRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Vacant / Unrented Beds Audit Table */}
+          {vacantBedsList.length > 0 && (
+            <div className="bg-white rounded-3xl border border-emerald-200 p-4 sm:p-5 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-[#171717]">
+                    Unrented / Vacant Beds Breakdown ({vacantBedsList.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Exact list of beds currently not rented • Total unrented rent potential:{' '}
+                    <b className="text-rose-700">₹{unrentedRevenueLoss.toLocaleString('en-IN')}/mo</b>
+                  </p>
                 </div>
+                <button
+                  onClick={() => openAssignModalForBed(vacantBedsList[0] || null)}
+                  className="px-3.5 py-2 rounded-xl bg-[#06110c] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Onboard Tenant</span>
+                </button>
               </div>
-            ))}
-          </div>
+              <div className="overflow-x-auto max-h-64 border border-[#D2DDD7] rounded-2xl">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#E8F0EC] text-[#06110c] uppercase text-[9px] sticky top-0">
+                    <tr>
+                      <th className="py-2 px-3">Property</th>
+                      <th className="py-2 px-3">Room</th>
+                      <th className="py-2 px-3">Bed Code</th>
+                      <th className="py-2 px-3">Sharing</th>
+                      <th className="py-2 px-3">Floor</th>
+                      <th className="py-2 px-3 text-right">Monthly Rent</th>
+                      <th className="py-2 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {vacantBedsList.slice(0, 50).map(b => (
+                      <tr key={b.id} className="hover:bg-emerald-50/40">
+                        <td className="py-2 px-3 font-semibold text-slate-800">{b.propertyName}</td>
+                        <td className="py-2 px-3 font-bold text-slate-900">Room {b.roomNumber}</td>
+                        <td className="py-2 px-3 font-mono font-bold text-emerald-800">{b.bedCode}</td>
+                        <td className="py-2 px-3 text-slate-600">{b.sharingType}</td>
+                        <td className="py-2 px-3 text-slate-600">Floor {b.floor}</td>
+                        <td className="py-2 px-3 text-right font-black text-rose-700">₹{b.monthlyRent.toLocaleString('en-IN')}</td>
+                        <td className="py-2 px-3 text-right">
+                          <button
+                            onClick={() => openAssignModalForBed(b)}
+                            className="px-2.5 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Rent Bed
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* State Transition Modal */}
           {selectedBedForAction && (
@@ -898,7 +1497,7 @@ export default function PGBedManagementView() {
               className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
               onClick={(e) => { if (e.target === e.currentTarget) setSelectedBedForAction(null); }}
             >
-              <div className="w-full max-w-md bg-white rounded-3xl p-5 border border-[#e3e1d8] shadow-2xl space-y-4">
+              <div className="w-full max-w-md bg-white rounded-3xl p-5 border border-[#D2DDD7] shadow-2xl space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div>
                     <h3 className="font-extrabold text-sm text-slate-900">Transition Bed Status</h3>
@@ -941,279 +1540,972 @@ export default function PGBedManagementView() {
         </div>
       )}
 
-      {/* TAB 2: PG ELECTRICITY MANAGEMENT */}
-      {activeTab === 'ELECTRICITY' && (
+      {/* TAB 3: PG FOOD & MESS MANAGEMENT */}
+      {activeTab === 'MEALS' && (
         <div className="space-y-4">
-          
-          {/* Active Room Filter Banner */}
-          {selectedRoomFilter && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 shadow-sm">
-              <div className="flex items-center gap-2.5">
-                <Zap className="h-5 w-5 text-amber-700 shrink-0" />
-                <div>
-                  <span className="text-xs font-bold text-amber-950">
-                    Showing Power &amp; Sub-meter Details for: <span className="font-black text-amber-900">Room {selectedRoomFilter}</span>
-                  </span>
-                  <span className="text-[11px] text-amber-700 ml-2 font-mono font-semibold">
-                    (Asset ID: ROOM-{selectedRoomFilter} • Sub-Meter: SUB-{selectedRoomFilter})
-                  </span>
-                </div>
+          <div className="bg-white p-5 rounded-3xl border border-[#D2DDD7] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                  Mess &amp; Meal Operations
+                </span>
+                <h2 className="text-base font-extrabold text-[#171717] mt-1">PG &amp; Hostel Mess Management</h2>
+                <p className="text-xs text-[#546E7A]">
+                  Track daily meal attendance (Breakfast, Lunch, Dinner), meal subscriptions, and vendor billing.
+                </p>
               </div>
+
               <button
-                onClick={() => setSelectedRoomFilter(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-900 text-xs font-bold border border-amber-300 shadow-sm transition shrink-0"
+                onClick={() => {
+                  setEditingMealId(null);
+                  setMealError('');
+                  setMealForm({
+                    propertyId: pgPropertiesList[0]?.id || '',
+                    mealType: 'Breakfast',
+                    menu: '',
+                    vendor: '',
+                    costPerMeal: 0,
+                    optedInCount: 0
+                  });
+                  setIsMealModalOpen(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition self-start sm:self-auto cursor-pointer"
               >
-                Clear Filter / Show All Rooms
+                <Plus className="h-4 w-4 text-[#a31c1b]" />
+                <span>Add Meal Plan</span>
               </button>
             </div>
-          )}
 
-          <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] space-y-4">
-            <div>
-              <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider bg-amber-50 px-2.5 py-0.5 rounded-full">
-                Sub-Meter Billing Architecture
-              </span>
-              <h2 className="text-base font-extrabold text-slate-900 mt-1">PG Electricity Multi-Method Split Engine</h2>
-              <p className="text-xs text-slate-500">
-                Supports Equal Split (entire building), Sub-meter per room kWh, and Roommate-level splits feeding directly into monthly tenant invoices.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Method 1: Equal Split */}
-              <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-xs text-slate-800">
-                  <Zap className="h-4 w-4 text-amber-500" />
-                  <span>1. Equal Split Across Tenants</span>
-                </div>
-                <div className="text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200 font-mono">
-                  Electricity Bill: ₹20,000<br/>
-                  ÷ 20 Active Tenants<br/>
-                  = <span className="font-bold text-emerald-700">₹1,000 each</span>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Standard baseline mode for hostels without submetering. Split is computed on 1st of each month.
-                </p>
+            {mealError && !isMealModalOpen && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {mealError}
               </div>
+            )}
 
-              {/* Method 2: Sub-meter per room */}
-              <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-xs text-indigo-900">
-                  <Zap className="h-4 w-4 text-indigo-600" />
-                  <span>2. Sub-Meter kWh Precision</span>
-                </div>
-                {selectedRoomFilter ? (
-                  <div className="text-xs text-slate-700 bg-white p-3 rounded-xl border border-indigo-100 font-mono">
-                    Room {selectedRoomFilter} (SUB-{selectedRoomFilter}): {pgRooms.find(r => r.roomNumber === selectedRoomFilter)?.submeterReading ?? 248} kWh<br/>
-                    Rate: ₹8.5/kWh<br/>
-                    = <span className="font-bold text-indigo-700">₹{Math.round(((pgRooms.find(r => r.roomNumber === selectedRoomFilter)?.submeterReading) ?? 248) * 8.5).toLocaleString('en-IN')} billed to Room {selectedRoomFilter}</span>
+            {pgMeals.length === 0 ? (
+              <div className="py-10 text-center border border-dashed border-[#D2DDD7] rounded-2xl p-6">
+                <Utensils className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
+                <h4 className="text-xs font-bold text-[#171717]">No Meal Plans Configured</h4>
+                <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;Add Meal Plan&rdquo; above to add daily breakfast, lunch, or dinner menus.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {pgMeals.map((meal) => {
+                  const propName = meal.propertyId ? pgPropertiesList.find(p => p.id === meal.propertyId)?.name : undefined;
+                  return (
+                  <div key={meal.id} className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#ffffff] space-y-3 flex flex-col justify-between hover:shadow-sm transition">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-black text-[#171717]">{meal.mealType}</span>
+                          {propName && (
+                            <div className="text-[10px] font-medium text-[#546E7A]">{propName}</div>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-bold text-emerald-800 bg-[#E8F0EC] px-2 py-0.5 rounded-md border border-[#D2DDD7] shrink-0">
+                          {meal.optedInCount} Students Opted-in
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#171717] leading-relaxed bg-[#F7F8F6] p-3 rounded-xl border border-[#D2DDD7]">
+                        {meal.menu}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-[#D2DDD7] space-y-2">
+                      <div className="flex items-center justify-between text-[11px] text-[#546E7A]">
+                        <div>Vendor: <span className="font-semibold text-[#171717]">{meal.vendor}</span></div>
+                        <div className="font-bold text-[#06110c]">₹{meal.costPerMeal}/plate</div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        {confirmDeleteMealId === meal.id ? (
+                          <>
+                            <span className="text-[10px] font-semibold text-rose-700 mr-auto">Delete plan?</span>
+                            <button
+                              type="button"
+                              disabled={deletingMealId === meal.id}
+                              onClick={async () => {
+                                setDeletingMealId(meal.id);
+                                setMealError('');
+                                const res = await deletePgMeal(meal.id);
+                                setDeletingMealId(null);
+                                if (res.success) {
+                                  setConfirmDeleteMealId(null);
+                                } else {
+                                  setMealError(res.error || 'Failed to delete meal plan.');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-bold transition cursor-pointer"
+                            >
+                              {deletingMealId === meal.id ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingMealId === meal.id}
+                              onClick={() => setConfirmDeleteMealId(null)}
+                              className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMealId(meal.id);
+                                setMealError('');
+                                setMealForm({
+                                  propertyId: meal.propertyId || '',
+                                  mealType: meal.mealType,
+                                  menu: meal.menu,
+                                  vendor: meal.vendor,
+                                  costPerMeal: meal.costPerMeal,
+                                  optedInCount: meal.optedInCount
+                                });
+                                setIsMealModalOpen(true);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteMealId(meal.id)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                ) : (
-                  <div className="text-xs text-slate-700 bg-white p-3 rounded-xl border border-indigo-100 font-mono">
-                    Room 101: 248 kWh<br/>
-                    Room 102: 312 kWh<br/>
-                    Rate: ₹8.5/kWh<br/>
-                    = <span className="font-bold text-indigo-700">₹2,108 billed to Room 101</span>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Monthly vendor payout dynamic estimate */}
+            {pgMeals.length > 0 && (
+              <div className="p-4 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[#06110c]">Monthly Mess Vendor Payout Estimate</div>
+                  <div className="text-xs text-[#546E7A] mt-0.5">
+                    {pgMeals.map(m => `${m.optedInCount} ${m.mealType.toLowerCase()}`).join(' • ')} (Calculated over 30 days)
                   </div>
-                )}
-                <p className="text-[11px] text-slate-500">
-                  AC rooms equipped with IoT sub-meters bill according to actual energy consumption.
-                </p>
-              </div>
-
-              {/* Method 3: Roommate Split */}
-              <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/50 space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-xs text-emerald-900">
-                  <Zap className="h-4 w-4 text-emerald-600" />
-                  <span>3. Room-Level Split</span>
                 </div>
-                <div className="text-xs text-slate-700 bg-white p-3 rounded-xl border border-emerald-100 font-mono">
-                  Room 201 Total: ₹3,200<br/>
-                  ÷ 4 Roommates<br/>
-                  = <span className="font-bold text-emerald-700">₹800 / occupant</span>
+                <div className="text-base font-black text-[#06110c] font-tabular">
+                  ₹{pgMeals.reduce((acc, m) => acc + (m.optedInCount * m.costPerMeal * 30), 0).toLocaleString('en-IN')} / month
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Equal divide among occupants in quadruple sharing dorm rooms.
-                </p>
               </div>
-            </div>
+            )}
 
-            {/* Room Level Sub-meter Readings Table */}
-            <div className="mt-4 border-t border-slate-100 pt-4">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-bold text-slate-900">Live Room Sub-meter Log &amp; Split Method</h3>
-                {selectedRoomFilter && (
-                  <span className="text-[11px] text-amber-700 font-bold">
-                    Filtered to Room {selectedRoomFilter} (ROOM-{selectedRoomFilter})
+            {/* Daily Food & Menu Items Section */}
+            <div className="pt-6 border-t border-[#D2DDD7] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold text-[#06110c] uppercase tracking-wider bg-[#E8F0EC] px-2.5 py-0.5 rounded-full border border-[#D2DDD7]">
+                    Published Food Menu
                   </span>
-                )}
+                  <h3 className="text-base font-extrabold text-[#171717] mt-1">Tenant Daily Food &amp; Mess Items</h3>
+                  <p className="text-xs text-[#546E7A]">
+                    Published menu items with dietary preferences and live tenant opt-in/opt-out toggles.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setFoodError('');
+                    setFoodItemForm({
+                      propertyId: pgPropertiesList[0]?.id || '',
+                      name: '',
+                      category: 'Standard',
+                      mealType: 'Breakfast',
+                      dietaryTag: 'Vegetarian',
+                      price: 0,
+                      availableTimings: '07:30 - 10:00 AM',
+                      description: ''
+                    });
+                    setIsFoodModalOpen(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition self-start sm:self-auto cursor-pointer"
+                >
+                  <Plus className="h-4 w-4 text-[#a31c1b]" />
+                  <span>Add Food Menu Item</span>
+                </button>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
-                      <th className="py-2">Room &amp; Asset ID</th>
-                      <th className="py-2">Floor</th>
-                      <th className="py-2">Sharing</th>
-                      <th className="py-2">Split Method</th>
-                      <th className="py-2">Latest Sub-meter</th>
-                      <th className="py-2">Billed Amount</th>
-                      <th className="py-2">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(selectedRoomFilter ? pgRooms.filter(r => r.roomNumber === selectedRoomFilter) : pgRooms).map((room) => (
-                      <tr key={room.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 font-bold text-slate-900">
-                          <div>Room {room.roomNumber}</div>
-                          <div className="text-[10px] text-indigo-700 font-mono">ROOM-{room.roomNumber}</div>
-                        </td>
-                        <td className="py-2.5 text-slate-600">Floor {room.floor}</td>
-                        <td className="py-2.5 text-slate-600">{room.sharingType}</td>
-                        <td className="py-2.5">
-                          <span className="font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px]">
-                            {room.electricitySplitMethod}
+
+              {foodError && !isFoodModalOpen && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {foodError}
+                </div>
+              )}
+
+              {foodMenuItems.length === 0 ? (
+                <div className="py-8 text-center border border-dashed border-[#D2DDD7] rounded-2xl p-6 bg-[#F7F8F6]">
+                  <Utensils className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
+                  <h4 className="text-xs font-bold text-[#171717]">No Daily Menu Items Published</h4>
+                  <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;Add Food Menu Item&rdquo; above to publish dishes for breakfast, lunch, or dinner.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {foodMenuItems.map((item) => {
+                    const propName = item.propertyId ? pgPropertiesList.find(p => p.id === item.propertyId)?.name : undefined;
+                    return (
+                    <div key={item.id} className="p-4 rounded-2xl border border-[#D2DDD7] bg-white space-y-2.5 flex flex-col justify-between hover:shadow-sm transition">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-black text-[#171717]">{item.name}</span>
+                            {propName && (
+                              <div className="text-[10px] font-medium text-[#546E7A]">{propName}</div>
+                            )}
+                          </div>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0 ${
+                            item.dietaryTag === 'Vegetarian' 
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
+                              : item.dietaryTag === 'Non-Vegetarian'
+                                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}>
+                            {item.dietaryTag}
                           </span>
-                        </td>
-                        <td className="py-2.5 font-mono text-slate-800">
-                          {room.submeterReading !== undefined ? `${room.submeterReading} kWh (SUB-${room.roomNumber})` : 'Shared main line'}
-                        </td>
-                        <td className="py-2.5 font-black text-slate-900">
-                          ₹{room.submeterReading ? Math.round(room.submeterReading * 8.5).toLocaleString('en-IN') : '1,200'}
-                        </td>
-                        <td className="py-2.5 text-emerald-600 font-bold flex items-center gap-1">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>Pushed to Invoices</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                        </div>
+                        <div className="text-[11px] text-[#546E7A]">
+                          {item.mealType} • <span className="text-[#171717] font-semibold">{item.availableTimings}</span>
+                        </div>
+                        {item.description && (
+                          <p className="text-xs text-[#171717]/80 bg-[#F7F8F6] p-2 rounded-xl border border-[#D2DDD7]">
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="pt-2 border-t border-[#D2DDD7] flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-[#06110c] font-tabular">
+                          ₹{item.price} / serving
+                        </span>
+                        {confirmDeleteFoodId === item.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingFoodId === item.id}
+                              onClick={async () => {
+                                setDeletingFoodId(item.id);
+                                setFoodError('');
+                                const res = await deleteFoodMenuItem(item.id);
+                                setDeletingFoodId(null);
+                                if (res.success) {
+                                  setConfirmDeleteFoodId(null);
+                                } else {
+                                  setFoodError(res.error || 'Failed to delete menu item.');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-bold transition cursor-pointer"
+                            >
+                              {deletingFoodId === item.id ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingFoodId === item.id}
+                              onClick={() => setConfirmDeleteFoodId(null)}
+                              className="px-2.5 py-1 rounded-lg bg-[#E8F0EC] hover:bg-[#DCE8E1] text-[#06110c] text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFoodId(item.id)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 3: PG FOOD & MESS MANAGEMENT */}
-      {activeTab === 'MEALS' && (
-        <div className="space-y-4">
-          <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] space-y-4">
-            <div>
-              <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                Mess &amp; Meal Operations
-              </span>
-              <h2 className="text-base font-extrabold text-slate-900 mt-1">PG &amp; Hostel Mess Management</h2>
-              <p className="text-xs text-slate-500">
-                Track daily meal attendance (Breakfast, Lunch, Dinner), meal subscriptions, and vendor billing.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {pgMeals.map((meal) => (
-                <div key={meal.id} className="p-4 rounded-2xl border border-slate-200 bg-[#fbfbfa] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-slate-900">{meal.mealType}</span>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
-                      {meal.optedInCount} Students Opted-in
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed bg-white p-3 rounded-xl border border-slate-100">
-                    {meal.menu}
-                  </p>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
-                    <div>Vendor: <span className="font-semibold text-slate-800">{meal.vendor}</span></div>
-                    <div className="font-bold text-slate-900">₹{meal.costPerMeal}/plate</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 flex items-center justify-between">
-              <div>
-                <div className="text-xs font-bold text-indigo-900">Monthly Mess Vendor Payout Estimate</div>
-                <div className="text-xs text-indigo-700 mt-0.5">Annapoorna Kitchens • 88 Average daily breakfast, 64 lunch, 92 dinner</div>
-              </div>
-              <div className="text-base font-black text-indigo-950">
-                ₹1,84,200 / month
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* TAB: PG BIKE & CAR PARKING (SQLite-backed) */}
+      {activeTab === 'PARKING' && (
+        <ParkingManagementPanel
+          filterMode="PG"
+          title="PG Bike & Car Parking Allocation"
+          subtitle="Allocate 2-wheeler and car parking slots directly to active PG residents (synced to SQLite & tenant portal)."
+        />
       )}
 
       {/* TAB 4: HOSTEL, STUDENTS & VISITORS */}
       {activeTab === 'HOSTEL' && (
         <div className="space-y-4">
-          <div className="bg-white p-5 rounded-3xl border border-[#e3e1d8] space-y-4">
+          <div className="bg-white p-5 rounded-3xl border border-[#D2DDD7] space-y-4">
             <div>
-              <span className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider bg-indigo-50 px-2.5 py-0.5 rounded-full">
+              <span className="text-[10px] font-bold text-[#06110c] uppercase tracking-wider bg-[#E8F0EC] px-2.5 py-0.5 rounded-full border border-[#D2DDD7]">
                 Hostel Operations &amp; Safety Protocol
               </span>
-              <h2 className="text-base font-extrabold text-slate-900 mt-1">Hostel Guardians &amp; Resident Log</h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="text-base font-extrabold text-[#171717] mt-1">Hostel Guardians &amp; Resident Log</h2>
+              <p className="text-xs text-[#546E7A]">
                 Student guardian records, curfews, emergency contacts, visitor records, and community amenities.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
-                <div className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
-                  <ShieldAlert className="h-4 w-4 text-indigo-600" />
-                  <span>Student Guardian Emergency Contacts</span>
-                </div>
-                <div className="space-y-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex justify-between">
-                    <div>
-                      <div className="font-bold text-slate-800">Aditya Verma (Bed 101-A)</div>
-                      <div className="text-[10px] text-slate-500">Guardian: Rajesh Verma (Father)</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-mono text-slate-700">+91 98410 88219</div>
-                      <div className="text-[10px] text-emerald-600 font-semibold">Verified</div>
-                    </div>
+              {/* Emergency Contacts Card */}
+              <div className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#F7F8F6] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-xs text-[#171717] flex items-center gap-1.5">
+                    <ShieldAlert className="h-4 w-4 text-[#06110c]" />
+                    <span>Student Guardian Emergency Contacts</span>
                   </div>
+                  <button
+                    onClick={() => setIsAddGuardianModalOpen(true)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#D2DDD7] text-[#06110c] text-[11px] font-bold hover:bg-[#E8F0EC] transition"
+                  >
+                    + Add Contact
+                  </button>
+                </div>
 
-                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex justify-between">
-                    <div>
-                      <div className="font-bold text-slate-800">Varun Nair (Bed 101-B)</div>
-                      <div className="text-[10px] text-slate-500">Guardian: S. Nair (Mother)</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-mono text-slate-700">+91 94470 33100</div>
-                      <div className="text-[10px] text-emerald-600 font-semibold">Verified</div>
-                    </div>
+                {guardianContacts.length === 0 ? (
+                  <div className="p-6 text-center border border-dashed border-[#D2DDD7] rounded-xl bg-white">
+                    <p className="text-xs font-semibold text-[#546E7A]">No emergency guardian contacts logged</p>
+                    <p className="text-[10px] text-[#78909C] mt-0.5">Click &ldquo;+ Add Contact&rdquo; to store parent/guardian contact numbers.</p>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    {guardianContacts.map(g => (
+                      <div key={g.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex justify-between items-center">
+                        <div>
+                          <div className="font-bold text-[#171717]">{g.studentName}</div>
+                          <div className="text-[10px] text-[#546E7A]">Guardian: {g.guardianName}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono text-[#171717] font-bold">{g.phone}</div>
+                          <div className="text-[10px] text-emerald-800 font-semibold">{g.status}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
-                <div className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
-                  <Users className="h-4 w-4 text-emerald-600" />
-                  <span>Hostel Visitor Log (Biometric Entry)</span>
-                </div>
-                <div className="space-y-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex justify-between items-center">
-                    <div>
-                      <div className="font-bold text-slate-800">Meenakshi Verma</div>
-                      <div className="text-[10px] text-slate-500">Visiting Aditya (Room 101) • 4:00 PM - 6:30 PM</div>
-                    </div>
-                    <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
-                      Checked Out
-                    </span>
+              {/* Visitor Log Card */}
+              <div className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#F7F8F6] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-xs text-[#171717] flex items-center gap-1.5">
+                    <Users className="h-4 w-4 text-[#06110c]" />
+                    <span>Hostel Visitor Log (Biometric Entry)</span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex justify-between items-center">
-                    <div>
-                      <div className="font-bold text-slate-800">Praveen K. (Laptop Repair)</div>
-                      <div className="text-[10px] text-slate-500">Authorized Tech Vendor • In Common Room</div>
-                    </div>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
-                      Inside Campus
-                    </span>
-                  </div>
+                  <button
+                    onClick={() => setIsLogVisitorModalOpen(true)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#D2DDD7] text-[#06110c] text-[11px] font-bold hover:bg-[#E8F0EC] transition"
+                  >
+                    + Log Visitor
+                  </button>
                 </div>
+
+                {hostelVisitors.length === 0 ? (
+                  <div className="p-6 text-center border border-dashed border-[#D2DDD7] rounded-xl bg-white">
+                    <p className="text-xs font-semibold text-[#546E7A]">No visitor entries logged today</p>
+                    <p className="text-[10px] text-[#78909C] mt-0.5">Click &ldquo;+ Log Visitor&rdquo; to record biometric guest check-ins.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    {hostelVisitors.map(v => (
+                      <div key={v.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex justify-between items-center">
+                        <div>
+                          <div className="font-bold text-[#171717]">{v.name}</div>
+                          <div className="text-[10px] text-[#546E7A]">{v.purpose}</div>
+                        </div>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                          v.status === 'Inside Campus' 
+                            ? 'bg-[#E8F0EC] text-[#06110c] border border-[#D2DDD7]' 
+                            : 'bg-slate-100 text-[#546E7A]'
+                        }`}>
+                          {v.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add/Edit Meal Plan */}
+      {isMealModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <h3 className="font-extrabold text-base text-[#171717]">
+                {editingMealId ? 'Edit Meal Plan' : 'Add New Meal Plan'}
+              </h3>
+              <button onClick={() => setIsMealModalOpen(false)} className="text-[#546E7A] hover:text-[#171717]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setMealError('');
+                if (!mealForm.vendor.trim()) {
+                  setMealError('Please enter the kitchen / catering vendor name.');
+                  return;
+                }
+                if (Number(mealForm.costPerMeal) <= 0) {
+                  setMealError('Cost per plate must be greater than ₹0.');
+                  return;
+                }
+                setIsSavingMeal(true);
+                const payload = {
+                  propertyId: mealForm.propertyId || undefined,
+                  mealType: mealForm.mealType,
+                  menu: mealForm.menu.trim(),
+                  vendor: mealForm.vendor.trim(),
+                  costPerMeal: Number(mealForm.costPerMeal),
+                  optedInCount: Math.max(0, Number(mealForm.optedInCount) || 0)
+                };
+                const res = editingMealId
+                  ? await updatePgMeal(editingMealId, payload)
+                  : await addPgMeal({ ...payload, date: new Date().toISOString().split('T')[0] });
+                setIsSavingMeal(false);
+                if (res.success) {
+                  setIsMealModalOpen(false);
+                } else {
+                  setMealError(res.error || 'Failed to save meal plan.');
+                }
+              }}
+              className="space-y-3 text-xs"
+            >
+              {mealError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                  {mealError}
+                </div>
+              )}
+
+              {pgPropertiesList.length > 0 && (
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">PG Property</label>
+                  <select
+                    value={mealForm.propertyId}
+                    onChange={(e) => setMealForm({ ...mealForm, propertyId: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                  >
+                    <option value="">All My PG Properties</option>
+                    {pgPropertiesList.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Meal Timing / Type</label>
+                <select
+                  value={mealForm.mealType}
+                  onChange={(e) => setMealForm({ ...mealForm, mealType: e.target.value as any })}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                >
+                  <option value="Breakfast">Breakfast (Morning 7:30 - 9:30 AM)</option>
+                  <option value="Lunch">Lunch (Afternoon 12:30 - 2:30 PM)</option>
+                  <option value="Dinner">Dinner (Night 7:30 - 9:30 PM)</option>
+                  <option value="Snacks">Snacks &amp; Beverages</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Menu Description</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={mealForm.menu}
+                  onChange={(e) => setMealForm({ ...mealForm, menu: e.target.value })}
+                  placeholder="e.g. Idli, Vada, Sambar, Chutney & Coffee"
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-medium focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Cost Per Plate (₹)</label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={mealForm.costPerMeal || ''}
+                    onChange={(e) => setMealForm({ ...mealForm, costPerMeal: Number(e.target.value) })}
+                    placeholder="e.g. 65"
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Students Opted-In</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={mealForm.optedInCount}
+                    onChange={(e) => setMealForm({ ...mealForm, optedInCount: Number(e.target.value) })}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Catering / Kitchen Vendor</label>
+                <input
+                  type="text"
+                  required
+                  value={mealForm.vendor}
+                  onChange={(e) => setMealForm({ ...mealForm, vendor: e.target.value })}
+                  placeholder="e.g. In-house Kitchen or Vendor Name"
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSavingMeal}
+                className="w-full py-3 rounded-full bg-[#06110c] hover:bg-[#171717] disabled:opacity-50 text-white font-bold text-xs transition shadow-xs cursor-pointer"
+              >
+                {isSavingMeal ? 'Saving to Database...' : (editingMealId ? 'Save Changes' : 'Create Meal Plan')}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add Guardian Contact */}
+      {isAddGuardianModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <h3 className="font-extrabold text-base text-[#171717]">Add Emergency Guardian Contact</h3>
+              <button onClick={() => setIsAddGuardianModalOpen(false)} className="text-[#546E7A] hover:text-[#171717]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setGuardianContacts(prev => [
+                  ...prev,
+                  {
+                    id: `g-${Date.now()}`,
+                    studentName: guardianForm.studentName,
+                    guardianName: `${guardianForm.guardianName} (${guardianForm.relationship})`,
+                    phone: guardianForm.phone,
+                    status: 'Verified'
+                  }
+                ]);
+                addNotification('Guardian Contact Added', `Emergency record saved for ${guardianForm.studentName}.`, 'SYSTEM');
+                setIsAddGuardianModalOpen(false);
+                setGuardianForm({ studentName: '', guardianName: '', relationship: 'Father', phone: '' });
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Student &amp; Bed/Room</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Rahul Sharma (Bed 204-A)"
+                  value={guardianForm.studentName}
+                  onChange={(e) => setGuardianForm({ ...guardianForm, studentName: e.target.value })}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Guardian Full Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Manoj Sharma"
+                  value={guardianForm.guardianName}
+                  onChange={(e) => setGuardianForm({ ...guardianForm, guardianName: e.target.value })}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Relationship</label>
+                  <select
+                    value={guardianForm.relationship}
+                    onChange={(e) => setGuardianForm({ ...guardianForm, relationship: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                  >
+                    <option value="Father">Father</option>
+                    <option value="Mother">Mother</option>
+                    <option value="Local Guardian">Local Guardian</option>
+                    <option value="Sibling">Sibling</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Emergency Phone</label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="+91 98765 43210"
+                    value={guardianForm.phone}
+                    onChange={(e) => setGuardianForm({ ...guardianForm, phone: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3 rounded-full bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer"
+              >
+                Save Emergency Contact
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Log Visitor */}
+      {isLogVisitorModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#171717]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <h3 className="font-extrabold text-base text-[#171717]">Log Campus Visitor</h3>
+              <button onClick={() => setIsLogVisitorModalOpen(false)} className="text-[#546E7A] hover:text-[#171717]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setHostelVisitors(prev => [
+                  {
+                    id: `v-${Date.now()}`,
+                    name: visitorForm.name,
+                    purpose: visitorForm.purpose,
+                    status: visitorForm.status
+                  },
+                  ...prev
+                ]);
+                addNotification('Visitor Pass Generated', `Visitor entry logged for ${visitorForm.name}.`, 'SYSTEM');
+                setIsLogVisitorModalOpen(false);
+                setVisitorForm({ name: '', purpose: '', status: 'Inside Campus' });
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Visitor Full Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Sunita Devi"
+                  value={visitorForm.name}
+                  onChange={(e) => setVisitorForm({ ...visitorForm, name: e.target.value })}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Purpose / Student Visited</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Visiting Ananya (Room 202) • 3:00 PM - 5:30 PM"
+                  value={visitorForm.purpose}
+                  onChange={(e) => setVisitorForm({ ...visitorForm, purpose: e.target.value })}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-medium text-[#171717] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[#546E7A] font-semibold mb-1">Current Gate Status</label>
+                <select
+                  value={visitorForm.status}
+                  onChange={(e) => setVisitorForm({ ...visitorForm, status: e.target.value as any })}
+                  className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] font-bold text-[#171717] focus:bg-white focus:outline-none"
+                >
+                  <option value="Inside Campus">Inside Campus (Biometric Pass Active)</option>
+                  <option value="Checked Out">Checked Out</option>
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3 rounded-full bg-[#06110c] hover:bg-[#171717] text-white font-bold text-xs transition shadow-xs cursor-pointer"
+              >
+                Log Visitor Pass
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* UPDATE ROOM SUBMETER MODAL */}
+      {isUpdateSubmeterModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-[#D2DDD7] p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <div>
+                <h3 className="font-extrabold text-base text-[#171717]">Update Room Sub-Meter Reading</h3>
+                <p className="text-xs text-[#546E7A]">Set latest kWh reading &amp; split allocation method</p>
+              </div>
+              <button onClick={() => setIsUpdateSubmeterModalOpen(false)} className="text-[#171717]/70 hover:text-[#171717]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              setRoomOverrides(prev => ({
+                ...prev,
+                [meterModalRoomId]: {
+                  submeterReading: Number(meterModalReading) || 0,
+                  electricitySplitMethod: meterModalSplitMethod
+                }
+              }));
+              addNotification('Sub-Meter Logged', `Room ${meterModalRoomId} reading updated to ${meterModalReading} kWh (${meterModalSplitMethod} split).`, 'RENT');
+              setIsUpdateSubmeterModalOpen(false);
+            }} className="space-y-3.5 text-xs">
+              <div>
+                <label className="text-xs font-bold text-[#171717] block mb-1">Select Room</label>
+                <select
+                  value={meterModalRoomId}
+                  onChange={(e) => {
+                    const rNum = e.target.value;
+                    setMeterModalRoomId(rNum);
+                    const found = activePgRooms.find(r => r.roomNumber === rNum);
+                    if (found) {
+                      setMeterModalReading(roomOverrides[rNum]?.submeterReading ?? (found.submeterReading || 0));
+                      setMeterModalSplitMethod(roomOverrides[rNum]?.electricitySplitMethod ?? (found.electricitySplitMethod || 'Submeter'));
+                    }
+                  }}
+                  className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                >
+                  {activePgRooms.map(r => (
+                    <option key={r.id} value={r.roomNumber}>
+                      Room {r.roomNumber} ({r.sharingType} — Floor {r.floor})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">Sub-Meter Reading (kWh)</label>
+                  <input
+                    type="number"
+                    value={meterModalReading}
+                    onChange={(e) => setMeterModalReading(Number(e.target.value) || 0)}
+                    required
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">Rate per kWh (₹)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={meterModalRate}
+                    onChange={(e) => setMeterModalRate(Number(e.target.value) || 8.5)}
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717] font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[#171717] block mb-1">Split Method</label>
+                <select
+                  value={meterModalSplitMethod}
+                  onChange={(e) => setMeterModalSplitMethod(e.target.value as any)}
+                  className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                >
+                  <option value="Submeter">Submeter (Direct kWh Reading)</option>
+                  <option value="Equal">Equal (Evenly divide among building occupants)</option>
+                  <option value="Room-level">Room-level (Divided among roommates only)</option>
+                </select>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-xs space-y-1">
+                <span className="text-[#546E7A]">Estimated Monthly Room Charge:</span>
+                <div className="text-base font-black text-[#06110c] font-tabular">
+                  ₹{Math.round(meterModalReading * meterModalRate).toLocaleString('en-IN')}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-full bg-[#06110c] text-white text-xs font-black hover:bg-[#06110c] transition shadow-xs cursor-pointer"
+              >
+                Save Room Sub-Meter Reading
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD DAILY FOOD MENU ITEM MODAL */}
+      {isFoodModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-[#D2DDD7] p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-2 border-b border-[#D2DDD7]">
+              <div>
+                <h3 className="font-extrabold text-base text-[#171717]">Publish Food Menu Item</h3>
+                <p className="text-xs text-[#546E7A]">Dish details, meal slot &amp; dietary classification</p>
+              </div>
+              <button onClick={() => setIsFoodModalOpen(false)} className="text-[#171717]/70 hover:text-[#171717]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={async (e) => {
+              e.preventDefault();
+              setFoodError('');
+              setIsSavingFood(true);
+              const res = await addFoodMenuItem({
+                propertyId: foodItemForm.propertyId || undefined,
+                name: foodItemForm.name.trim(),
+                category: foodItemForm.category,
+                mealType: foodItemForm.mealType,
+                dietaryTag: foodItemForm.dietaryTag,
+                price: Number(foodItemForm.price) || 0,
+                availableTimings: foodItemForm.availableTimings.trim(),
+                description: foodItemForm.description.trim()
+              });
+              setIsSavingFood(false);
+              if (res.success) {
+                setIsFoodModalOpen(false);
+                setFoodItemForm({
+                  propertyId: pgPropertiesList[0]?.id || '',
+                  name: '',
+                  category: 'Standard',
+                  mealType: 'Breakfast',
+                  dietaryTag: 'Vegetarian',
+                  price: 0,
+                  availableTimings: '07:30 - 10:00 AM',
+                  description: ''
+                });
+              } else {
+                setFoodError(res.error || 'Failed to publish menu item.');
+              }
+            }} className="space-y-3.5 text-xs">
+              {foodError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                  {foodError}
+                </div>
+              )}
+
+              {pgPropertiesList.length > 0 && (
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">PG Property</label>
+                  <select
+                    value={foodItemForm.propertyId}
+                    onChange={(e) => setFoodItemForm({ ...foodItemForm, propertyId: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                  >
+                    <option value="">All My PG Properties</option>
+                    {pgPropertiesList.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-bold text-[#171717] block mb-1">Dish Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. South Indian Dosa &amp; Vada Combo"
+                  value={foodItemForm.name}
+                  onChange={(e) => setFoodItemForm({ ...foodItemForm, name: e.target.value })}
+                  required
+                  className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">Meal Slot</label>
+                  <select
+                    value={foodItemForm.mealType}
+                    onChange={(e) => setFoodItemForm({ ...foodItemForm, mealType: e.target.value as any })}
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                  >
+                    <option value="Breakfast">Breakfast</option>
+                    <option value="Lunch">Lunch</option>
+                    <option value="Dinner">Dinner</option>
+                    <option value="Snacks">Snacks &amp; Beverages</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">Dietary Tag</label>
+                  <select
+                    value={foodItemForm.dietaryTag}
+                    onChange={(e) => setFoodItemForm({ ...foodItemForm, dietaryTag: e.target.value as any })}
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                  >
+                    <option value="Vegetarian">Vegetarian</option>
+                    <option value="Non-Vegetarian">Non-Vegetarian</option>
+                    <option value="Jain">Jain / No Onion Garlic</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">Price per Plate (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={foodItemForm.price || ''}
+                    onChange={(e) => setFoodItemForm({ ...foodItemForm, price: Number(e.target.value) || 0 })}
+                    placeholder="e.g. 60"
+                    required
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#171717] block mb-1">Serving Timings</label>
+                  <input
+                    type="text"
+                    value={foodItemForm.availableTimings}
+                    onChange={(e) => setFoodItemForm({ ...foodItemForm, availableTimings: e.target.value })}
+                    className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs font-bold text-[#171717]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[#171717] block mb-1">Description / Accompaniments</label>
+                <textarea
+                  placeholder="e.g. Served with hot sambar, coconut chutney, and filter coffee"
+                  value={foodItemForm.description}
+                  onChange={(e) => setFoodItemForm({ ...foodItemForm, description: e.target.value })}
+                  rows={2}
+                  className="w-full p-2.5 rounded-xl bg-white border border-[#D2DDD7] text-xs text-[#171717]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSavingFood}
+                className="w-full py-2.5 rounded-full bg-[#06110c] text-white text-xs font-black hover:bg-[#06110c] disabled:opacity-50 transition shadow-xs cursor-pointer"
+              >
+                {isSavingFood ? 'Saving to Database...' : 'Publish to Food Menu'}
+              </button>
+            </form>
           </div>
         </div>
       )}
