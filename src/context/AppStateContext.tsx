@@ -1249,12 +1249,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('focus', handleFocusOrVisible);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // 3. Adaptive real-time polling (4s): Immediate live sync when tab is active
+    // 3. Adaptive real-time polling (12s): BroadcastChannel & focus handle instant updates without hammering SQLite
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return; // Tab in background: 0 requests
       if (!isAuthenticated) return; // Unauthenticated visitors: 0 requests
       loadDatabaseData(undefined, false);
-    }, 4000);
+    }, 12000);
 
     return () => {
       if (channel) channel.close();

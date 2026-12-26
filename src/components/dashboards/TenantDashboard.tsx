@@ -3744,31 +3744,41 @@ Official copy registered in the Staywise Tenancy Portal.`;
           {
             label: 'Tenant Verification',
             ok: tIdentityOk,
-            detail: tIdentityOk ? 'Tenant eKYC completed' : 'Pending eKYC verification'
+            detail: tIdentityOk ? 'Tenant eKYC completed' : 'Pending eKYC verification',
+            action: !tIdentityOk ? () => setIsEKYCModalOpen(true) : undefined,
+            actionLabel: 'Verify eKYC'
           },
           {
             label: 'Bank Account & Auto-Debit',
-            ok: tenantBankConfirmed,
+            ok: tenantBankConfirmed && tenantAutopayEnabled,
             detail: tenantBankConfirmed
-              ? (tenantAutopayEnabled ? 'Bank linked & auto-debit active' : 'Bank linked (enable auto-debit)')
+              ? (tenantAutopayEnabled ? 'Bank linked & auto-debit active' : 'Bank linked — enable auto-debit')
               : 'Required for refunds & rent auto-debit',
-            action: !tenantBankConfirmed ? () => setIsTenantBankModalOpen(true) : undefined,
-            actionLabel: 'Verify Bank'
+            action: (!tenantBankConfirmed || !tenantAutopayEnabled) ? () => setIsTenantBankModalOpen(true) : undefined,
+            actionLabel: !tenantBankConfirmed ? 'Verify Bank' : 'Enable Auto-Debit'
           },
           {
             label: 'Agreement e-Signed',
             ok: tAgreementOk,
-            detail: tAgreementOk ? 'Lease agreement linked in DB' : 'No e-signed agreement attached yet'
+            detail: tAgreementOk ? 'Lease agreement linked in DB' : 'No e-signed agreement attached yet',
+            action: !tAgreementOk ? () => setActiveView('agreements') : undefined,
+            actionLabel: 'View Lease'
           },
           {
             label: 'Rental History / Past Tenancies',
             ok: tPaid > 0,
-            detail: `${tPaid} paid invoice(s) recorded`
+            detail: `${tPaid} paid invoice(s) recorded`,
+            action: tPaid === 0 ? () => window.scrollTo({ top: 0, behavior: 'smooth' }) : undefined,
+            actionLabel: 'Pay Rent'
           },
           {
             label: 'Risk Assessment',
             ok: tRiskOk,
-            detail: tOverdue > 0 ? `${tOverdue} overdue invoice(s)` : (tIdentityOk ? 'Zero overdue dues' : 'Complete KYC first')
+            detail: tOverdue > 0 ? `${tOverdue} overdue invoice(s)` : (tIdentityOk ? 'Zero overdue dues' : 'Complete KYC first'),
+            action: !tRiskOk
+              ? (!tIdentityOk ? () => setIsEKYCModalOpen(true) : () => window.scrollTo({ top: 0, behavior: 'smooth' }))
+              : undefined,
+            actionLabel: !tIdentityOk ? 'Verify KYC' : 'Pay Dues'
           }
         ];
         const doneCount = tenantChecks.filter(c => c.ok).length;

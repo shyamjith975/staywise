@@ -1366,7 +1366,9 @@ export default function OwnerDashboard() {
                   {
                     label: 'Landlord Verification',
                     ok: ownerKycVerified,
-                    detail: ownerKycVerified ? 'Landlord eKYC completed' : 'Pending landlord eKYC'
+                    detail: ownerKycVerified ? 'Landlord eKYC completed' : 'Pending landlord eKYC',
+                    action: !ownerKycVerified ? () => { setOwnerKycError(null); setIsOwnerKycModalOpen(true); } : undefined,
+                    actionLabel: 'Verify eKYC'
                   },
                   {
                     label: 'Payout Bank Account',
@@ -1380,17 +1382,25 @@ export default function OwnerDashboard() {
                     ok: approvedPropsCount > 0,
                     detail: activeProperties.length === 0
                       ? 'Add a property after completing KYC & Bank'
-                      : `${approvedPropsCount} / ${activeProperties.length} property(s) approved by Admin`
+                      : `${approvedPropsCount} / ${activeProperties.length} property(s) approved by Admin`,
+                    action: approvedPropsCount === 0
+                      ? (activeProperties.length === 0 ? handleOpenAddProperty : () => setActiveTab('properties'))
+                      : undefined,
+                    actionLabel: activeProperties.length === 0 ? 'Add Property' : 'View Properties'
                   },
                   {
                     label: 'Documents Authenticity',
                     ok: docsCount > 0,
-                    detail: docsCount > 0 ? `${docsCount} deed / agreement document(s) attached` : 'No property deed uploaded yet'
+                    detail: docsCount > 0 ? `${docsCount} deed / agreement document(s) attached` : 'No property deed uploaded yet',
+                    action: docsCount === 0 ? () => setActiveTab('documents') : undefined,
+                    actionLabel: 'Upload Docs'
                   },
                   {
                     label: 'Complete Property Verification',
                     ok: completePropsCount > 0,
-                    detail: completePropsCount > 0 ? `${completePropsCount} property(s) fully verified` : 'Requires Admin approval + documents'
+                    detail: completePropsCount > 0 ? `${completePropsCount} property(s) fully verified` : 'Requires Admin approval + documents',
+                    action: completePropsCount === 0 ? () => setActiveTab('properties') : undefined,
+                    actionLabel: 'Review Properties'
                   }
                 ];
                 const completedCount = ownerChecks.filter(c => c.ok).length;

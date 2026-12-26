@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
 import { getAuthenticatedUser } from '../../../../lib/security/authorization';
+import { invalidateBootstrapCache, invalidateSettingsCache } from '../../../../lib/cache/apiCache';
 
 export interface TenantProtectionRow {
   tenantId: string;
@@ -216,6 +217,8 @@ export async function POST(req: NextRequest) {
           backgroundConsent: body.backgroundConsent !== undefined ? Boolean(body.backgroundConsent) : undefined
         }
       });
+      invalidateSettingsCache(auth.user.id);
+      invalidateBootstrapCache();
       return NextResponse.json({
         success: true,
         protectionActive: enabled,
@@ -240,6 +243,8 @@ export async function POST(req: NextRequest) {
           rentProtectProvider: providerName
         }
       });
+      invalidateSettingsCache(auth.user.id);
+      invalidateBootstrapCache();
       return NextResponse.json({
         success: true,
         apiKeyConfigured: true,
@@ -285,6 +290,8 @@ export async function POST(req: NextRequest) {
         userId: auth.user.id,
         preferences: { lastCibilResult: result, backgroundConsent: true }
       });
+      invalidateSettingsCache(auth.user.id);
+      invalidateBootstrapCache();
 
       return NextResponse.json({ success: true, data: result });
     }
