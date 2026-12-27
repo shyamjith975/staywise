@@ -46,7 +46,9 @@ export default function CommercialCAMView() {
     properties,
     tenants,
     setPropertyToEdit,
-    setIsEditPropertyModalOpen
+    setIsEditPropertyModalOpen,
+    setIsExistingTenantWizardOpen,
+    setTenantWizardPrefill
   } = useAppState();
 
   const [activeTab, setActiveTab] = useState<'UNITS' | 'PARKING'>('UNITS');
@@ -275,6 +277,22 @@ export default function CommercialCAMView() {
                           className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-[#E8F0EC] hover:bg-[#06110c] text-[#06110c] hover:text-white border border-[#D2DDD7] transition cursor-pointer"
                         >
                           Edit Property
+                        </button>
+                      )}
+                      {unit.status !== 'Occupied' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTenantWizardPrefill?.({
+                              propertyId: unit.propertyId,
+                              roomNumber: unit.unitNumber,
+                              monthlyRent: Number(unit.baseRent || 0)
+                            });
+                            setIsExistingTenantWizardOpen(true);
+                          }}
+                          className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-[#06110c] hover:bg-[#171717] text-white transition cursor-pointer whitespace-nowrap"
+                        >
+                          + Onboard Tenant
                         </button>
                       )}
                     </div>
