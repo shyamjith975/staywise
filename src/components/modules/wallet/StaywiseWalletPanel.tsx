@@ -2,11 +2,13 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
-import { Wallet, ArrowDownToLine, ArrowUpFromLine, TrendingUp, Lock, CheckCircle2, Landmark, RotateCcw } from 'lucide-react';
+import { Wallet, ArrowDownToLine, ArrowUpFromLine, TrendingUp, Lock, CheckCircle2, Landmark, RotateCcw, Users } from 'lucide-react';
 
 interface WalletTxn {
   id: string;
   walletId?: string;
+  userName?: string;
+  userRole?: string;
   type: string;
   amount: number;
   direction: 'CREDIT' | 'DEBIT';
@@ -21,6 +23,31 @@ interface BankDetails {
   bankName: string;
   accountMasked: string;
   ifsc: string;
+}
+
+interface AdminWalletSummary {
+  walletId: string;
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+  availableBalance: number;
+  heldEscrowBalance: number;
+  yieldBalance: number;
+  totalWithdrawn: number;
+  rentCollected: number;
+}
+
+interface AdminOverview {
+  totals: {
+    walletCount: number;
+    totalAvailable: number;
+    totalEscrowHeld: number;
+    totalYieldPool: number;
+    totalWithdrawn: number;
+  };
+  wallets: AdminWalletSummary[];
+  transactions: WalletTxn[];
 }
 
 interface WalletData {
@@ -39,6 +66,7 @@ interface WalletData {
   estAnnualYield: number;
   hasVerifiedBank: boolean;
   bankDetails: BankDetails | null;
+  adminOverview?: AdminOverview | null;
   transactions: WalletTxn[];
 }
 
@@ -50,6 +78,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   const [amtInput, setAmtInput] = useState('');
   const [bankRefInput, setBankRefInput] = useState('');
   const [bankConfirmChecked, setBankConfirmChecked] = useState(false);
+  const [yieldRateInput, setYieldRateInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -69,6 +98,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success && json.data) {
         setData(json.data);
+        setYieldRateInput(String(json.data.yieldRatePct ?? 0));
       }
     } catch {}
   }, []);
@@ -76,6 +106,29 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   useEffect(() => {
     void loadWallet();
   }, [loadWallet, activeRole]);
+
+  const handleSaveYieldRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const token = getToken();
+      const res = await fetch('/api/wallet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ action: 'SET_YIELD_RATE', yieldRatePct: Number(yieldRateInput || 0) })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMsg({ type: 'err', text: json.error || 'Could not update yield rate.' });
+      } else {
+        setMsg({ type: 'ok', text: json.message });
+        await loadWallet();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleAction = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,13 +143,10 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
     }
 
     const action =
-      mode === 'deposit'
-        ? 'DEPOSIT'
-        : mode === 'yield'
-        ? 'ALLOCATE_YIELD'
-        : mode === 'redeem'
-        ? 'REDEEM_YIELD'
-        : 'WITHDRAW';
+      mode === 'deposit' ? 'DEPOSIT'
+      : mode === 'yield' ? 'ALLOCATE_YIELD'
+      : mode === 'redeem' ? 'REDEEM_YIELD'
+      : 'WITHDRAW';
 
     setBusy(true);
     setMsg(null);
@@ -104,10 +154,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
       const token = getToken();
       const res = await fetch('/api/wallet', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           action,
           amount,
@@ -135,19 +182,199 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   if (!data) {
     return standalone ? (
       <div className="bg-white rounded-3xl border border-[#D2DDD7] p-8 text-center text-xs text-[#546E7A]">
-        Loading your personal wallet...
+        Loading wallet data from database...
       </div>
     ) : null;
   }
 
+  const isAdmin = data.role === 'admin' || activeRole === 'admin';
   const isTenant = data.role === 'tenant' || activeRole === 'tenant';
+
+  // =========================================================================
+  // ADMIN READ-ONLY PLATFORM WALLET & ESCROW SURVEILLANCE (NO WITHDRAW/REDEEM)
+  // =========================================================================
+  if (isAdmin) {
+    const overview = data.adminOverview;
+    const totals = overview?.totals || { walletCount: 0, totalAvailable: 0, totalEscrowHeld: 0, totalYieldPool: 0, totalWithdrawn: 0 };
+    const wallets = overview?.wallets || [];
+    const allTxns = overview?.transactions || [];
+
+    return (
+      <div className="space-y-5 font-sans text-[#171717]">
+        <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="h-11 w-11 rounded-2xl bg-[#06110c] text-white flex items-center justify-center shrink-0">
+              <Wallet className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-[#171717]">Admin Wallet &amp; Escrow Governance</h2>
+              <p className="text-xs text-[#546E7A]">
+                Read-only surveillance of all Owner and Tenant wallet balances, escrow deposits, yield pools, and payouts.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveYieldRate} className="flex items-center gap-2 shrink-0">
+            <label className="text-[11px] font-bold text-[#546E7A] whitespace-nowrap">Yield Rate (% p.a.)</label>
+            <input
+              type="number"
+              min="0"
+              max="20"
+              step="0.1"
+              value={yieldRateInput}
+              onChange={e => setYieldRateInput(e.target.value)}
+              className="w-20 px-2.5 py-1.5 rounded-xl border border-[#D2DDD7] text-xs font-bold font-mono"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-3.5 py-1.5 rounded-xl bg-[#06110c] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              Update Rate
+            </button>
+          </form>
+        </div>
+
+        {msg && (
+          <div className={`p-3 rounded-2xl text-xs font-semibold border ${
+            msg.type === 'ok' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
+          }`}>
+            {msg.text}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <div className="bg-white rounded-2xl border border-[#D2DDD7] p-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase text-[#546E7A]">Total Wallets</div>
+            <div className="text-2xl font-black text-[#171717] mt-1 font-tabular">{totals.walletCount}</div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#D2DDD7] p-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase text-[#546E7A]">Available Balances</div>
+            <div className="text-xl font-black text-[#06110c] mt-1 font-tabular">₹{totals.totalAvailable.toLocaleString('en-IN')}</div>
+          </div>
+          <div className="bg-amber-50/70 rounded-2xl border border-amber-200 p-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase text-amber-800">Escrow Held</div>
+            <div className="text-xl font-black text-amber-900 mt-1 font-tabular">₹{totals.totalEscrowHeld.toLocaleString('en-IN')}</div>
+          </div>
+          <div className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase text-emerald-800">Total Yield Pool</div>
+            <div className="text-xl font-black text-emerald-900 mt-1 font-tabular">₹{totals.totalYieldPool.toLocaleString('en-IN')}</div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#D2DDD7] p-4 shadow-xs">
+            <div className="text-[10px] font-bold uppercase text-[#546E7A]">Total Withdrawn</div>
+            <div className="text-xl font-black text-rose-800 mt-1 font-tabular">₹{totals.totalWithdrawn.toLocaleString('en-IN')}</div>
+          </div>
+        </div>
+
+        {/* All Owner & Tenant Wallets Table */}
+        <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-[#171717] flex items-center gap-2">
+              <Users className="h-4 w-4 text-[#06110c]" />
+              <span>All Owner &amp; Tenant Wallets ({wallets.length})</span>
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse min-w-[700px]">
+              <thead>
+                <tr className="border-b border-[#D2DDD7] text-[10px] font-black uppercase text-[#546E7A]">
+                  <th className="py-2.5 pr-3">Wallet ID</th>
+                  <th className="py-2.5 px-3">User</th>
+                  <th className="py-2.5 px-3">Role</th>
+                  <th className="py-2.5 px-3 text-right">Available</th>
+                  <th className="py-2.5 px-3 text-right">Escrow Held</th>
+                  <th className="py-2.5 px-3 text-right">Yield Pool</th>
+                  <th className="py-2.5 pl-3 text-right">Withdrawn</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF2F0]">
+                {wallets.map(w => (
+                  <tr key={w.userId} className="hover:bg-[#F7F8F6]">
+                    <td className="py-2.5 pr-3 font-mono font-bold text-[#06110c]">{w.walletId}</td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-bold text-[#171717]">{w.name}</div>
+                      <div className="text-[10px] text-[#546E7A]">{w.email}</div>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                        w.role === 'owner' ? 'bg-[#E8F0EC] text-[#06110c]' : 'bg-blue-50 text-blue-800'
+                      }`}>
+                        {w.role}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold font-tabular">₹{w.availableBalance.toLocaleString('en-IN')}</td>
+                    <td className="py-2.5 px-3 text-right font-bold font-tabular text-amber-800">₹{w.heldEscrowBalance.toLocaleString('en-IN')}</td>
+                    <td className="py-2.5 px-3 text-right font-bold font-tabular text-emerald-800">₹{w.yieldBalance.toLocaleString('en-IN')}</td>
+                    <td className="py-2.5 pl-3 text-right font-bold font-tabular text-rose-700">₹{w.totalWithdrawn.toLocaleString('en-IN')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* All Platform Wallet Transactions */}
+        <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-3">
+          <h3 className="text-sm font-extrabold text-[#171717]">Platform Wallet Transactions ({allTxns.length})</h3>
+          {allTxns.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#546E7A] bg-[#F7F8F6] rounded-2xl border border-dashed border-[#D2DDD7]">
+              No wallet transactions recorded yet across the platform.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse min-w-[680px]">
+                <thead>
+                  <tr className="border-b border-[#D2DDD7] text-[10px] font-black uppercase text-[#546E7A]">
+                    <th className="py-2 pr-3">Date</th>
+                    <th className="py-2 px-3">Wallet / User</th>
+                    <th className="py-2 px-3">Type</th>
+                    <th className="py-2 px-3">Description</th>
+                    <th className="py-2 px-3">Status</th>
+                    <th className="py-2 pl-3 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEF2F0]">
+                  {allTxns.map(tx => (
+                    <tr key={tx.id} className="hover:bg-[#F7F8F6]">
+                      <td className="py-2 pr-3 whitespace-nowrap text-[#546E7A]">{new Date(tx.createdAt).toLocaleString('en-IN')}</td>
+                      <td className="py-2 px-3">
+                        <div className="font-bold text-[#171717]">{tx.userName}</div>
+                        <div className="text-[10px] font-mono text-[#546E7A]">{tx.walletId}</div>
+                      </td>
+                      <td className="py-2 px-3 font-bold text-[10px] uppercase">{tx.type.replace(/_/g, ' ')}</td>
+                      <td className="py-2 px-3 text-[#546E7A]">{tx.note}</td>
+                      <td className="py-2 px-3">
+                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                          tx.status === 'PENDING_BANK_CONFIRM' ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'
+                        }`}>
+                          {tx.status === 'PENDING_BANK_CONFIRM' ? 'Pending Bank Credit' : tx.status}
+                        </span>
+                      </td>
+                      <td className={`py-2 pl-3 text-right font-black font-tabular ${
+                        tx.direction === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
+                      }`}>
+                        {tx.direction === 'CREDIT' ? '+' : '-'}₹{tx.amount.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // OWNER & TENANT PERSONAL WALLET VIEW
+  // =========================================================================
   const yieldTxns = data.transactions.filter(t => t.type === 'YIELD_ALLOCATION' || t.type === 'YIELD_REDEEM' || t.type === 'YIELD_CREDIT');
   const estMonthlyReturn = data.yieldRatePct > 0 ? Math.round((data.yieldBalance * data.yieldRatePct) / 100 / 12) : 0;
   const estYearlyReturn = data.yieldRatePct > 0 ? Math.round((data.yieldBalance * data.yieldRatePct) / 100) : 0;
 
   return (
     <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
-      {/* Header with Unique Wallet ID */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#EEF2F0] pb-3">
         <div className="flex items-center gap-2.5">
           <div className="h-10 w-10 rounded-2xl bg-[#06110c] text-white flex items-center justify-center shrink-0">
@@ -172,7 +399,6 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         </div>
       </div>
 
-      {/* Role-Specific Balance Sections */}
       {isTenant ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
@@ -251,7 +477,6 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         </div>
       )}
 
-      {/* Linked Bank Account Details */}
       <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
         <div className="flex items-start gap-2.5 min-w-0">
           <Landmark className="h-4 w-4 text-[#06110c] shrink-0 mt-0.5" />
@@ -259,33 +484,21 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
             <div className="font-extrabold text-[#171717]">My Linked Bank Account</div>
             {data.bankDetails ? (
               <div className="text-[11px] text-[#546E7A] mt-0.5 space-y-0.5">
-                <div>
-                  <b className="text-[#171717]">{data.bankDetails.bankName}</b> • {data.bankDetails.accountMasked}
-                </div>
-                <div>
-                  Holder: {data.bankDetails.holderName || data.ownerName}
-                  {data.bankDetails.ifsc ? ` • IFSC: ${data.bankDetails.ifsc}` : ''}
-                </div>
+                <div><b className="text-[#171717]">{data.bankDetails.bankName}</b> • {data.bankDetails.accountMasked}</div>
+                <div>Holder: {data.bankDetails.holderName || data.ownerName}{data.bankDetails.ifsc ? ` • IFSC: ${data.bankDetails.ifsc}` : ''}</div>
               </div>
             ) : (
-              <div className="text-[11px] text-amber-800 mt-0.5">
-                No verified bank account linked to wallet {data.walletId} yet.
-              </div>
+              <div className="text-[11px] text-amber-800 mt-0.5">No verified bank account linked to wallet {data.walletId} yet.</div>
             )}
           </div>
         </div>
         {!data.hasVerifiedBank && (
-          <button
-            type="button"
-            onClick={() => setActiveView('dashboard')}
-            className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer"
-          >
+          <button type="button" onClick={() => setActiveView('dashboard')} className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer">
             Connect Bank
           </button>
         )}
       </div>
 
-      {/* Action Mode Tabs: Withdraw / Deposit / Move to Yield / Return from Yield */}
       <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-[#E8F0EC] border border-[#D2DDD7] w-fit">
         {[
           { id: 'withdraw', label: 'Withdraw to Bank', icon: <ArrowDownToLine className="h-3.5 w-3.5" /> },
@@ -309,9 +522,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
 
       {msg && (
         <div className={`p-2.5 rounded-xl text-xs font-semibold border ${
-          msg.type === 'ok'
-            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-            : 'bg-rose-50 text-rose-700 border-rose-200'
+          msg.type === 'ok' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
         }`}>
           {msg.text}
         </div>
@@ -344,13 +555,10 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
             value={amtInput}
             onChange={e => setAmtInput(e.target.value)}
             placeholder={
-              mode === 'deposit'
-                ? 'Amount to deposit into wallet (₹)'
-                : mode === 'yield'
-                ? 'Amount to allocate to yield (₹)'
-                : mode === 'redeem'
-                ? `Return from yield (max ₹${data.yieldBalance.toLocaleString('en-IN')})`
-                : 'Amount to withdraw to bank (₹)'
+              mode === 'deposit' ? 'Amount to deposit into wallet (₹)'
+              : mode === 'yield' ? 'Amount to allocate to yield (₹)'
+              : mode === 'redeem' ? `Return from yield (max ₹${data.yieldBalance.toLocaleString('en-IN')})`
+              : 'Amount to withdraw to bank (₹)'
             }
             className="flex-1 px-3 py-2.5 rounded-xl border border-[#D2DDD7] text-xs font-bold"
           />
@@ -369,27 +577,17 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
             className="px-5 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
             <span>
-              {mode === 'deposit'
-                ? 'Confirm Deposit'
-                : mode === 'yield'
-                ? `Allocate (${yieldPlan === 'YEARLY' ? 'Yearly' : 'Monthly'})`
-                : mode === 'redeem'
-                ? 'Return to Balance'
-                : data.hasVerifiedBank
-                ? 'Confirm Withdrawal'
-                : 'Connect Bank First'}
+              {mode === 'deposit' ? 'Confirm Deposit'
+              : mode === 'yield' ? `Allocate (${yieldPlan === 'YEARLY' ? 'Yearly' : 'Monthly'})`
+              : mode === 'redeem' ? 'Return to Balance'
+              : data.hasVerifiedBank ? 'Confirm Withdrawal' : 'Connect Bank First'}
             </span>
           </button>
         </div>
 
         {(mode === 'withdraw' || mode === 'deposit') && (
           <label className="flex items-center gap-2 text-[11px] text-[#546E7A] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={bankConfirmChecked}
-              onChange={e => setBankConfirmChecked(e.target.checked)}
-              className="rounded border-[#D2DDD7]"
-            />
+            <input type="checkbox" checked={bankConfirmChecked} onChange={e => setBankConfirmChecked(e.target.checked)} className="rounded border-[#D2DDD7]" />
             <span>
               {mode === 'withdraw'
                 ? 'I confirm payout transfer to my linked bank account (pending bank credit confirmation).'
@@ -399,7 +597,6 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         )}
       </form>
 
-      {/* Fixed Yield Summary & Statement */}
       <div className="p-4 rounded-2xl bg-emerald-50/40 border border-emerald-200 space-y-2.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -409,12 +606,8 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
             </div>
           </div>
           <div className="flex items-center gap-2 text-[10px] font-bold">
-            <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">
-              Monthly Est.: ₹{estMonthlyReturn.toLocaleString('en-IN')}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">
-              Yearly Est.: ₹{estYearlyReturn.toLocaleString('en-IN')}
-            </span>
+            <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">Monthly Est.: ₹{estMonthlyReturn.toLocaleString('en-IN')}</span>
+            <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">Yearly Est.: ₹{estYearlyReturn.toLocaleString('en-IN')}</span>
           </div>
         </div>
         {yieldTxns.length === 0 ? (
@@ -427,9 +620,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
                   <div className="font-semibold text-[#171717] truncate">{tx.note}</div>
                   <div className="text-[10px] text-[#546E7A]">{new Date(tx.createdAt).toLocaleString('en-IN')}</div>
                 </div>
-                <span className={`font-black font-tabular shrink-0 ${
-                  tx.type === 'YIELD_REDEEM' || tx.type === 'YIELD_CREDIT' ? 'text-emerald-700' : 'text-[#06110c]'
-                }`}>
+                <span className={`font-black font-tabular shrink-0 ${tx.type === 'YIELD_REDEEM' || tx.type === 'YIELD_CREDIT' ? 'text-emerald-700' : 'text-[#06110c]'}`}>
                   {tx.type === 'YIELD_REDEEM' || tx.type === 'YIELD_CREDIT' ? '+' : ''}₹{tx.amount.toLocaleString('en-IN')}
                 </span>
               </div>
@@ -438,11 +629,8 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         )}
       </div>
 
-      {/* Transaction History (No Mock Reference / UPI IDs) */}
       <div className="space-y-1.5 pt-2 border-t border-[#EEF2F0]">
-        <div className="text-[10px] font-black uppercase text-[#546E7A]">
-          Transaction History • {data.walletId}
-        </div>
+        <div className="text-[10px] font-black uppercase text-[#546E7A]">Transaction History • {data.walletId}</div>
         {data.transactions.length === 0 ? (
           <div className="py-5 text-center text-xs text-[#546E7A] bg-[#F7F8F6] rounded-2xl border border-dashed border-[#D2DDD7]">
             No transactions recorded for {data.walletId} yet.
@@ -464,9 +652,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
                       {showRealRef ? ` • UTR: ${tx.referenceId}` : ''}
                     </div>
                   </div>
-                  <span className={`font-black font-tabular shrink-0 ${
-                    tx.direction === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
-                  }`}>
+                  <span className={`font-black font-tabular shrink-0 ${tx.direction === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'}`}>
                     {tx.direction === 'CREDIT' ? '+' : '-'}₹{tx.amount.toLocaleString('en-IN')}
                   </span>
                 </div>

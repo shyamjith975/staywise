@@ -235,6 +235,81 @@ export async function GET(req: NextRequest) {
         ? Math.round((yieldBalance * yieldRatePct) / 100)
         : 0;
 
+      // Admin Platform-Wide Wallet Surveillance (all owners & tenants, read-only)
+      let adminOverview: any = null;
+      if (auth.user.role === 'admin') {
+        const allWalletRows = sqlite.prepare('SELECT * FROM staywise_wallets ORDER BY updated_at DESC').all() as any[];
+        const allTxnsRows = sqlite.prepare('SELECT * FROM staywise_wallet_transactions ORDER BY created_at DESC LIMIT 100').all() as any[];
+        const userMap = new Map(allUsers.map(u => [u.id, u]));
+
+        // Ensure every owner & tenant in DB appears with accurate live figures
+        const walletMap = new Map(allWalletRows.map(w => [w.user_id, w]));
+        const trackedUsers = allUsers.filter(u => u.role === 'owner' || u.role === 'tenant');
+
+        const userWallets = trackedUsers.map(u => {
+          const w = walletMap.get(u.id);
+          const uTxns = allTxnsRows.filter(t => t.user_id === u.id);
+          const uWithdrawn = uTxns.filter(t => t.type === 'WITHDRAW_TO_BANK' && t.direction === 'DEBIT').reduce((s, t) => s + Number(t.amount || 0), 0);
+          const uManualDep = uTxns.filter(t => t.type === 'WALLET_DEPOSIT' && t.direction === 'CREDIT').reduce((s, t) => s + Number(t.amount || 0), 0);
+          const uRefunds = uTxns.filter(t => t.type === 'SETTLEMENT_REFUND' && t.direction === 'CREDIT').reduce((s, t) => s + Number(t.amount || 0), 0);
+          const uYield = Number(w?.yield_balance || 0);
+
+          let uRent = 0;
+          let uEscrow = 0;
+          if (u.role === 'owner') {
+            const pIds = new Set(allProps.filter(p => p.ownerId === u.id).map(p => p.id));
+            uRent = allInvoices.filter(i => i.status === 'Paid' && i.propertyId && pIds.has(i.propertyId)).reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+            uEscrow = allTenants.filter(t => t.status !== 'Moved Out' && t.propertyId && pIds.has(t.propertyId) && t.depositStatus === 'PAID').reduce((s, t) => s + Number(t.depositPaid || 0), 0);
+          } else {
+            uEscrow = allTenants.filter(t => t.status !== 'Moved Out' && (t.userId === u.id || (u.email && t.email.toLowerCase() === u.email.toLowerCase())) && t.depositStatus === 'PAID').reduce((s, t) => s + Number(t.depositPaid || 0), 0);
+          }
+
+          const uGross = u.role === 'owner' ? (uRent + uEscrow + uManualDep) : (uRefunds + uManualDep);
+          const uAvail = Math.max(0, uGross - uWithdrawn - uYield);
+          const wId = w?.wallet_id || makeUniqueWalletId(u.id, u.role);
+
+          return {
+            walletId: wId,
+            userId: u.id,
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            availableBalance: uAvail,
+            heldEscrowBalance: uEscrow,
+            yieldBalance: uYield,
+            totalWithdrawn: uWithdrawn,
+            rentCollected: uRent
+          };
+        });
+
+        adminOverview = {
+          totals: {
+            walletCount: userWallets.length,
+            totalAvailable: userWallets.reduce((s, w) => s + w.availableBalance, 0),
+            totalEscrowHeld: userWallets.reduce((s, w) => s + w.heldEscrowBalance, 0),
+            totalYieldPool: userWallets.reduce((s, w) => s + w.yieldBalance, 0),
+            totalWithdrawn: userWallets.reduce((s, w) => s + w.totalWithdrawn, 0)
+          },
+          wallets: userWallets,
+          transactions: allTxnsRows.map(t => {
+            const u = userMap.get(t.user_id);
+            return {
+              id: t.id,
+              walletId: t.wallet_id || (u ? makeUniqueWalletId(u.id, u.role) : ''),
+              userName: u?.name || 'User',
+              userRole: u?.role || '',
+              type: t.type,
+              amount: Number(t.amount || 0),
+              direction: t.direction,
+              status: t.status,
+              referenceId: t.reference_id || '',
+              note: t.note || '',
+              createdAt: t.created_at
+            };
+          })
+        };
+      }
+
       return NextResponse.json({
         success: true,
         data: {
@@ -254,6 +329,7 @@ export async function GET(req: NextRequest) {
           estAnnualYield,
           hasVerifiedBank,
           bankDetails,
+          adminOverview,
           transactions: txns.map(t => ({
             id: t.id,
             walletId: t.wallet_id || wallet.wallet_id,
