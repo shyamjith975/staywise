@@ -2732,41 +2732,97 @@ export default function TenantDashboard() {
       {/* Top 3 Metric Cards Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Metric 1: Monthly Rent */}
-        <div className="bg-[#E8F0EC] rounded-2xl p-4 border border-[#D2DDD7] flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-semibold text-[#546E7A]">Your Monthly Rent</div>
-            <div className="text-xl font-black text-[#171717] mt-0.5 font-tabular">
-              ₹{rentAmount.toLocaleString('en-IN')}
+        {/* Metric 1: Monthly Rent + Owner Due-Date Advance / Pay Now */}
+        {(() => {
+          const ownerDueDay = Math.max(1, Math.min(28, Number(currentTenant.rentDueDate || 5)));
+          const now = new Date();
+          const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          let nextDue = new Date(now.getFullYear(), now.getMonth() + 1, ownerDueDay);
+          if (lastPaidInvoice?.paidDate) {
+            const paidDt = new Date(lastPaidInvoice.paidDate);
+            if (!Number.isNaN(paidDt.getTime()) && paidDt.getMonth() < now.getMonth() && now.getDate() <= ownerDueDay) {
+              nextDue = new Date(now.getFullYear(), now.getMonth(), ownerDueDay);
+            }
+          }
+          const daysUntilDue = Math.ceil((nextDue.getTime() - startOfToday.getTime()) / (1000 * 60 * 60 * 24));
+          const isDueWindow = daysUntilDue <= 5;
+          const nextDueIso = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, '0')}-${String(nextDue.getDate()).padStart(2, '0')}`;
+          const nextMonthLabel = nextDue.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          const nextBillingMonth = nextDue.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+
+          return (
+            <div className="bg-[#E8F0EC] rounded-2xl p-4 border border-[#D2DDD7] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-[#546E7A]">
+                  {pendingInvoice ? 'Your Monthly Rent' : (isDueWindow ? 'Next Rent Due' : 'Current Month Settled')}
+                </div>
+                <div className="text-xl font-black text-[#171717] mt-0.5 font-tabular">
+                  ₹{rentAmount.toLocaleString('en-IN')}
+                </div>
+                {effectiveMaintenance > 0 && (
+                  <span className="text-[10px] font-bold text-emerald-800 block mt-0.5">
+                    Rent ₹{effectiveBaseRent.toLocaleString('en-IN')} + Maint. ₹{effectiveMaintenance.toLocaleString('en-IN')}
+                  </span>
+                )}
+                <span className={`text-[10px] font-bold flex items-center gap-1 mt-1 ${
+                  pendingInvoice || isDueWindow ? 'text-amber-800' : 'text-emerald-800'
+                }`}>
+                  <Clock className="h-3 w-3 text-[#a31c1b] shrink-0" />
+                  {pendingInvoice
+                    ? `Due: ${pendingInvoice.dueDate}`
+                    : isDueWindow
+                    ? `Due ${nextMonthLabel} (${daysUntilDue <= 0 ? 'Today' : `${daysUntilDue}d left`})`
+                    : `Next due: ${nextMonthLabel} (day ${ownerDueDay})`}
+                </span>
+              </div>
+              {pendingInvoice ? (
+                <button
+                  onClick={() => {
+                    setSelectedInvoiceForPay({
+                      ...pendingInvoice,
+                      tenantName: currentTenant.name,
+                      unitNumber: currentTenant.unitNumber,
+                      totalAmount: pendingInvoice.totalAmount
+                    });
+                    setIsPayRentOpen(true);
+                  }}
+                  className="px-4 py-2 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-black shadow-xs transition cursor-pointer shrink-0"
+                >
+                  Pay Now
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    setSelectedInvoiceForPay({
+                      id: `adv-${currentTenant.id}-${nextDueIso}`,
+                      propertyId: currentTenant.propertyId,
+                      propertyName: currentTenant.propertyName,
+                      tenantId: currentTenant.id,
+                      tenantName: currentTenant.name,
+                      unitNumber: currentTenant.unitNumber,
+                      month: nextBillingMonth,
+                      dueDate: nextDueIso,
+                      baseRent: effectiveBaseRent,
+                      camCharges: effectiveMaintenance,
+                      electricityAmount: 0,
+                      totalAmount: rentAmount,
+                      status: 'Due',
+                      isAdvance: !isDueWindow
+                    } as any);
+                    setIsPayRentOpen(true);
+                  }}
+                  className={`px-3.5 py-2 rounded-full text-xs font-black shadow-xs transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    isDueWindow
+                      ? 'bg-[#06110c] hover:bg-[#171717] text-white'
+                      : 'bg-white hover:bg-[#F7F8F6] text-[#06110c] border border-[#06110c]/30'
+                  }`}
+                >
+                  {isDueWindow ? 'Pay Now' : 'Pay in Advance'}
+                </button>
+              )}
             </div>
-            {effectiveMaintenance > 0 && (
-              <span className="text-[10px] font-bold text-emerald-800 block mt-0.5">
-                Rent ₹{effectiveBaseRent.toLocaleString('en-IN')} + Maint. ₹{effectiveMaintenance.toLocaleString('en-IN')}
-              </span>
-            )}
-            <span className={`text-[10px] font-bold flex items-center gap-1 mt-1 ${
-              pendingInvoice ? 'text-amber-800' : 'text-emerald-800'
-            }`}>
-              <Clock className="h-3 w-3 text-[#a31c1b]" />
-              {pendingInvoice ? `Due: ${pendingInvoice.dueDate}` : 'Current month settled'}
-            </span>
-          </div>
-          {pendingInvoice && (
-            <button
-              onClick={() => {
-                setSelectedInvoiceForPay({
-                  ...pendingInvoice,
-                  tenantName: currentTenant.name,
-                  unitNumber: currentTenant.unitNumber,
-                  totalAmount: pendingInvoice.totalAmount
-                });
-                setIsPayRentOpen(true);
-              }}
-              className="px-4 py-2 rounded-full bg-[#06110c] hover:bg-[#171717] text-white text-xs font-black shadow-xs transition cursor-pointer"
-            >
-              Pay UPI
-            </button>
-          )}
-        </div>
+          );
+        })()}
 
         {/* Metric 2: Reliability Score */}
         <div className="bg-[#E8F0EC] rounded-2xl p-4 border border-[#D2DDD7] flex items-center justify-between">
