@@ -57,8 +57,45 @@ export async function POST(
 
     const { paymentMethod, amount } = validation.sanitizedData!;
 
-    // 3. Fetch authoritative invoice from persistent database
-    const inv = await db.invoices.findById(id);
+    // 3. Fetch authoritative invoice from persistent database (or materialize advance next-month invoice)
+    let inv = await db.invoices.findById(id);
+    if (!inv && id.startsWith('adv-')) {
+      const authForAdv = await getAuthenticatedUser(req);
+      const isoMatch = id.match(/(\d{4}-\d{2}-\d{2})$/);
+      const dueDate = isoMatch ? isoMatch[1] : new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+      const rawTenantId = id.slice(4, isoMatch ? -(isoMatch[1].length + 1) : undefined);
+      const allTenants = await db.tenants.findMany();
+      const matchedTenant =
+        allTenants.find(t => t.id === rawTenantId) ||
+        (authForAdv
+          ? allTenants.find(t => t.status !== 'Moved Out' && (t.userId === authForAdv.user.id || (authForAdv.user.email && t.email.toLowerCase() === authForAdv.user.email.toLowerCase())))
+          : undefined);
+      if (matchedTenant) {
+        const prop = matchedTenant.propertyId ? await db.properties.findById(matchedTenant.propertyId) : null;
+        const sharePct = Number(matchedTenant.rentSharePercentage) || 100;
+        const maintShare = Math.round(((Number(prop?.maintenanceFee || 0)) * sharePct) / 100);
+        const baseRent = Number(matchedTenant.monthlyRent || 0);
+        const totalAmt = baseRent + maintShare;
+        const periodLabel = new Date(`${dueDate}T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+        inv = await db.invoices.create({
+          id,
+          invoiceNumber: `INV-ADV-${dueDate.replace(/-/g, '')}-${matchedTenant.id.slice(-4).toUpperCase()}`,
+          propertyId: matchedTenant.propertyId,
+          propertyName: matchedTenant.propertyName || prop?.name || 'Staywise Property',
+          unitNumber: matchedTenant.unitNumber || 'Unit',
+          tenantId: matchedTenant.id,
+          tenantName: matchedTenant.name,
+          period: `${periodLabel} (Advance)`,
+          baseRent,
+          camCharges: maintShare,
+          lateFee: 0,
+          totalAmount: totalAmt,
+          paidAmount: 0,
+          dueDate,
+          status: 'Due'
+        });
+      }
+    }
     if (!inv) {
       return NextResponse.json(
         { success: false, error: `Invoice '${id}' was not found in system.` },
@@ -132,7 +169,7 @@ export async function POST(
     // 5. Execute authoritative settlement in database
     const payAmount = allowPartial && amount !== undefined ? Number(amount) : authoritativeDue;
     const result = await db.invoices.pay(
-      id, 
+      inv.id, 
       paymentMethod as any, 
       payAmount,
       { allowPartial }

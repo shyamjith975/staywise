@@ -2745,12 +2745,21 @@ export default function TenantDashboard() {
           const ownerDueDay = Math.max(1, Math.min(28, Number(currentTenant.rentDueDate || 5)));
           const now = new Date();
           const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-          let nextDue = new Date(now.getFullYear(), now.getMonth() + 1, ownerDueDay);
-          if (lastPaidInvoice?.paidDate) {
-            const paidDt = new Date(lastPaidInvoice.paidDate);
-            if (!Number.isNaN(paidDt.getTime()) && paidDt.getMonth() < now.getMonth() && now.getDate() <= ownerDueDay) {
-              nextDue = new Date(now.getFullYear(), now.getMonth(), ownerDueDay);
-            }
+          const paidYearMonths = new Set(
+            invoices
+              .filter(i => matchesCurrentTenancy(i) && i.status === 'Paid' && i.dueDate)
+              .map(i => String(i.dueDate).slice(0, 7))
+          );
+          let nextDue = new Date(now.getFullYear(), now.getMonth(), ownerDueDay);
+          // Skip current month if already past due window or already paid, AND skip any future advance-paid month!
+          const curMonthKey = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, '0')}`;
+          if (paidYearMonths.has(curMonthKey) || now.getDate() > ownerDueDay) {
+            nextDue = new Date(now.getFullYear(), now.getMonth() + 1, ownerDueDay);
+          }
+          for (let step = 0; step < 12; step++) {
+            const key = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, '0')}`;
+            if (!paidYearMonths.has(key)) break;
+            nextDue = new Date(nextDue.getFullYear(), nextDue.getMonth() + 1, ownerDueDay);
           }
           const daysUntilDue = Math.ceil((nextDue.getTime() - startOfToday.getTime()) / (1000 * 60 * 60 * 24));
           const isDueWindow = daysUntilDue <= 5;
