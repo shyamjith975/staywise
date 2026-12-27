@@ -103,6 +103,24 @@ export async function GET(req: NextRequest) {
         (Array.isArray(mySettings?.preferences?.ownerBankAccounts) && mySettings.preferences.ownerBankAccounts.length > 0)
       );
 
+      // Build masked linked bank account summary from SQLite settings (never expose full account number)
+      const ownerBanks = Array.isArray(mySettings?.preferences?.ownerBankAccounts)
+        ? mySettings!.preferences!.ownerBankAccounts
+        : [];
+      const primaryOwnerBank = ownerBanks.find((b: any) => b?.isPrimary) || ownerBanks[0] || null;
+      const rawAcct = String(mySettings?.bankAccount || primaryOwnerBank?.accountMasked || '').trim();
+      const maskedAcct = rawAcct
+        ? (rawAcct.includes('•') || rawAcct.includes('*') ? rawAcct : `•••• •••• ${rawAcct.slice(-4)}`)
+        : '';
+      const bankDetails = hasVerifiedBank
+        ? {
+            holderName: String(mySettings?.ownerName || primaryOwnerBank?.holderName || auth.user.name || '').trim(),
+            bankName: String(mySettings?.bankName || primaryOwnerBank?.bankName || 'Linked Bank').trim(),
+            accountMasked: maskedAcct || 'Verified Account',
+            ifsc: String(mySettings?.ifsc || primaryOwnerBank?.ifsc || '').trim()
+          }
+        : null;
+
       // Keep wallet ledger summary accurate
       const totalWithdrawn = txns
         .filter(t => t.type === 'WITHDRAW_TO_BANK' && t.direction === 'DEBIT')
@@ -124,6 +142,7 @@ export async function GET(req: NextRequest) {
           yieldRatePct,
           estAnnualYield,
           hasVerifiedBank,
+          bankDetails,
           transactions: txns.map(t => ({
             id: t.id,
             type: t.type,
@@ -157,10 +176,10 @@ export async function POST(req: NextRequest) {
     const sqlite = openWalletDb();
 
     try {
-      // 1. Owner withdraws available balance to their verified payout bank account
+      // 1. Owner or Tenant withdraws available balance to their verified payout bank account
       if (action === 'WITHDRAW') {
-        if (auth.user.role !== 'owner' && auth.user.role !== 'admin') {
-          return NextResponse.json({ success: false, error: 'FORBIDDEN: Only Owners can withdraw rent payouts to bank.' }, { status: 403 });
+        if (auth.user.role !== 'owner' && auth.user.role !== 'tenant' && auth.user.role !== 'admin') {
+          return NextResponse.json({ success: false, error: 'FORBIDDEN: Unauthorized role for wallet withdrawal.' }, { status: 403 });
         }
         const amount = Number(body.amount || 0);
         if (!Number.isFinite(amount) || amount <= 0) {
@@ -169,10 +188,11 @@ export async function POST(req: NextRequest) {
         const settings = await db.settings.getForUser(auth.user.id);
         const hasBank = Boolean(
           (settings?.bankAccount && String(settings.bankAccount).trim().length >= 6) ||
+          settings?.preferences?.tenantBankConfirmed ||
           (Array.isArray(settings?.preferences?.ownerBankAccounts) && settings.preferences.ownerBankAccounts.length > 0)
         );
         if (!hasBank) {
-          return NextResponse.json({ success: false, error: 'Connect a verified payout bank account before withdrawing.' }, { status: 400 });
+          return NextResponse.json({ success: false, error: 'Connect a verified bank account before withdrawing.' }, { status: 400 });
         }
 
         const wallet = getOrCreateWallet(sqlite, auth.user.id, auth.user.role);

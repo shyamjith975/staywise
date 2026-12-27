@@ -22,7 +22,8 @@ import {
   Compass,
   HelpCircle,
   Crown,
-  ShieldCheck
+  ShieldCheck,
+  Wallet
 } from 'lucide-react';
 import { color } from '../../lib/colors';
 
@@ -43,6 +44,7 @@ export default function FloatingNavRail() {
     { id: 'pg', label: 'All Rooms & Units', icon: <BedDouble className="h-4 w-4 text-[#a31c1b]" />, hasPlus: true },
     { id: 'commercial', label: 'Commercial & CAM Hub', icon: <Briefcase className="h-4 w-4" /> },
     { id: 'rentflow', label: 'RentFlow & Payments', icon: <CreditCard className="h-4 w-4" />, hasPlus: true },
+    { id: 'wallet', label: 'Wallet', icon: <Wallet className="h-4 w-4 text-emerald-700" /> },
     { id: 'tenants', label: 'Tenants & Leases', icon: <Users2 className="h-4 w-4" /> },
     { id: 'reports', label: 'Financial Analytics', icon: <BarChart2 className="h-4 w-4" /> },
     { id: 'moveflow', label: 'Referrals & Rewards', icon: <Gift className="h-4 w-4" /> },
@@ -68,6 +70,7 @@ export default function FloatingNavRail() {
     { id: 'rewards', label: 'WisePoints Rewards', icon: <Gift className="h-4 w-4 text-[#a31c1b]" /> },
     { id: 'rent_protect', label: 'Rent Protect (Partner)', icon: <ShieldCheck className="h-4 w-4 text-emerald-700" /> },
     { id: 'rentflow', label: 'Rent & Receipts', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'wallet', label: 'Wallet', icon: <Wallet className="h-4 w-4 text-emerald-700" /> },
     { id: 'maintenance', label: 'Maintenance Requests', icon: <Wrench className="h-4 w-4" /> },
     { id: 'moveflow', label: 'Referrals & Rewards', icon: <Gift className="h-4 w-4 text-[#546E7A]" /> },
     { id: 'find_home', label: 'Find a Home', icon: <Compass className="h-4 w-4" /> },
@@ -81,6 +84,7 @@ export default function FloatingNavRail() {
     { id: 'properties', label: 'Properties Surveillance', icon: <Building2 className="h-4 w-4" /> },
     { id: 'tenants', label: 'Tenants Directory', icon: <Users2 className="h-4 w-4" /> },
     { id: 'rentflow', label: 'Payment Surveillance', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'wallet', label: 'Wallet', icon: <Wallet className="h-4 w-4 text-emerald-700" /> },
     { id: 'reports', label: 'Financial Analytics', icon: <BarChart2 className="h-4 w-4" /> },
     { id: 'maintenance', label: 'Maintenance System', icon: <Wrench className="h-4 w-4" /> },
     { id: 'ai', label: 'AI Governance Hub', icon: <Sparkles className="h-4 w-4 text-[#a31c1b]" /> },

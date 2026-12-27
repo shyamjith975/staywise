@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
-import { Wallet, ArrowDownToLine, ShieldCheck, TrendingUp, Lock, CheckCircle2 } from 'lucide-react';
+import { Wallet, ArrowDownToLine, TrendingUp, Lock, CheckCircle2, Landmark } from 'lucide-react';
 
 interface WalletTxn {
   id: string;
@@ -15,6 +15,13 @@ interface WalletTxn {
   createdAt: string;
 }
 
+interface BankDetails {
+  holderName: string;
+  bankName: string;
+  accountMasked: string;
+  ifsc: string;
+}
+
 interface WalletData {
   availableBalance: number;
   heldEscrowBalance: number;
@@ -23,11 +30,12 @@ interface WalletData {
   yieldRatePct: number;
   estAnnualYield: number;
   hasVerifiedBank: boolean;
+  bankDetails: BankDetails | null;
   transactions: WalletTxn[];
 }
 
-export default function StaywiseWalletPanel() {
-  const { activeRole, addNotification } = useAppState();
+export default function StaywiseWalletPanel({ standalone = false }: { standalone?: boolean }) {
+  const { activeRole, addNotification, setActiveView } = useAppState();
   const [data, setData] = useState<WalletData | null>(null);
   const [withdrawAmt, setWithdrawAmt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,7 +98,13 @@ export default function StaywiseWalletPanel() {
     }
   };
 
-  if (!data) return null;
+  if (!data) {
+    return standalone ? (
+      <div className="bg-white rounded-3xl border border-[#D2DDD7] p-8 text-center text-xs text-[#546E7A]">
+        Loading wallet details...
+      </div>
+    ) : null;
+  }
 
   const isOwnerOrAdmin = activeRole === 'owner' || activeRole === 'admin';
 
@@ -102,19 +116,19 @@ export default function StaywiseWalletPanel() {
             <Wallet className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-sm sm:text-base font-extrabold text-[#171717]">Staywise Escrow Wallet</h3>
+            <h3 className={`${standalone ? 'text-lg sm:text-xl' : 'text-sm sm:text-base'} font-extrabold text-[#171717]`}>
+              Staywise Wallet
+            </h3>
             <p className="text-[11px] text-[#546E7A]">
               {isOwnerOrAdmin
-                ? 'Hold rent & security deposits securely, withdraw available funds to your verified bank, or earn partner yield.'
-                : 'Your security deposit is safely held in Staywise escrow. Move-out refunds settle directly into your wallet.'}
+                ? 'View wallet balance, linked bank account details, withdraw available funds, and track held escrow deposits.'
+                : 'View your wallet balance, linked bank account details, deposit held in escrow, and withdraw available refunds.'}
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0 self-start sm:self-auto">
-          <ShieldCheck className="h-3.5 w-3.5" /> Secured in DB
-        </span>
       </div>
 
+      {/* Balance Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
         <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
           <div className="text-[10px] font-bold uppercase text-[#546E7A]">Available Wallet Balance</div>
@@ -122,7 +136,7 @@ export default function StaywiseWalletPanel() {
             ₹{data.availableBalance.toLocaleString('en-IN')}
           </div>
           <div className="text-[10px] text-[#546E7A] mt-0.5">
-            {isOwnerOrAdmin ? 'Withdrawable to verified bank' : 'Available refund balance'}
+            Ready to withdraw to linked bank
           </div>
         </div>
 
@@ -148,9 +162,43 @@ export default function StaywiseWalletPanel() {
           <div className="text-[10px] text-emerald-800 mt-0.5">
             {data.yieldRatePct > 0
               ? `Est. ₹${data.estAnnualYield.toLocaleString('en-IN')}/yr on held balance`
-              : 'Admin configures live fintech partner rate'}
+              : 'Configured by Admin via partner API'}
           </div>
         </div>
+      </div>
+
+      {/* Linked Bank Account Details */}
+      <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <Landmark className="h-4 w-4 text-[#06110c] shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <div className="font-extrabold text-[#171717]">Linked Bank Account</div>
+            {data.bankDetails ? (
+              <div className="text-[11px] text-[#546E7A] mt-0.5 space-y-0.5">
+                <div>
+                  <b className="text-[#171717]">{data.bankDetails.bankName}</b> • {data.bankDetails.accountMasked}
+                </div>
+                <div>
+                  Holder: {data.bankDetails.holderName || 'Account Holder'}
+                  {data.bankDetails.ifsc ? ` • IFSC: ${data.bankDetails.ifsc}` : ''}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-amber-800 mt-0.5">
+                No verified bank account linked yet. Link your bank account to withdraw funds.
+              </div>
+            )}
+          </div>
+        </div>
+        {!data.hasVerifiedBank && (
+          <button
+            type="button"
+            onClick={() => setActiveView('dashboard')}
+            className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+          >
+            Connect Bank
+          </button>
+        )}
       </div>
 
       {msg && (
@@ -163,40 +211,47 @@ export default function StaywiseWalletPanel() {
         </div>
       )}
 
-      {isOwnerOrAdmin && (
-        <form onSubmit={handleWithdraw} className="flex flex-col sm:flex-row gap-2.5 pt-1">
-          <input
-            type="number"
-            min="1"
-            step="1"
-            value={withdrawAmt}
-            onChange={e => setWithdrawAmt(e.target.value)}
-            placeholder="Amount to withdraw (₹)"
-            className="flex-1 px-3 py-2 rounded-xl border border-[#D2DDD7] text-xs font-bold"
-          />
-          <button
-            type="submit"
-            disabled={busy || !data.hasVerifiedBank}
-            className="px-4 py-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <ArrowDownToLine className="h-3.5 w-3.5" />
-            <span>{data.hasVerifiedBank ? 'Withdraw to Bank' : 'Connect Bank First'}</span>
-          </button>
-        </form>
-      )}
+      {/* Withdraw Form (Available for BOTH Owner and Tenant) */}
+      <form onSubmit={handleWithdraw} className="flex flex-col sm:flex-row gap-2.5 pt-1">
+        <input
+          type="number"
+          min="1"
+          step="1"
+          value={withdrawAmt}
+          onChange={e => setWithdrawAmt(e.target.value)}
+          placeholder="Amount to withdraw to bank (₹)"
+          className="flex-1 px-3 py-2.5 rounded-xl border border-[#D2DDD7] text-xs font-bold"
+        />
+        <button
+          type="submit"
+          disabled={busy || !data.hasVerifiedBank}
+          className="px-5 py-2.5 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+        >
+          <ArrowDownToLine className="h-3.5 w-3.5" />
+          <span>{data.hasVerifiedBank ? 'Withdraw to Bank' : 'Connect Bank First'}</span>
+        </button>
+      </form>
 
-      {data.transactions.length > 0 && (
-        <div className="space-y-1.5 pt-2 border-t border-[#EEF2F0]">
-          <div className="text-[10px] font-black uppercase text-[#546E7A]">Recent Wallet Transactions</div>
-          <div className="divide-y divide-[#EEF2F0] text-xs max-h-48 overflow-y-auto">
-            {data.transactions.slice(0, 8).map(tx => (
-              <div key={tx.id} className="py-2 flex items-center justify-between gap-2">
+      {/* Transaction History */}
+      <div className="space-y-1.5 pt-2 border-t border-[#EEF2F0]">
+        <div className="text-[10px] font-black uppercase text-[#546E7A]">Wallet Transaction History</div>
+        {data.transactions.length === 0 ? (
+          <div className="py-5 text-center text-xs text-[#546E7A] bg-[#F7F8F6] rounded-2xl border border-dashed border-[#D2DDD7]">
+            No wallet transactions yet.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#EEF2F0] text-xs max-h-64 overflow-y-auto">
+            {data.transactions.map(tx => (
+              <div key={tx.id} className="py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-bold text-[#171717] truncate flex items-center gap-1">
                     <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
                     <span>{tx.note || tx.type}</span>
                   </div>
-                  <div className="text-[10px] text-[#546E7A]">{new Date(tx.createdAt).toLocaleString('en-IN')}</div>
+                  <div className="text-[10px] text-[#546E7A]">
+                    {new Date(tx.createdAt).toLocaleString('en-IN')}
+                    {tx.referenceId ? ` • Ref: ${tx.referenceId}` : ''}
+                  </div>
                 </div>
                 <span className={`font-black font-tabular shrink-0 ${
                   tx.direction === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
@@ -206,8 +261,8 @@ export default function StaywiseWalletPanel() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

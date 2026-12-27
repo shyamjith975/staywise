@@ -59,6 +59,7 @@ import FindHomeView from '../components/modules/discovery/FindHomeView';
 import LandingPageView from '../components/landing/LandingPageView';
 import StaywiseRewardsHub from '../components/modules/rewards/StaywiseRewardsHub';
 import RentProtectHub from '../components/modules/rentprotect/RentProtectHub';
+import StaywiseWalletPanel from '../components/modules/wallet/StaywiseWalletPanel';
 
 function MainAppShell() {
   const { 
@@ -137,6 +138,8 @@ function MainAppShell() {
           return <StaywiseRewardsHub />;
         case 'rent_protect':
           return <RentProtectHub />;
+        case 'wallet':
+          return <StaywiseWalletPanel standalone />;
         case 'maintenance':
           return <MaintenanceList />;
         case 'ai':
@@ -173,6 +176,8 @@ function MainAppShell() {
           return <EstateHospitalityDashboard initialTab="PRICING" />;
         case 'rent_protect':
           return <RentProtectHub />;
+        case 'wallet':
+          return <StaywiseWalletPanel standalone />;
         case 'settings':
           return <EstateSettingsView />;
         case 'overview':
@@ -188,6 +193,8 @@ function MainAppShell() {
       switch (activeView) {
         case 'rent_protect':
           return <RentProtectHub />;
+        case 'wallet':
+          return <StaywiseWalletPanel standalone />;
         case 'properties':
           return <PropertyList />;
         case 'tenants':
@@ -232,6 +239,8 @@ function MainAppShell() {
         return <StaywiseRewardsHub />;
       case 'rent_protect':
         return <RentProtectHub />;
+      case 'wallet':
+        return <StaywiseWalletPanel standalone />;
       case 'maintenance':
         return <MaintenanceList />;
       case 'leads':
