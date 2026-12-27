@@ -924,13 +924,44 @@ export default function AdminDashboard() {
                       </span>
                     </div>
 
-                    <div className="text-xs text-slate-600">
-                      Resident: <span className="font-bold text-slate-900">{dispute.tenantName}</span> • Escrow Held: <span className="font-bold text-slate-900">₹{dispute.depositPaid.toLocaleString('en-IN')}</span>
-                    </div>
-
-                    <div className="text-xs text-slate-700 bg-white p-2.5 rounded-xl border border-rose-100 mt-1">
-                      <span className="font-bold text-rose-900">Dispute Claim:</span> ₹{dispute.disputedAmount.toLocaleString('en-IN')} deducted by landlord for repairs. Tenant claim: &quot;{dispute.tenantNotes}&quot;
-                    </div>
+                    {(() => {
+                      const deds = Array.isArray(dispute.deductions) ? dispute.deductions : [];
+                      const itemizedSum = deds.reduce((s: number, d: any) => s + Number(d?.amount || 0), 0);
+                      const effectiveDeducted = itemizedSum > 0 ? itemizedSum : Number(dispute.disputedAmount || 0);
+                      const netRefund = Number(dispute.proposedRefund || 0) > 0
+                        ? Number(dispute.proposedRefund)
+                        : Math.max(0, Number(dispute.depositPaid || 0) - effectiveDeducted);
+                      return (
+                        <>
+                          <div className="grid grid-cols-3 gap-2 text-xs">
+                            <div className="p-2 rounded-xl bg-white border border-slate-200">
+                              <div className="text-[10px] font-bold uppercase text-slate-500">Deposit Held</div>
+                              <div className="font-black text-slate-900">₹{Number(dispute.depositPaid || 0).toLocaleString('en-IN')}</div>
+                            </div>
+                            <div className="p-2 rounded-xl bg-white border border-rose-200">
+                              <div className="text-[10px] font-bold uppercase text-rose-700">Deducted</div>
+                              <div className="font-black text-rose-800">₹{effectiveDeducted.toLocaleString('en-IN')}</div>
+                            </div>
+                            <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                              <div className="text-[10px] font-bold uppercase text-emerald-700">Refund Due</div>
+                              <div className="font-black text-emerald-900">₹{netRefund.toLocaleString('en-IN')}</div>
+                            </div>
+                          </div>
+                          {deds.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 text-[10px]">
+                              {deds.map((d: any, idx: number) => (
+                                <span key={d.id || idx} className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold">
+                                  {d.item || 'Deduction'}: ₹{Number(d.amount || 0).toLocaleString('en-IN')}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="text-xs text-slate-700 bg-white p-2.5 rounded-xl border border-rose-100 mt-1">
+                            <span className="font-bold text-rose-900">Tenant Note:</span> {dispute.tenantNotes}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Arbitration Action Buttons */}

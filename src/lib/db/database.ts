@@ -6323,30 +6323,63 @@ class DatabaseEngine {
         return { alreadyEscalated: true };
       }
 
+      // Cross-check ALL matching tenant records (including recently moved-out) so deposit held is never falsely ₹0
       const matchedTenants = this.sqlite.prepare(`
-        SELECT id, deposit_paid, deposit_status FROM tenants
-        WHERE status != 'Moved Out' AND (
+        SELECT id, deposit_paid, deposit_status, status FROM tenants
+        WHERE (
           (user_id IS NOT NULL AND user_id = ?) OR
           (LOWER(email) = LOWER(?)) OR
           (property_id = ? AND LOWER(unit_number) = LOWER(?))
         )
+        ORDER BY CASE WHEN status != 'Moved Out' THEN 0 ELSE 1 END, created_at DESC
       `).all(row.tenant_user_id || '', row.tenant_email || '', row.property_id || '', row.unit_number || '') as any[];
 
-      const depositHeld = matchedTenants
-        .filter(t => t.deposit_status === 'PAID')
-        .reduce((s, t) => s + Number(t.deposit_paid || 0), 0);
+      const paidTenants = matchedTenants.filter(t => t.deposit_status === 'PAID' && Number(t.deposit_paid || 0) > 0);
+      const depositHeld = paidTenants.length > 0
+        ? paidTenants.reduce((s, t) => s + Number(t.deposit_paid || 0), 0)
+        : Number(matchedTenants[0]?.deposit_paid || row.deposit_settled_amount || 0);
+
+      // Cross-check any owner-recorded itemized deductions already logged in deposit_disputes
+      const existingDeductions: any[] = [];
+      let ownerDeductedTotal = 0;
+      const priorDisputes = this.sqlite.prepare(`
+        SELECT deductions_json, disputed_amount, proposed_refund FROM deposit_disputes
+        WHERE property_id = ? AND LOWER(unit_or_bed) = LOWER(?) AND LOWER(tenant_name) = LOWER(?)
+        ORDER BY created_at DESC
+      `).all(row.property_id || '', row.unit_number || '', row.tenant_name || '') as any[];
+      for (const pd of priorDisputes) {
+        try {
+          const parsed = JSON.parse(pd.deductions_json || '[]');
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            for (const d of parsed) {
+              const amt = Number(d.amount || 0);
+              if (amt > 0) {
+                existingDeductions.push(d);
+                ownerDeductedTotal += amt;
+              }
+            }
+            break;
+          }
+        } catch {}
+      }
 
       let unpaidDues = 0;
-      for (const t of matchedTenants) {
+      for (const t of matchedTenants.filter(mt => mt.status !== 'Moved Out')) {
         const invs = this.sqlite.prepare("SELECT total_amount, paid_amount FROM invoices WHERE tenant_id = ? AND status != 'Paid'").all(t.id) as any[];
         for (const inv of invs) {
           unpaidDues += Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0));
         }
       }
 
-      const proposedRefund = Math.max(0, depositHeld - unpaidDues);
+      const finalDeductions = existingDeductions.length > 0
+        ? existingDeductions
+        : (unpaidDues > 0 ? [{ id: 'dues', item: 'Verified Unpaid Rent / Dues', amount: unpaidDues, timestamp: new Date().toISOString() }] : []);
+      const totalDeducted = existingDeductions.length > 0 ? ownerDeductedTotal : unpaidDues;
+      const proposedRefund = row.deposit_settled_amount !== null && row.deposit_settled_amount !== undefined && Number(row.deposit_settled_amount) > 0
+        ? Number(row.deposit_settled_amount)
+        : Math.max(0, depositHeld - totalDeducted);
       const disputeId = `disp-mo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const note = (reasonNote || '').trim() || `Owner did not accept move-out request (Move-out date: ${row.move_out_date || 'N/A'}). Requesting Staywise Admin escrow release of ₹${proposedRefund.toLocaleString('en-IN')}.`;
+      const note = (reasonNote || '').trim() || `Owner has not completed move-out settlement (Move-out date: ${row.move_out_date || 'N/A'}). Requesting Admin cross-check: Deposit ₹${depositHeld.toLocaleString('en-IN')}, Deducted ₹${totalDeducted.toLocaleString('en-IN')}, Refund ₹${proposedRefund.toLocaleString('en-IN')}.`;
 
       this.sqlite.prepare(`
         UPDATE tenant_connection_requests SET move_out_dispute_status = 'ESCALATED' WHERE id = ?
@@ -6365,9 +6398,9 @@ class DatabaseEngine {
         row.unit_number || 'Unit',
         row.tenant_name || 'Resident',
         depositHeld,
-        JSON.stringify(unpaidDues > 0 ? [{ id: 'dues', item: 'Verified Unpaid Rent / Dues', amount: unpaidDues, timestamp: new Date().toISOString() }] : []),
+        JSON.stringify(finalDeductions),
         proposedRefund,
-        depositHeld,
+        totalDeducted,
         note,
         new Date().toISOString()
       );

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAppState } from '../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../lib/occupancy/calculator';
 import ParkingManagementPanel from '../modules/parking/ParkingManagementPanel';
+import StaywiseWalletPanel from '../modules/wallet/StaywiseWalletPanel';
 import OperationalTasksPanel from '../modules/tasks/OperationalTasksPanel';
 import {
   Building2,
@@ -1455,6 +1456,9 @@ export default function OwnerDashboard() {
                 );
               })()}
 
+              {/* Staywise Escrow Wallet (Owner) */}
+              {activeRole === 'owner' && <StaywiseWalletPanel />}
+
               {/* ========================================================================= */}
               {/* TOTAL PORTFOLIO GLANCE (DYNAMIC BASED ON ACTIVE PROPERTIES)              */}
               {/* ========================================================================= */}
@@ -2304,9 +2308,27 @@ export default function OwnerDashboard() {
                         <h3 className="font-extrabold text-base text-[#171717] mt-1.5">{prop.name}</h3>
                         <p className="text-xs text-[#666666]">{prop.address}</p>
                       </div>
-                      <div className="h-8 w-8 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] flex items-center justify-center text-xs font-black text-[#06110c]">
-                        {prop.healthScore}%
-                      </div>
+                      {(() => {
+                        const occScore = computePropertyOccupancy(prop, tenants);
+                        const realOccupancyPct = occScore.totalUnits > 0
+                          ? Math.round((occScore.occupiedUnits / occScore.totalUnits) * 100)
+                          : 0;
+                        return (
+                          <div
+                            className={`px-2.5 py-1.5 min-w-[52px] shrink-0 rounded-xl border flex flex-col items-center justify-center leading-tight whitespace-nowrap ${
+                              realOccupancyPct >= 75
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : realOccupancyPct > 0
+                                ? 'bg-[#E8F0EC] border-[#D2DDD7] text-[#06110c]'
+                                : 'bg-[#F7F8F6] border-[#D2DDD7] text-[#546E7A]'
+                            }`}
+                            title={`Live Occupancy from database: ${occScore.occupiedUnits} / ${occScore.totalUnits} ${occScore.unitLabel}`}
+                          >
+                            <span className="text-xs font-black font-tabular">{realOccupancyPct}%</span>
+                            <span className="text-[9px] font-bold uppercase opacity-75">Occ.</span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#D1D5DB] text-xs">

@@ -110,6 +110,35 @@ export async function POST(req: NextRequest) {
       ekycVerified: true
     });
 
+    // Save mandatory tenant emergency contact details to SQLite settings & tenant record
+    const ecName = String(body.emergencyContactName || '').trim();
+    const ecPhoneDigits = String(body.emergencyContactPhone || '').replace(/\D/g, '');
+    if (ecName || ecPhoneDigits) {
+      if (ecPhoneDigits && !/^[6-9]\d{9}$/.test(ecPhoneDigits)) {
+        return NextResponse.json(
+          { success: false, error: 'Emergency contact phone must be a valid 10-digit Indian mobile number.' },
+          { status: 400 }
+        );
+      }
+      const combinedEmergency = ecName && ecPhoneDigits ? `${ecName} (${ecPhoneDigits})` : (ecPhoneDigits || ecName);
+      await db.settings.save({
+        userId: targetUser.id,
+        preferences: {
+          emergencyContactName: ecName,
+          emergencyContactPhone: ecPhoneDigits,
+          emergencyContact: combinedEmergency
+        }
+      });
+      // Update matching tenant record(s) so Owner Hostel Guardians & Resident Log fetches it live
+      const allTenants = await db.tenants.findMany();
+      const matchingTenants = allTenants.filter(
+        t => t.userId === targetUser.id || (targetUser.email && t.email.toLowerCase() === targetUser.email.toLowerCase())
+      );
+      for (const mt of matchingTenants) {
+        await db.tenants.update(mt.id, { emergencyContact: combinedEmergency });
+      }
+    }
+
     invalidateBootstrapCache();
 
     return NextResponse.json({

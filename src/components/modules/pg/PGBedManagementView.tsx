@@ -625,7 +625,7 @@ export default function PGBedManagementView() {
             }`}
           >
             <BedDouble className="h-3.5 w-3.5" />
-            <span>Bed Grid</span>
+            <span>Rooms &amp; Units Grid</span>
           </button>
           <button
             onClick={() => setActiveTab('MEALS')}
@@ -1537,6 +1537,92 @@ export default function PGBedManagementView() {
               </div>
             </div>
           )}
+
+          {/* Commercial & Residential Rooms / Units Grid (mirrors PG Bed Grid) */}
+          {(() => {
+            const nonPgProps = userOwnedProperties.filter(p => !isPgPropertyType(p.type));
+            if (nonPgProps.length === 0) return null;
+            return (
+              <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#EEF2F0] pb-3">
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                      Commercial, Warehouse &amp; Residential Units
+                    </span>
+                    <h3 className="text-base font-extrabold text-[#171717] mt-1">
+                      Commercial &amp; Residential Rooms Grid
+                    </h3>
+                    <p className="text-xs text-[#546E7A]">
+                      Live unit-by-unit status fetched from database — occupied tenants, vacant units, and monthly rent.
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#E8F0EC] text-[#06110c] shrink-0">
+                    {nonPgProps.length} Property(s)
+                  </span>
+                </div>
+
+                <div className="space-y-4">
+                  {nonPgProps.map(prop => {
+                    const propTenants = tenants.filter(
+                      t => t.status !== 'Moved Out' && (t.propertyId === prop.id || (t.propertyName && t.propertyName.toLowerCase() === prop.name.toLowerCase()))
+                    );
+                    const unitCount = Math.max(1, Number(prop.totalUnits) || propTenants.length || 1);
+                    const defaultUnitRent = Math.round((Number(prop.expectedMonthlyRent) || 0) / unitCount);
+                    const unitCards = Array.from({ length: unitCount }, (_, idx) => {
+                      const assigned = propTenants[idx];
+                      return {
+                        unitLabel: assigned?.unitNumber || `${String(prop.type).toLowerCase().includes('commercial') || String(prop.type).toLowerCase().includes('warehouse') ? 'Suite' : 'Flat'} ${101 + idx}`,
+                        tenant: assigned || null,
+                        rent: assigned ? (Number(assigned.monthlyRent) || defaultUnitRent) : defaultUnitRent
+                      };
+                    });
+
+                    return (
+                      <div key={prop.id} className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-extrabold text-sm text-[#171717]">{prop.name}</div>
+                            <div className="text-[11px] text-[#546E7A]">{prop.type} • {prop.city || prop.address}</div>
+                          </div>
+                          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-[#D2DDD7] text-[#06110c]">
+                            {propTenants.length} / {unitCount} Occupied
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs">
+                          {unitCards.map(card => (
+                            <div
+                              key={`${prop.id}-${card.unitLabel}`}
+                              className={`p-3 rounded-xl border space-y-1 ${
+                                card.tenant
+                                  ? 'bg-emerald-50/70 border-emerald-200'
+                                  : 'bg-white border-dashed border-[#D2DDD7]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-black text-[#171717] truncate">{card.unitLabel}</span>
+                                <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full shrink-0 ${
+                                  card.tenant ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800'
+                                }`}>
+                                  {card.tenant ? 'Rented' : 'Vacant'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#546E7A] truncate">
+                                {card.tenant ? card.tenant.name : 'Available for lease'}
+                              </div>
+                              <div className="text-[11px] font-bold text-[#06110c] font-tabular">
+                                ₹{card.rent.toLocaleString('en-IN')}/mo
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1874,27 +1960,45 @@ export default function PGBedManagementView() {
                   </button>
                 </div>
 
-                {guardianContacts.length === 0 ? (
-                  <div className="p-6 text-center border border-dashed border-[#D2DDD7] rounded-xl bg-white">
-                    <p className="text-xs font-semibold text-[#546E7A]">No emergency guardian contacts logged</p>
-                    <p className="text-[10px] text-[#78909C] mt-0.5">Click &ldquo;+ Add Contact&rdquo; to store parent/guardian contact numbers.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2 text-xs">
-                    {guardianContacts.map(g => (
-                      <div key={g.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex justify-between items-center">
-                        <div>
-                          <div className="font-bold text-[#171717]">{g.studentName}</div>
-                          <div className="text-[10px] text-[#546E7A]">Guardian: {g.guardianName}</div>
-                        </div>
-                        <div className="text-right">
-                          <div className="font-mono text-[#171717] font-bold">{g.phone}</div>
-                          <div className="text-[10px] text-emerald-800 font-semibold">{g.status}</div>
-                        </div>
+                {(() => {
+                  const dbEmergencyEntries = tenants
+                    .filter(t => t.status !== 'Moved Out' && t.emergencyContact && String(t.emergencyContact).trim().length > 0)
+                    .filter(t => activeRole === 'admin' || userOwnedProperties.some(p => p.id === t.propertyId || p.name.toLowerCase() === (t.propertyName || '').toLowerCase()))
+                    .map(t => ({
+                      id: `db-ec-${t.id}`,
+                      studentName: `${t.name} (${t.propertyName} #${t.unitNumber})`,
+                      guardianName: 'From Tenant KYC / Connection',
+                      phone: String(t.emergencyContact).trim(),
+                      status: 'DB Verified'
+                    }));
+                  const combinedContacts = [...dbEmergencyEntries, ...guardianContacts];
+
+                  if (combinedContacts.length === 0) {
+                    return (
+                      <div className="p-6 text-center border border-dashed border-[#D2DDD7] rounded-xl bg-white">
+                        <p className="text-xs font-semibold text-[#546E7A]">No emergency guardian contacts logged</p>
+                        <p className="text-[10px] text-[#78909C] mt-0.5">Tenants add mandatory emergency contacts during eKYC / connection, or click &ldquo;+ Add Contact&rdquo;.</p>
                       </div>
-                    ))}
-                  </div>
-                )}
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2 text-xs">
+                      {combinedContacts.map(g => (
+                        <div key={g.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex justify-between items-center gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#171717] truncate">{g.studentName}</div>
+                            <div className="text-[10px] text-[#546E7A]">Guardian: {g.guardianName}</div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono text-[#171717] font-bold">{g.phone}</div>
+                            <div className="text-[10px] text-emerald-800 font-semibold">{g.status}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Visitor Log Card */}

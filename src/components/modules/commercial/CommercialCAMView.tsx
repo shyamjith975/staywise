@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAppState } from '../../../context/AppStateContext';
 import { CommercialUnit } from '../../../types';
 import { isCommercialPropertyType } from '../../../lib/occupancy/calculator';
@@ -92,7 +92,7 @@ export default function CommercialCAMView() {
           baseRent: assignedTenant?.monthlyRent || baseRentPerUnit,
           camRatePerSqFt: camRate,
           camAmount,
-          parkingSlots: 4,
+          parkingSlots: 0,
           lockInPeriodMonths: 24,
           noticePeriodMonths: 3,
           escalationPercent: 5,
@@ -103,6 +103,30 @@ export default function CommercialCAMView() {
     });
     return units;
   }, [activeCommercialUnits, commercialProps, tenants]);
+
+  const [parkingByUnit, setParkingByUnit] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const token = typeof window !== 'undefined'
+      ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+      : null;
+    if (!token) return;
+    fetch('/api/parking', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+      .then(r => r.json())
+      .then(json => {
+        if (json?.success && Array.isArray(json.data)) {
+          const map: Record<string, number> = {};
+          json.data.forEach((slot: any) => {
+            if (slot.status === 'ALLOCATED' && slot.unitNumber) {
+              const key = `${slot.propertyId}:${String(slot.unitNumber).toLowerCase()}`;
+              map[key] = (map[key] || 0) + 1;
+            }
+          });
+          setParkingByUnit(map);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const effectiveCommercialUnits = activeCommercialUnits.length > 0 ? activeCommercialUnits : synthesizedCommUnits;
 
@@ -267,7 +291,14 @@ export default function CommercialCAMView() {
                     </div>
                     <div>
                       <div className="text-[9px] uppercase font-bold text-slate-400">Parking</div>
-                      <div className="font-extrabold text-slate-800">{unit.parkingSlots} Reserved</div>
+                      {(() => {
+                        const realAllocated = parkingByUnit[`${unit.propertyId}:${String(unit.unitNumber).toLowerCase()}`] || 0;
+                        return (
+                          <div className={`font-extrabold ${realAllocated > 0 ? 'text-slate-800' : 'text-amber-700'}`}>
+                            {realAllocated > 0 ? `${realAllocated} Allocated` : 'Not allocated'}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 

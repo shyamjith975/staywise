@@ -40,7 +40,7 @@ export default function FloatingNavRail() {
     { id: 'dashboard', label: 'Universal Dashboard', icon: <LayoutGrid className="h-4 w-4" /> },
     { id: 'rent_protect', label: 'Rent Protect (Partner)', icon: <ShieldCheck className="h-4 w-4 text-emerald-700" /> },
     { id: 'properties', label: 'Properties & Units', icon: <Building2 className="h-4 w-4" />, hasPlus: true },
-    { id: 'pg', label: 'PG & Co-Living Beds', icon: <BedDouble className="h-4 w-4 text-[#a31c1b]" />, hasPlus: true },
+    { id: 'pg', label: 'All Rooms & Units', icon: <BedDouble className="h-4 w-4 text-[#a31c1b]" />, hasPlus: true },
     { id: 'commercial', label: 'Commercial & CAM Hub', icon: <Briefcase className="h-4 w-4" /> },
     { id: 'rentflow', label: 'RentFlow & Payments', icon: <CreditCard className="h-4 w-4" />, hasPlus: true },
     { id: 'tenants', label: 'Tenants & Leases', icon: <Users2 className="h-4 w-4" /> },

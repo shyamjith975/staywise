@@ -73,40 +73,77 @@ export default function FinancialAnalyticsView() {
     return () => window.removeEventListener('staywise:expenses-updated', onUpdated);
   }, [activeRole, loadPropertyExpenses]);
 
+  const isDateInTimeframe = (dateVal: string | undefined | null, tf: 'FY26-27' | '12M' | 'Q2' | 'MTD'): boolean => {
+    if (!dateVal) return true;
+    const d = new Date(dateVal);
+    if (Number.isNaN(d.getTime())) return true;
+    const now = new Date();
+    if (tf === 'MTD') {
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }
+    if (tf === 'Q2') {
+      const m = d.getMonth();
+      return d.getFullYear() === 2026 && m >= 6 && m <= 8;
+    }
+    if (tf === '12M') {
+      const twelveAgo = new Date(now);
+      twelveAgo.setMonth(twelveAgo.getMonth() - 12);
+      return d >= twelveAgo;
+    }
+    // FY26-27: Apr 2026 – Mar 2027
+    const fyStart = new Date(2026, 3, 1);
+    const fyEnd = new Date(2027, 2, 31, 23, 59, 59);
+    return d >= fyStart && d <= fyEnd;
+  };
+
+  const getScopedDataForExport = () => {
+    const scopeProps = activeRole === 'admin' ? properties : properties.filter(p => p.ownerId === currentUser?.id);
+    const scopeIds = new Set(scopeProps.map(p => p.id));
+    const scopeInvs = invoices.filter(i => scopeIds.has(i.propertyId) && isDateInTimeframe(i.dueDate || i.paidDate, timeframe));
+    const scopeExps = propertyExpenses.filter(e => scopeIds.has(e.propertyId) && isDateInTimeframe(e.expenseDate, timeframe));
+    const gross = scopeInvs.filter(i => i.status === 'Paid').reduce((a, b) => a + Number(b.paidAmount || b.totalAmount || 0), 0);
+    const expensesSum = scopeExps.reduce((a, b) => a + Number(b.amount || 0), 0);
+    return { scopeInvs, scopeExps, gross, expensesSum };
+  };
+
   const handleExportPL = () => {
+    const { gross, expensesSum } = getScopedDataForExport();
+    const netRent = Math.max(0, gross - expensesSum);
+    const stdDed = Math.round(netRent * 0.3);
+    const taxable = Math.max(0, netRent - stdDed);
     const csvContent = [
-      'STAYWISE FINANCIAL STATEMENT & P&L REPORT (FY 2026-27)',
-      'Generated: ' + new Date().toISOString(),
-      'Owner / Assessee: ' + (currentUser?.name || 'Authorized Property Owner'),
-      'Status: CA Certified & Section 24 Compliant',
+      `STAYWISE INCOME & EXPENSE STATEMENT (${timeframe})`,
+      'Generated: ' + new Date().toLocaleString('en-IN'),
+      'Owner: ' + (currentUser?.name || 'Property Owner'),
       '',
-      'Category,Sub-Item,Amount (INR)',
-      'Gross Rental Value (GRV),Annual Rent Inflow,' + (invoices.filter(i => i.status === 'Paid').reduce((a, b) => a + (b.totalAmount || 0), 0) || 1485000),
-      'Statutory Municipal Deductions,Property Tax Paid,24000',
-      'Net Annual Value (NAV),Taxable Base,' + (invoices.filter(i => i.status === 'Paid').reduce((a, b) => a + (b.totalAmount || 0), 0) ? (invoices.filter(i => i.status === 'Paid').reduce((a, b) => a + (b.totalAmount || 0), 0) - 24000) : 1461000),
-      'Section 24(a) Standard Deduction,30% of NAV,' + Math.round(1461000 * 0.3),
-      'Section 24(b) Borrowing Interest,Housing Loan Repayment,200000',
-      'Net Taxable Income,House Property Head,' + Math.round(1461000 * 0.7 - 200000),
-      '',
-      'DIGITAL AUDIT HASH: STAYWISE-SEC24-' + Date.now().toString(36).toUpperCase()
+      'Category,Amount (INR)',
+      'Actual Rent Collected,' + gross,
+      'Actual Logged Expenses,' + expensesSum,
+      'Net Rent (After Expenses),' + netRent,
+      'Standard Deduction u/s 24(a) (30%),' + stdDed,
+      'Estimated Taxable Income,' + taxable
     ].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Staywise_PL_Statement_${timeframe}.csv`;
+    a.download = `Staywise_Income_Statement_${timeframe}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    addNotification('P&L Statement Exported', 'Downloaded Schedule HP & CA-certified P&L Report for FY 2026-27.', 'RENT');
+    addNotification('Report Exported', `Downloaded Income & Expense Statement for ${timeframe}.`, 'RENT');
   };
 
   const handleDownloadAudit = () => {
+    const { scopeInvs, scopeExps } = getScopedDataForExport();
     const csvRows = [
-      'TXN_ID,DATE,ACCOUNT,TYPE,AMOUNT_INR,STATUS,COUNTERPARTY,HASH',
-      ...(invoices.length > 0 ? invoices : [{ id: '1001', dueDate: '2026-04-01', totalAmount: 28700, amount: 28700, status: 'Paid', tenantName: 'Priya Sharma' }]).map((inv, idx) => 
-        `TXN-2026-${1000 + idx},${inv.dueDate || '2026-04-01'},Rent Escrow,CREDIT,${inv.totalAmount || (inv as any).amount},${inv.status},${inv.tenantName || 'Resident'},SHA256-${Math.random().toString(36).substring(2, 10).toUpperCase()}`
+      'ID,DATE,TYPE,PROPERTY,PARTY,AMOUNT_INR,STATUS',
+      ...scopeInvs.map(inv =>
+        `${inv.id},${inv.paidDate || inv.dueDate || ''},RENT_INVOICE,"${(inv.propertyName || '').replace(/"/g, '')}","${(inv.tenantName || '').replace(/"/g, '')}",${inv.paidAmount || inv.totalAmount || 0},${inv.status}`
+      ),
+      ...scopeExps.map(exp =>
+        `${exp.id},${exp.expenseDate || ''},EXPENSE,"${(exp.propertyName || '').replace(/"/g, '')}","${(exp.category || '').replace(/"/g, '')}",-${exp.amount || 0},RECORDED`
       )
     ].join('\n');
     const blob = new Blob([csvRows], { type: 'text/csv;charset=utf-8;' });
@@ -325,10 +362,10 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
     : properties.filter(p => p.ownerId === currentUser?.id);
 
   const userPropIds = new Set(userProperties.map(p => p.id));
-  const ownerInvoices = invoices.filter(i => userPropIds.has(i.propertyId));
+  const ownerInvoices = invoices.filter(i => userPropIds.has(i.propertyId) && isDateInTimeframe(i.paidDate || i.dueDate, timeframe));
   const ownerTickets = tickets.filter(t => userPropIds.has(t.propertyId));
   const ownerBills = electricityBills.filter(b => userPropIds.has(b.propertyId));
-  const ownerCustomExpenses = propertyExpenses.filter(e => userPropIds.has(e.propertyId));
+  const ownerCustomExpenses = propertyExpenses.filter(e => userPropIds.has(e.propertyId) && isDateInTimeframe(e.expenseDate, timeframe));
   // Never add global demo cam_expenses (unscoped seed rows) to real owners' actual expenses
   const scopedCamExpenses = isDemoAccount ? camExpenses : [];
   const commPropCount = userProperties.filter(p => isCommercialPropertyType(p.type)).length;
@@ -865,17 +902,15 @@ Revenue Stamp Affixed & Digitally eSigned via Staywise.
               const stdDed = Math.round(netRentBase * 0.3);
               const estTaxable = Math.max(0, netRentBase - stdDed);
               const hpContent = [
-                'ITR-2 / ITR-1 SCHEDULE HOUSE PROPERTY (HP) COMPUTATION',
-                'Financial Year: 2026-27',
-                'Assessee Name: ' + (currentUser?.name || 'Property Owner'),
+                `RENTAL INCOME TAX SUMMARY (${timeframe})`,
+                'Owner: ' + (currentUser?.name || 'Property Owner'),
                 '------------------------------------------------------------------------',
                 '1. Actual Rent Collected: INR ' + actualGross.toLocaleString('en-IN'),
                 '2. Less: Actual Logged Expenses: INR ' + actualExpenses.toLocaleString('en-IN'),
                 '3. Net Rent (Tax Base): INR ' + netRentBase.toLocaleString('en-IN'),
                 '4. Less: Standard Deduction u/s 24(a) (30%): INR ' + stdDed.toLocaleString('en-IN'),
                 '5. Estimated Taxable Income: INR ' + estTaxable.toLocaleString('en-IN'),
-                '------------------------------------------------------------------------',
-                'REFERENCE ID: HP-' + Date.now().toString(36).toUpperCase()
+                '------------------------------------------------------------------------'
               ].join('\n');
               const blob = new Blob([hpContent], { type: 'text/plain;charset=utf-8;' });
               const url = URL.createObjectURL(blob);

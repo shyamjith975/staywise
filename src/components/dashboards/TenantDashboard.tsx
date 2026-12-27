@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAppState } from '../../context/AppStateContext';
+import StaywiseWalletPanel from '../modules/wallet/StaywiseWalletPanel';
 import { 
   CreditCard, 
   CheckCircle,
@@ -301,6 +302,8 @@ export default function TenantDashboard() {
   const [isEKYCModalOpen, setIsEKYCModalOpen] = useState(false);
   const [ekycError, setEkycError] = useState('');
   const [isSavingEkyc, setIsSavingEkyc] = useState(false);
+  const [ecName, setEcName] = useState('');
+  const [ecPhone, setEcPhone] = useState('');
   const [isSubmittingConnect, setIsSubmittingConnect] = useState(false);
   const [aadhaarNumber, setAadhaarNumber] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -1006,6 +1009,14 @@ export default function TenantDashboard() {
       return;
     }
 
+    const cleanEcPhone = ecPhone.replace(/\D/g, '');
+    if (!ecName.trim() || !/^[6-9]\d{9}$/.test(cleanEcPhone)) {
+      const msg = 'Mandatory: Enter your Emergency Contact Name and a valid 10-digit mobile number.';
+      setEkycError(msg);
+      addNotification('Emergency Contact Required', msg, 'SYSTEM');
+      return;
+    }
+
     setIsSavingEkyc(true);
     try {
       const readMatchingToken = () => {
@@ -1037,6 +1048,8 @@ export default function TenantDashboard() {
           email: currentUser?.email,
           aadhaarNumber,
           panNumber: rawPan,
+          emergencyContactName: ecName.trim(),
+          emergencyContactPhone: cleanEcPhone,
           ekycVerified: true
         })
       });
@@ -3832,6 +3845,8 @@ Official copy registered in the Staywise Tenancy Portal.`;
           </div>
         );
       })()}
+      {/* Staywise Escrow Wallet (Tenant) */}
+      <StaywiseWalletPanel />
       </>
       )}
 
@@ -4143,6 +4158,32 @@ Official copy registered in the Staywise Tenancy Portal.`;
                   className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold font-mono uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
                   required
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[#EEF2F0]">
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Emergency Contact Name *</label>
+                  <input
+                    type="text"
+                    placeholder="Parent / Guardian Name"
+                    value={ecName}
+                    onChange={e => setEcName(e.target.value)}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#546E7A] font-semibold mb-1">Emergency Phone (10 Digits) *</label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    placeholder="9876543210"
+                    value={ecPhone}
+                    onChange={e => setEcPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    className="w-full p-2.5 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717] font-bold font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06110c]"
+                    required
+                  />
+                </div>
               </div>
 
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] flex items-center gap-2">
