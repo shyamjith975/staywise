@@ -97,6 +97,8 @@ export async function GET(req: NextRequest) {
 
       let derivedEscrowHeld = 0;
       let derivedRentCollected = 0;
+      let depositRefunded = 0;
+      let depositDeducted = 0;
       if (auth.user.role === 'owner' || auth.user.role === 'admin') {
         const myPropIds = new Set(
           allProps
@@ -110,9 +112,27 @@ export async function GET(req: NextRequest) {
           .filter(i => i.status === 'Paid' && i.propertyId && myPropIds.has(i.propertyId))
           .reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
       } else {
-        derivedEscrowHeld = allTenants
-          .filter(t => t.status !== 'Moved Out' && (t.userId === auth.user.id || (auth.user.email && t.email.toLowerCase() === auth.user.email.toLowerCase())) && t.depositStatus === 'PAID')
+        const myTenancies = allTenants.filter(
+          t => t.userId === auth.user.id || (auth.user.email && t.email.toLowerCase() === auth.user.email.toLowerCase())
+        );
+        derivedEscrowHeld = myTenancies
+          .filter(t => t.status !== 'Moved Out' && t.depositStatus === 'PAID')
           .reduce((s, t) => s + Number(t.depositPaid || 0), 0);
+        const allDisputes = await db.disputes.findMany();
+        const myDisputes = allDisputes.filter(
+          d => myTenancies.some(mt => mt.name && d.tenantName && mt.name.toLowerCase() === d.tenantName.toLowerCase()) ||
+            (auth.user.name && d.tenantName && d.tenantName.toLowerCase() === auth.user.name.toLowerCase())
+        );
+        for (const d of myDisputes) {
+          const deds = Array.isArray(d.deductions) ? d.deductions : [];
+          const dedSum = deds.reduce((s: number, item: any) => s + Number(item?.amount || 0), 0) || Number(d.disputedAmount || 0);
+          depositDeducted += dedSum;
+          if (d.status === 'Refund Processed' || d.status === 'Agreed') {
+            depositRefunded += Number(d.proposedRefund || 0) > 0
+              ? Number(d.proposedRefund)
+              : Math.max(0, Number(d.depositPaid || 0) - dedSum);
+          }
+        }
       }
 
       const hasVerifiedBank = Boolean(
@@ -161,6 +181,8 @@ export async function GET(req: NextRequest) {
           availableBalance,
           yieldBalance,
           heldEscrowBalance: derivedEscrowHeld,
+          depositRefunded,
+          depositDeducted,
           rentCollectedTotal: derivedRentCollected,
           totalWithdrawn,
           yieldRatePct,

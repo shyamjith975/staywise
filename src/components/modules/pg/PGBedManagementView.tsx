@@ -1668,15 +1668,18 @@ export default function PGBedManagementView() {
               </div>
             )}
 
-            {pgMeals.length === 0 ? (
+            {(() => {
+              const pgPropIds = new Set(pgPropertiesList.map(p => p.id));
+              const scopedPgMeals = pgMeals.filter(m => !m.propertyId || pgPropIds.has(m.propertyId));
+              return scopedPgMeals.length === 0 ? (
               <div className="py-10 text-center border border-dashed border-[#D2DDD7] rounded-2xl p-6">
                 <Utensils className="h-8 w-8 text-[#D2DDD7] mx-auto mb-2 opacity-50" />
-                <h4 className="text-xs font-bold text-[#171717]">No Meal Plans Configured</h4>
-                <p className="text-[11px] text-[#546E7A] mt-0.5">Click &ldquo;Add Meal Plan&rdquo; above to add daily breakfast, lunch, or dinner menus.</p>
+                <h4 className="text-xs font-bold text-[#171717]">No PG Meal Plans Configured</h4>
+                <p className="text-[11px] text-[#546E7A] mt-0.5">Meal plans apply only to PG &amp; Co-Living properties (Commercial &amp; Residential do not include meals). Click &ldquo;Add Meal Plan&rdquo; above.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {pgMeals.map((meal) => {
+                {scopedPgMeals.map((meal) => {
                   const propName = meal.propertyId ? pgPropertiesList.find(p => p.id === meal.propertyId)?.name : undefined;
                   return (
                   <div key={meal.id} className="p-4 rounded-2xl border border-[#D2DDD7] bg-[#ffffff] space-y-3 flex flex-col justify-between hover:shadow-sm transition">
@@ -1770,7 +1773,54 @@ export default function PGBedManagementView() {
                   );
                 })}
               </div>
-            )}
+              );
+            })()}
+
+            {/* Owner Only: PG Tenants Food Opt-In & Opt-Out / Removed Food List */}
+            {(activeRole === 'owner' || activeRole === 'admin') && (() => {
+              const pgPropIds = new Set(pgPropertiesList.map(p => p.id));
+              const pgResidents = tenants.filter(
+                t => t.status !== 'Moved Out' && (
+                  (t.propertyId && pgPropIds.has(t.propertyId)) ||
+                  pgPropertiesList.some(p => p.name.toLowerCase() === String(t.propertyName || '').toLowerCase())
+                )
+              );
+              return (
+                <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-[#171717]">PG Residents — Food Subscription Status (Owner View)</div>
+                      <div className="text-[10px] text-[#546E7A]">Tracks who opted into food and who removed/opted out of the meal plan.</div>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#D2DDD7] text-[#06110c]">
+                      {pgResidents.length} Active PG Resident(s)
+                    </span>
+                  </div>
+                  {pgResidents.length === 0 ? (
+                    <div className="text-[11px] text-[#546E7A] py-3 text-center">No active PG residents found.</div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                      {pgResidents.map(t => {
+                        const optedOut = (t as any).foodOptedIn === false || (t as any).mealStatus === 'OPTED_OUT';
+                        return (
+                          <div key={t.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#171717] truncate">{t.name}</div>
+                              <div className="text-[10px] text-[#546E7A] truncate">{t.propertyName} • Unit {t.unitNumber}</div>
+                            </div>
+                            <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full shrink-0 ${
+                              optedOut ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            }`}>
+                              {optedOut ? 'Food Removed' : 'Opted In'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Monthly vendor payout dynamic estimate */}
             {pgMeals.length > 0 && (

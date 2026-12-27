@@ -31,6 +31,8 @@ interface WalletData {
   availableBalance: number;
   yieldBalance: number;
   heldEscrowBalance: number;
+  depositRefunded: number;
+  depositDeducted: number;
   rentCollectedTotal: number;
   totalWithdrawn: number;
   yieldRatePct: number;
@@ -144,46 +146,86 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         </div>
       </div>
 
-      {/* Role-Specific Balance Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-        <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
-          <div className="text-[10px] font-bold uppercase text-[#546E7A]">
-            {isOwner ? 'Available Payout Balance' : 'Available Refund Balance'}
+      {/* Role-Specific Sections */}
+      {isTenant ? (
+        /* Tenant: Strictly Deposit Held, Refunded, Deducted & Holding in Wallet */
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
+            <div className="text-[10px] font-bold uppercase text-amber-800 flex items-center gap-1">
+              <Lock className="h-3 w-3" /> Deposit Held
+            </div>
+            <div className="text-xl font-black text-amber-900 font-tabular mt-1">
+              ₹{data.heldEscrowBalance.toLocaleString('en-IN')}
+            </div>
+            <div className="text-[10px] text-amber-800 mt-0.5">Locked in escrow</div>
           </div>
-          <div className="text-xl font-black text-[#06110c] font-tabular mt-1">
-            ₹{data.availableBalance.toLocaleString('en-IN')}
-          </div>
-          <div className="text-[10px] text-[#546E7A] mt-0.5">
-            Withdrawable to your bank account
-          </div>
-        </div>
 
-        <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
-          <div className="text-[10px] font-bold uppercase text-amber-800 flex items-center gap-1">
-            <Lock className="h-3 w-3" /> {isOwner ? 'Tenant Deposits Held' : 'My Security Deposit Held'}
+          <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+            <div className="text-[10px] font-bold uppercase text-emerald-800">Deposit Refunded</div>
+            <div className="text-xl font-black text-emerald-900 font-tabular mt-1">
+              ₹{Number(data.depositRefunded || 0).toLocaleString('en-IN')}
+            </div>
+            <div className="text-[10px] text-emerald-800 mt-0.5">Returned on move-out</div>
           </div>
-          <div className="text-xl font-black text-amber-900 font-tabular mt-1">
-            ₹{data.heldEscrowBalance.toLocaleString('en-IN')}
-          </div>
-          <div className="text-[10px] text-amber-800 mt-0.5">
-            Locked in escrow until move-out settlement
-          </div>
-        </div>
 
-        <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200">
-          <div className="text-[10px] font-bold uppercase text-emerald-800 flex items-center gap-1">
-            <TrendingUp className="h-3 w-3" /> Yield Pool ({data.yieldRatePct > 0 ? `${data.yieldRatePct}% p.a.` : '0% p.a.'})
+          <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200">
+            <div className="text-[10px] font-bold uppercase text-rose-800">Deposit Deducted</div>
+            <div className="text-xl font-black text-rose-900 font-tabular mt-1">
+              ₹{Number(data.depositDeducted || 0).toLocaleString('en-IN')}
+            </div>
+            <div className="text-[10px] text-rose-800 mt-0.5">Painting / repairs / dues</div>
           </div>
-          <div className="text-xl font-black text-emerald-900 font-tabular mt-1">
-            ₹{data.yieldBalance.toLocaleString('en-IN')}
-          </div>
-          <div className="text-[10px] text-emerald-800 mt-0.5">
-            {data.yieldRatePct > 0
-              ? `Est. return: ₹${data.estAnnualYield.toLocaleString('en-IN')}/yr`
-              : 'Admin configures fintech partner rate'}
+
+          <div className="p-3.5 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7]">
+            <div className="text-[10px] font-bold uppercase text-[#546E7A]">Holding in Wallet</div>
+            <div className="text-xl font-black text-[#06110c] font-tabular mt-1">
+              ₹{(data.availableBalance + data.yieldBalance).toLocaleString('en-IN')}
+            </div>
+            <div className="text-[10px] text-[#546E7A] mt-0.5">
+              Avail: ₹{data.availableBalance.toLocaleString('en-IN')} • Yield: ₹{data.yieldBalance.toLocaleString('en-IN')}
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        /* Owner / Admin: 2 Separate Sections — Rent Wallet & Deposit Escrow Wallet */
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+          <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase text-[#06110c]">1. Rent Payout Wallet</span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">Withdrawable</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="p-3 rounded-xl bg-white border border-[#D2DDD7]">
+                <div className="text-[10px] font-bold uppercase text-[#546E7A]">Available Balance</div>
+                <div className="text-lg font-black text-[#06110c] font-tabular mt-0.5">₹{data.availableBalance.toLocaleString('en-IN')}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border border-[#D2DDD7]">
+                <div className="text-[10px] font-bold uppercase text-[#546E7A]">Total Rent Collected</div>
+                <div className="text-lg font-black text-emerald-800 font-tabular mt-0.5">₹{data.rentCollectedTotal.toLocaleString('en-IN')}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase text-amber-900 flex items-center gap-1">
+                <Lock className="h-3 w-3" /> 2. Deposit Escrow Wallet
+              </span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Locked Escrow</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="p-3 rounded-xl bg-white border border-amber-200">
+                <div className="text-[10px] font-bold uppercase text-amber-800">Deposits Held</div>
+                <div className="text-lg font-black text-amber-900 font-tabular mt-0.5">₹{data.heldEscrowBalance.toLocaleString('en-IN')}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border border-emerald-200">
+                <div className="text-[10px] font-bold uppercase text-emerald-800">Yield Pool ({data.yieldRatePct}% p.a.)</div>
+                <div className="text-lg font-black text-emerald-900 font-tabular mt-0.5">₹{data.yieldBalance.toLocaleString('en-IN')}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Linked Bank Account Details (Strictly this user's own account) */}
       <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">

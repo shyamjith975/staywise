@@ -121,9 +121,9 @@ export default function AddPropertyModal() {
   const [addressProofFile1, setAddressProofFile1] = useState<string | null>(null);
   const [mapPinCoords, setMapPinCoords] = useState<{ x: number; y: number }>({ x: 50, y: 46 });
 
-  // Property-Specific Electricity & Utility Rules (Multi-State & Multi-City Support)
-  const [propElectricityDiscom, setPropElectricityDiscom] = useState('BESCOM Bangalore');
-  const [propElectricityTariff, setPropElectricityTariff] = useState<string | number>('8.5');
+  // Property-Specific Electricity & Utility Rules (Multi-State & Multi-City Support — Default: KSEB Kerala)
+  const [propElectricityDiscom, setPropElectricityDiscom] = useState('KSEB Kerala');
+  const [propElectricityTariff, setPropElectricityTariff] = useState<string | number>('6.8');
   const [propElectricityBillingMode, setPropElectricityBillingMode] = useState<'Sub-meter OCR' | 'Equal Split' | 'Included in Rent' | 'Direct DISCOM Pass-through'>('Sub-meter OCR');
   const [propDgBackupRate, setPropDgBackupRate] = useState<string | number>('24.0');
   const [propConsumerNumber, setPropConsumerNumber] = useState('');
@@ -281,8 +281,8 @@ export default function AddPropertyModal() {
     setPropertyProofType('Electricity Bill / Discom Sanction');
     setPropertyProofName('');
     setMapPinCoords({ x: 50, y: 46 });
-    setPropElectricityDiscom('BESCOM Bangalore');
-    setPropElectricityTariff('8.5');
+    setPropElectricityDiscom('KSEB Kerala');
+    setPropElectricityTariff('6.8');
     setPropElectricityBillingMode('Sub-meter OCR');
     setPropDgBackupRate('24.0');
     setPropConsumerNumber('');

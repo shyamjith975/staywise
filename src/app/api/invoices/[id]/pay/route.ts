@@ -158,6 +158,56 @@ export async function POST(
       console.warn('Failed to award rent payment WisePoints:', e);
     }
 
+    // Credit paid rent directly into the Property Owner's Staywise Rent Payout Wallet
+    try {
+      const prop = inv.propertyId ? await db.properties.findById(inv.propertyId) : null;
+      const ownerUserId = prop?.ownerId;
+      const paidAmt = Number(inv.totalAmount || (result as any)?.totalAmount || 0);
+      if (ownerUserId && paidAmt > 0) {
+        const { DatabaseSync } = await import('node:sqlite');
+        const fs = await import('fs');
+        const path = await import('path');
+        const crypto = await import('crypto');
+        const dataPath = path.join(process.cwd(), 'data', 'database.db');
+        const rootPath = path.join(process.cwd(), 'database.db');
+        const sqlite = new DatabaseSync(fs.existsSync(dataPath) ? dataPath : rootPath);
+        try {
+          sqlite.exec(`
+            CREATE TABLE IF NOT EXISTS staywise_wallets (
+              user_id TEXT PRIMARY KEY, wallet_id TEXT UNIQUE, role TEXT NOT NULL,
+              available_balance REAL NOT NULL DEFAULT 0, held_escrow_balance REAL NOT NULL DEFAULT 0,
+              yield_balance REAL NOT NULL DEFAULT 0, yield_rate_pct REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS staywise_wallet_transactions (
+              id TEXT PRIMARY KEY, user_id TEXT NOT NULL, wallet_id TEXT, type TEXT NOT NULL,
+              amount REAL NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL,
+              reference_id TEXT, note TEXT, created_at TEXT NOT NULL
+            );
+          `);
+          const now = new Date().toISOString();
+          const walletId = `SW-OWN-${crypto.createHash('sha256').update(`${ownerUserId}:owner`).digest('hex').slice(0, 8).toUpperCase()}`;
+          const existingW = sqlite.prepare('SELECT user_id FROM staywise_wallets WHERE user_id = ?').get(ownerUserId);
+          if (!existingW) {
+            sqlite.prepare(`INSERT INTO staywise_wallets (user_id, wallet_id, role, available_balance, held_escrow_balance, yield_balance, yield_rate_pct, updated_at) VALUES (?, ?, 'owner', 0, 0, 0, 0, ?)`).run(ownerUserId, walletId, now);
+          }
+          sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance + ?, updated_at = ? WHERE user_id = ?').run(paidAmt, now, ownerUserId);
+          sqlite.prepare(`INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at) VALUES (?, ?, ?, 'RENT_CREDIT', ?, 'CREDIT', 'COMPLETED', ?, ?, ?)`).run(
+            `wtx-${crypto.randomBytes(6).toString('hex')}`,
+            ownerUserId,
+            walletId,
+            paidAmt,
+            inv.id,
+            `Rent received from ${inv.tenantName || 'Tenant'} (${inv.propertyName || 'Property'} #${inv.unitNumber || ''})`,
+            now
+          );
+        } finally {
+          sqlite.close();
+        }
+      }
+    } catch (walletErr) {
+      console.warn('Owner wallet rent credit skipped:', walletErr);
+    }
+
     // Cache successful settlement for idempotency guarantee (P0.4)
     if (idempotencyKey) {
       idempotencyStore.set(idempotencyKey, { result, timestamp: Date.now() });
