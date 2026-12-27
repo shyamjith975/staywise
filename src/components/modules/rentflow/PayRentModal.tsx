@@ -34,22 +34,22 @@ export default function PayRentModal() {
 
   if (!isPayRentOpen || !selectedInvoiceForPay) return null;
 
-  const pointsAvailable = rewardsAccount?.currentBalance ?? 650;
+  const pointsAvailable = rewardsAccount?.currentBalance ?? 0;
   const canApplyPoints = pointsAvailable >= 200;
   const discountAmount = applyWisePoints && canApplyPoints ? 100 : 0;
   const effectiveTotal = Math.max(0, selectedInvoiceForPay.totalAmount - discountAmount);
 
-  const handlePay = () => {
+  const handlePay = async () => {
     setIsProcessing(true);
-    setTimeout(() => {
+    try {
       if (applyWisePoints && canApplyPoints) {
-        redeemWisePoints('REDEMPTION_RENT_CREDIT', 200, selectedInvoiceForPay.id, 'Rent invoice discount');
+        await redeemWisePoints('REDEMPTION_RENT_CREDIT', 200, selectedInvoiceForPay.id, 'Rent invoice discount');
       }
-      payInvoice(selectedInvoiceForPay.id, paymentMethod);
-      earnWisePoints('RENT_PAID_ON_TIME', 100, selectedInvoiceForPay.id, `On-time rent payment for ${selectedInvoiceForPay.period || 'current month'}`);
-      setIsProcessing(false);
+      await payInvoice(selectedInvoiceForPay.id, paymentMethod);
       setIsSuccess(true);
-    }, 1000);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleDone = () => {
