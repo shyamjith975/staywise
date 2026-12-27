@@ -937,32 +937,110 @@ export default function PGBedManagementView() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {commercialPropertiesList.map(prop => {
                       const occ = computePropertyOccupancy(prop, tenants);
+                      const totalR = Math.max(1, occ.totalUnits || Number(prop.totalUnits) || 1);
+                      const rentedR = occ.occupiedUnits || 0;
+                      const vacantR = Math.max(0, totalR - rentedR);
+                      const rentedPct = Math.round((rentedR / totalR) * 100);
+                      const fullPotential = Number(prop.expectedMonthlyRent || 0);
+                      const collected = Number(prop.collectedRent || 0);
+                      const unrentedAmt = Math.max(0, fullPotential - collected);
+                      const typeCounts: Record<string, number> = {};
+                      if (Array.isArray((prop as any).units)) {
+                        for (const u of (prop as any).units) {
+                          const t = String(u?.type || prop.type);
+                          typeCounts[t] = (typeCounts[t] || 0) + 1;
+                        }
+                      }
+                      const typeChips = Object.entries(typeCounts);
+
                       return (
-                      <div key={prop.id} className="bg-white p-5 rounded-3xl border border-[#D2DDD7] shadow-sm space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span className="text-[10px] font-bold uppercase text-teal-700">{prop.type} • {prop.city}</span>
-                            <h3 className="text-base font-black text-slate-900">{prop.name}</h3>
-                            <p className="text-xs text-slate-500">{prop.address}</p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-block">
-                              {occ.occupiedUnits}/{occ.totalUnits} Suites Leased
+                        <div key={prop.id} className="bg-white p-4 rounded-3xl border border-[#D2DDD7] shadow-xs space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                <span className="text-[9px] font-black uppercase text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
+                                  {prop.type} • {prop.city || 'India'}
+                                </span>
+                                <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                                  prop.verificationStatus === 'APPROVED'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}>
+                                  {prop.verificationStatus === 'APPROVED' ? 'Approved & Live' : 'Pending Approval'}
+                                </span>
+                              </div>
+                              <h3 className="font-black text-slate-900 text-sm">{prop.name}</h3>
+                              <p className="text-[11px] text-slate-500">{prop.address || prop.city}</p>
+                            </div>
+                            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              {rentedPct}% Rented
                             </span>
-                            <span className="text-[9px] font-semibold text-slate-500 block mt-0.5">{occ.detailLabel}</span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#E8F0EC] p-2.5 rounded-2xl text-center">
+                            <div>
+                              <div className="text-[9px] font-bold uppercase text-[#546E7A]">Rooms</div>
+                              <div className="text-sm font-black text-[#171717] font-tabular">{totalR}</div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] font-bold uppercase text-indigo-700">Rented</div>
+                              <div className="text-sm font-black text-indigo-900 font-tabular">{rentedR}/{totalR}</div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] font-bold uppercase text-emerald-700">Vacant</div>
+                              <div className="text-sm font-black text-emerald-900 font-tabular">{vacantR}</div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] font-bold uppercase text-rose-700">Unrented ₹</div>
+                              <div className="text-sm font-black text-rose-800 font-tabular">₹{unrentedAmt.toLocaleString('en-IN')}</div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                              <span className="font-bold text-emerald-800">Rent Collected</span>
+                              <span className="font-black text-[#06110c] font-tabular">₹{collected.toLocaleString('en-IN')}</span>
+                            </div>
+                            <div className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between">
+                              <span className="font-bold text-[#546E7A]">Full Potential</span>
+                              <span className="font-black text-[#06110c] font-tabular">₹{fullPotential.toLocaleString('en-IN')}</span>
+                            </div>
+                          </div>
+
+                          {typeChips.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {typeChips.map(([label, cnt]) => (
+                                <span key={label} className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717]">
+                                  {cnt} {cnt === 1 ? 'suite' : 'suites'} • {label}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-3 gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('BEDS')}
+                              className="py-2 px-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Rooms &amp; Units
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('BEDS')}
+                              className="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-bold cursor-pointer"
+                            >
+                              Vacant ({vacantR})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveView('reports')}
+                              className="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold cursor-pointer"
+                            >
+                              Expenses
+                            </button>
                           </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                            <span className="text-[10px] text-emerald-800 block">Collected</span>
-                            <span className="font-black text-emerald-950">₹{(prop.collectedRent || 0).toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                            <span className="text-[10px] text-slate-600 block">Expected</span>
-                            <span className="font-black text-slate-900">₹{(prop.expectedMonthlyRent || 0).toLocaleString('en-IN')}</span>
-                          </div>
-                        </div>
-                      </div>
                       );
                     })}
                   </div>
@@ -1023,39 +1101,39 @@ export default function PGBedManagementView() {
                                   {prop.verificationStatus === 'APPROVED' ? 'Approved & Live' : 'Pending Approval'}
                                 </span>
                               </div>
-                              <h3 className="font-black text-slate-900 text-lg">{prop.name}</h3>
-                              <p className="text-xs text-slate-500">{prop.address || prop.city}</p>
+                              <h3 className="font-black text-slate-900 text-sm">{prop.name}</h3>
+                              <p className="text-[11px] text-slate-500">{prop.address || prop.city}</p>
                             </div>
-                            <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
                               {rentedPct}% Rented
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#E8F0EC] p-3.5 rounded-2xl text-center">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#E8F0EC] p-2.5 rounded-2xl text-center">
                             <div>
-                              <div className="text-[10px] font-bold uppercase text-[#546E7A]">Rooms</div>
-                              <div className="text-lg font-black text-[#171717] font-tabular">{totalR}</div>
+                              <div className="text-[9px] font-bold uppercase text-[#546E7A]">Rooms</div>
+                              <div className="text-sm font-black text-[#171717] font-tabular">{totalR}</div>
                             </div>
                             <div>
-                              <div className="text-[10px] font-bold uppercase text-indigo-700">Rented</div>
-                              <div className="text-lg font-black text-indigo-900 font-tabular">{rentedR}/{totalR}</div>
+                              <div className="text-[9px] font-bold uppercase text-indigo-700">Rented</div>
+                              <div className="text-sm font-black text-indigo-900 font-tabular">{rentedR}/{totalR}</div>
                             </div>
                             <div>
-                              <div className="text-[10px] font-bold uppercase text-emerald-700">Vacant</div>
-                              <div className="text-lg font-black text-emerald-900 font-tabular">{vacantR}</div>
+                              <div className="text-[9px] font-bold uppercase text-emerald-700">Vacant</div>
+                              <div className="text-sm font-black text-emerald-900 font-tabular">{vacantR}</div>
                             </div>
                             <div>
-                              <div className="text-[10px] font-bold uppercase text-rose-700">Unrented ₹</div>
-                              <div className="text-lg font-black text-rose-800 font-tabular">₹{unrentedAmt.toLocaleString('en-IN')}</div>
+                              <div className="text-[9px] font-bold uppercase text-rose-700">Unrented ₹</div>
+                              <div className="text-sm font-black text-rose-800 font-tabular">₹{unrentedAmt.toLocaleString('en-IN')}</div>
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
                               <span className="font-bold text-emerald-800">Rent Collected</span>
                               <span className="font-black text-[#06110c] font-tabular">₹{collected.toLocaleString('en-IN')}</span>
                             </div>
-                            <div className="p-3 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between">
+                            <div className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between">
                               <span className="font-bold text-[#546E7A]">Full Potential</span>
                               <span className="font-black text-[#06110c] font-tabular">₹{fullPotential.toLocaleString('en-IN')}</span>
                             </div>
@@ -1064,7 +1142,7 @@ export default function PGBedManagementView() {
                           {bhkChips.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
                               {bhkChips.map(([label, cnt]) => (
-                                <span key={label} className="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717]">
+                                <span key={label} className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#F7F8F6] border border-[#D2DDD7] text-[#171717]">
                                   {cnt} {cnt === 1 ? 'unit' : 'units'} • {label}
                                 </span>
                               ))}
@@ -1075,21 +1153,21 @@ export default function PGBedManagementView() {
                             <button
                               type="button"
                               onClick={() => setActiveTab('BEDS')}
-                              className="py-2.5 px-3 rounded-2xl bg-[#06110c] hover:bg-[#171717] text-white text-xs font-bold cursor-pointer"
+                              className="py-2 px-2 rounded-xl bg-[#06110c] hover:bg-[#171717] text-white text-[11px] font-bold cursor-pointer"
                             >
                               Rooms &amp; Units
                             </button>
                             <button
                               type="button"
                               onClick={() => setActiveTab('BEDS')}
-                              className="py-2.5 px-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold cursor-pointer"
+                              className="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-bold cursor-pointer"
                             >
                               Vacant ({vacantR})
                             </button>
                             <button
                               type="button"
                               onClick={() => setActiveView('reports')}
-                              className="py-2.5 px-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold cursor-pointer"
+                              className="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold cursor-pointer"
                             >
                               Expenses
                             </button>
