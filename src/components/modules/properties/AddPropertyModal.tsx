@@ -959,6 +959,9 @@ export default function AddPropertyModal() {
           }
         : undefined,
       pgMealsIncluded: isPgAsset && pgMealsIncluded.length > 0 ? pgMealsIncluded : undefined,
+      lockInPeriodMonths: (selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse') && Number(commLockInMonths) > 0
+        ? Number(commLockInMonths)
+        : undefined,
       pgRoomsConfig: finalPgRoomsConfig,
       units: !isPgAsset && unitRoomsConfig.length > 0
         ? unitRoomsConfig.map((u, idx) => ({

@@ -180,6 +180,7 @@ export interface Property {
   submittedDocs?: string[];
   parkingConfig?: PropertyParkingConfig;
   pgMealsIncluded?: string[];
+  lockInPeriodMonths?: number;
   electricityDiscom?: string;
   electricityTariffPerUnit?: number;
   electricityBillingMode?: 'Sub-meter OCR' | 'Equal Split' | 'Included in Rent' | 'Direct DISCOM Pass-through';

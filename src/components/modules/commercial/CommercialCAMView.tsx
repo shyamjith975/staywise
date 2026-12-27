@@ -72,30 +72,35 @@ export default function CommercialCAMView() {
     const units: CommercialUnit[] = [];
     commercialProps.forEach(prop => {
       const propTenants = tenants.filter(t => t.propertyId === prop.id && t.status !== 'Moved Out');
-      const count = Math.max(1, prop.totalUnits || 1);
-      const baseRentPerUnit = Math.round(prop.expectedMonthlyRent / count) || 45000;
-      const camRate = 18;
-      const areaPerUnit = 2500;
-      const camAmount = areaPerUnit * camRate;
+      const dbUnits = Array.isArray((prop as any).units) ? (prop as any).units : [];
+      const count = dbUnits.length > 0 ? dbUnits.length : Math.max(1, prop.totalUnits || 1);
+      const baseRentPerUnit = count > 0 ? Math.round((Number(prop.expectedMonthlyRent) || 0) / count) : 0;
+      const realMaintPerUnit = count > 0 ? Math.round((Number(prop.maintenanceFee) || 0) / count) : 0;
+      const realLockIn = Number((prop as any).lockInPeriodMonths || 0);
 
-      for (let i = 1; i <= count; i++) {
-        const floor = Math.ceil(i / 2);
-        const assignedTenant = propTenants[i - 1];
+      for (let i = 0; i < count; i++) {
+        const u = dbUnits[i];
+        const floor = Number(u?.floor) || Math.ceil((i + 1) / 2);
+        const unitLabel = String(u?.unitNumber || `Suite ${floor}0${(i % 2) + 1}`);
+        const assignedTenant = propTenants.find(t => String(t.unitNumber || '').toLowerCase() === unitLabel.toLowerCase()) || propTenants[i];
+        const unitArea = Number(u?.areaSqFt || 0);
+        const unitRent = assignedTenant ? (Number(assignedTenant.monthlyRent) || Number(u?.rentAmount) || baseRentPerUnit) : (Number(u?.rentAmount) || baseRentPerUnit);
+
         units.push({
-          id: `comm-unit-${prop.id}-${i}`,
+          id: u?.id || `comm-unit-${prop.id}-${i + 1}`,
           propertyId: prop.id,
-          unitNumber: `Suite ${floor}0${((i - 1) % 2) + 1}`,
+          unitNumber: unitLabel,
           floor,
-          businessName: assignedTenant ? assignedTenant.name : `${prop.name} Unit ${i}`,
-          businessType: prop.type === 'Warehouse' ? 'Logistics / Supply Chain' : 'Corporate / Tech Office',
-          areaSqFt: areaPerUnit,
-          baseRent: assignedTenant?.monthlyRent || baseRentPerUnit,
-          camRatePerSqFt: camRate,
-          camAmount,
+          businessName: assignedTenant ? assignedTenant.name : `${prop.name} ${unitLabel}`,
+          businessType: String(u?.type || (prop.type === 'Warehouse' ? 'Logistics / Supply Chain' : 'Corporate / Tech Office')),
+          areaSqFt: unitArea,
+          baseRent: unitRent,
+          camRatePerSqFt: unitArea > 0 && realMaintPerUnit > 0 ? Number((realMaintPerUnit / unitArea).toFixed(2)) : 0,
+          camAmount: realMaintPerUnit,
           parkingSlots: 0,
-          lockInPeriodMonths: 24,
-          noticePeriodMonths: 3,
-          escalationPercent: 5,
+          lockInPeriodMonths: realLockIn,
+          noticePeriodMonths: 0,
+          escalationPercent: 0,
           fitOutStatus: 'Ready for Opening',
           status: assignedTenant ? 'Occupied' : 'Vacant'
         });
