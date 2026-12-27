@@ -78,6 +78,15 @@ export async function PATCH(
           ? unitTenants
           : allTenants.filter(t => t.name && existing.tenantName && t.name.toLowerCase() === existing.tenantName.toLowerCase());
         for (const t of targetTenants) {
+          const msgText = updates.status === 'Completed'
+            ? `Maintenance request #${existing.ticketNumber} ("${existing.title}") has been marked COMPLETED.`
+            : `Maintenance request #${existing.ticketNumber} ("${existing.title}") is now IN PROGRESS.`;
+          // Deduplicate: skip inserting if the exact same status notification already exists for this ticket & tenant
+          const priorMsgs = await db.chats.findByThread(ownerId, t.id);
+          const alreadySent = priorMsgs.some(
+            m => (m.message || '').trim() === msgText
+          );
+          if (alreadySent) continue;
           await db.chats.create({
             id: `chat-tkt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             ownerId,
@@ -86,9 +95,7 @@ export async function PATCH(
             senderId: auth.user.id,
             senderRole: auth.user.role,
             senderName: auth.user.name || 'Property Owner',
-            message: updates.status === 'Completed'
-              ? `Maintenance request #${existing.ticketNumber} ("${existing.title}") has been marked COMPLETED.`
-              : `Maintenance request #${existing.ticketNumber} ("${existing.title}") is now IN PROGRESS.`,
+            message: msgText,
             createdAt: new Date().toISOString()
           });
         }

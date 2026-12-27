@@ -117,27 +117,30 @@ export default function SettingsView() {
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [upgradeSuccess, setUpgradeSuccess] = useState<boolean>(false);
 
-  // Tab persistence across page refresh and programmatic navigation from Dashboard
+  // Always default to 1st tab on fresh load (only honor explicit URL ?tab= or programmatic event)
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const VALID_TABS = ['PORTFOLIO', 'SUBSCRIPTION', 'RENT_RULES', 'UTILITIES', 'BANKING', 'DELEGATES', 'SECURITY'];
-    const syncTabFromStorageOrUrl = () => {
+    const syncTabFromUrl = () => {
       try {
         const urlTab = new URLSearchParams(window.location.search).get('tab') as any;
-        const savedTab = urlTab || localStorage.getItem('staywise_settings_tab');
-        if (savedTab && VALID_TABS.includes(savedTab)) {
-          setActiveTab(savedTab);
+        if (urlTab && VALID_TABS.includes(urlTab)) {
+          setActiveTab(urlTab);
+        } else {
+          setActiveTab('SUBSCRIPTION');
         }
-      } catch (e) {}
+      } catch (e) {
+        setActiveTab('SUBSCRIPTION');
+      }
     };
-    syncTabFromStorageOrUrl();
+    syncTabFromUrl();
 
     const handleProgrammaticTab = (ev: Event) => {
       const nextTab = (ev as CustomEvent)?.detail;
       if (nextTab && VALID_TABS.includes(nextTab)) {
         setActiveTab(nextTab);
       } else {
-        syncTabFromStorageOrUrl();
+        setActiveTab('SUBSCRIPTION');
       }
     };
     window.addEventListener('staywise:settings-tab', handleProgrammaticTab);
@@ -146,12 +149,6 @@ export default function SettingsView() {
 
   const handleTabChange = (tab: 'PORTFOLIO' | 'SUBSCRIPTION' | 'RENT_RULES' | 'UTILITIES' | 'BANKING' | 'DELEGATES' | 'SECURITY') => {
     setActiveTab(tab);
-    try {
-      localStorage.setItem('staywise_settings_tab', tab);
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', tab);
-      window.history.replaceState({}, '', url.toString());
-    } catch (e) {}
   };
 
   const isDemoAccount = currentUser.email === 'owner@staywise.com' || currentUser.id === 'user-owner-vikram';
@@ -1224,25 +1221,44 @@ This is a computer-generated tax invoice verified by digital certificate.
               </p>
             </div>
 
-            {userProperties.length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-[#E8F0EC]/60 border border-[#D2DDD7] space-y-2">
-                <span className="text-[11px] font-bold text-[#171717] block">Your Properties &amp; State DISCOMs:</span>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {userProperties.map(p => (
-                    <div key={p.id} className="p-2 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between text-[11px]">
-                      <div>
-                        <span className="font-bold text-[#171717] block">{p.name}</span>
-                        <span className="text-[10px] text-[#666666]">{p.city}, {p.state}</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-bold text-[#171717]">{p.electricityDiscom || 'BESCOM Bangalore'}</span>
-                        <span className="text-[10px] text-emerald-700 block font-mono">₹{p.electricityTariffPerUnit ?? 8.5}/unit • {p.electricityBillingMode || 'Sub-meter OCR'}</span>
-                      </div>
-                    </div>
-                  ))}
+            {userProperties.length > 0 && (() => {
+              const getStateDefaultDiscom = (state?: string) => {
+                const s = String(state || '').toLowerCase();
+                if (s.includes('kerala')) return { name: 'KSEB Kerala', rate: 6.8 };
+                if (s.includes('karnataka')) return { name: 'BESCOM Karnataka', rate: 8.5 };
+                if (s.includes('tamil')) return { name: 'TANGEDCO Tamil Nadu', rate: 6.5 };
+                if (s.includes('maharashtra')) return { name: 'MSEDCL Maharashtra', rate: 9.2 };
+                if (s.includes('delhi')) return { name: 'BSES Delhi', rate: 8.0 };
+                if (s.includes('telangana')) return { name: 'TSSPDCL Telangana', rate: 7.5 };
+                return { name: state ? `${state} State DISCOM` : 'Not set', rate: 0 };
+              };
+              return (
+                <div className="p-3.5 rounded-2xl bg-[#E8F0EC]/60 border border-[#D2DDD7] space-y-2">
+                  <span className="text-[11px] font-bold text-[#171717] block">Your Properties &amp; State DISCOMs (Live from DB):</span>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {userProperties.map(p => {
+                      const fallback = getStateDefaultDiscom(p.state);
+                      const discomName = p.electricityDiscom || fallback.name;
+                      const rate = p.electricityTariffPerUnit ?? fallback.rate;
+                      return (
+                        <div key={p.id} className="p-2.5 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between text-[11px]">
+                          <div>
+                            <span className="font-bold text-[#171717] block">{p.name}</span>
+                            <span className="text-[10px] text-[#666666]">{p.city}, {p.state || 'State not set'}</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="font-bold text-[#171717]">{discomName}</span>
+                            <span className="text-[10px] text-emerald-700 block font-mono">
+                              {rate > 0 ? `₹${rate}/unit` : 'Tariff not set'} • {p.electricityBillingMode || 'Sub-meter'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="space-y-4 text-xs">
               <div>

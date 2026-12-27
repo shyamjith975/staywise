@@ -599,6 +599,7 @@ export default function TenantDashboard() {
   const [tenantBankForm, setTenantBankForm] = useState({
     bankName: '',
     bankAccount: '',
+    confirmBankAccount: '',
     ifsc: '',
     upiId: '',
     autopayMethod: 'UPI_AUTOPAY' as 'UPI_AUTOPAY' | 'CARD' | 'BANK_MANDATE',
@@ -850,6 +851,10 @@ export default function TenantDashboard() {
     setTenantBankError('');
     if (!tenantBankForm.bankName.trim() || !tenantBankForm.bankAccount.trim() || !tenantBankForm.ifsc.trim()) {
       setTenantBankError('Mandatory: Enter Bank Name, Account Number, and IFSC Code.');
+      return;
+    }
+    if (tenantBankForm.bankAccount.trim() !== tenantBankForm.confirmBankAccount.trim()) {
+      setTenantBankError('Bank Account Number and Confirm Account Number do not match.');
       return;
     }
     if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(tenantBankForm.ifsc.trim().toUpperCase())) {
@@ -3665,7 +3670,11 @@ Official copy registered in the Staywise Tenancy Portal.`;
                       : 'No chats yet. Send a message to your property owner.'}
                   </p>
                 ) : (
-                  tenantChatMessages.map((m) => {
+                  Array.from(
+                    new Map(
+                      tenantChatMessages.map(msg => [`${msg.senderId}:${(msg.message || '').trim().toLowerCase()}`, msg])
+                    ).values()
+                  ).map((m) => {
                     const isMine = currentUser?.id ? m.senderId === currentUser.id : m.senderRole === 'tenant';
                     const isOwnerSender =
                       m.senderRole === 'owner' || m.senderRole === 'admin' || m.senderRole === 'estate_manager';
@@ -4643,7 +4652,18 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     required
                     placeholder="Bank A/C number"
                     value={tenantBankForm.bankAccount}
-                    onChange={e => setTenantBankForm(prev => ({ ...prev, bankAccount: e.target.value }))}
+                    onChange={e => setTenantBankForm(prev => ({ ...prev, bankAccount: e.target.value.replace(/\D/g, '') }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#171717] mb-1">Confirm Account Number *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Re-enter A/C number"
+                    value={tenantBankForm.confirmBankAccount}
+                    onChange={e => setTenantBankForm(prev => ({ ...prev, confirmBankAccount: e.target.value.replace(/\D/g, '') }))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#D2DDD7] bg-[#F7F8F6] text-[#171717] font-mono font-bold"
                   />
                 </div>

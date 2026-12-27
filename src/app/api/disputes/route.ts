@@ -60,8 +60,80 @@ export async function POST(req: NextRequest) {
         }
       }
       const updated = await db.disputes.update(body.id, body.updates);
+
+      // When Admin/Owner marks settlement as Refund Processed, credit net refund directly into Tenant's Staywise Wallet
+      if (body.updates.status === 'Refund Processed' && existing.status !== 'Refund Processed') {
+        try {
+          const allTenants = await db.tenants.findMany();
+          const allUsers = await db.users.findMany();
+          const matchedTenant = allTenants.find(
+            t =>
+              (existing.propertyId ? t.propertyId === existing.propertyId : true) &&
+              (existing.unitOrBed ? String(t.unitNumber || '').toLowerCase() === String(existing.unitOrBed).toLowerCase() : true) &&
+              (existing.tenantName ? String(t.name || '').toLowerCase() === String(existing.tenantName).toLowerCase() : false)
+          ) || allTenants.find(t => existing.tenantName && String(t.name || '').toLowerCase() === String(existing.tenantName).toLowerCase());
+
+          const tenantUserId = matchedTenant?.userId || allUsers.find(
+            u => matchedTenant?.email && u.email.toLowerCase() === matchedTenant.email.toLowerCase()
+          )?.id;
+
+          const deds = Array.isArray(existing.deductions) ? existing.deductions : [];
+          const totalDeducted = deds.reduce((s: number, d: any) => s + Number(d?.amount || 0), 0) || Number(existing.disputedAmount || 0);
+          const netRefund = Number(existing.proposedRefund || 0) > 0
+            ? Number(existing.proposedRefund)
+            : Math.max(0, Number(existing.depositPaid || 0) - totalDeducted);
+
+          if (tenantUserId && netRefund > 0) {
+            const { DatabaseSync } = await import('node:sqlite');
+            const fs = await import('fs');
+            const path = await import('path');
+            const crypto = await import('crypto');
+            const dataPath = path.join(process.cwd(), 'data', 'database.db');
+            const rootPath = path.join(process.cwd(), 'database.db');
+            const sqlite = new DatabaseSync(fs.existsSync(dataPath) ? dataPath : rootPath);
+            try {
+              sqlite.exec(`
+                CREATE TABLE IF NOT EXISTS staywise_wallets (
+                  user_id TEXT PRIMARY KEY, wallet_id TEXT UNIQUE, role TEXT NOT NULL,
+                  available_balance REAL NOT NULL DEFAULT 0, held_escrow_balance REAL NOT NULL DEFAULT 0,
+                  yield_balance REAL NOT NULL DEFAULT 0, yield_rate_pct REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS staywise_wallet_transactions (
+                  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, wallet_id TEXT, type TEXT NOT NULL,
+                  amount REAL NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL,
+                  reference_id TEXT, note TEXT, created_at TEXT NOT NULL
+                );
+              `);
+              const now = new Date().toISOString();
+              const walletId = `SW-TEN-${crypto.createHash('sha256').update(`${tenantUserId}:tenant`).digest('hex').slice(0, 8).toUpperCase()}`;
+              const existingWallet = sqlite.prepare('SELECT user_id FROM staywise_wallets WHERE user_id = ?').get(tenantUserId);
+              if (!existingWallet) {
+                sqlite.prepare(`INSERT INTO staywise_wallets (user_id, wallet_id, role, available_balance, held_escrow_balance, yield_balance, yield_rate_pct, updated_at) VALUES (?, ?, 'tenant', 0, 0, 0, 0, ?)`).run(tenantUserId, walletId, now);
+              }
+              sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance + ?, updated_at = ? WHERE user_id = ?').run(netRefund, now, tenantUserId);
+              sqlite.prepare(`INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at) VALUES (?, ?, ?, 'SETTLEMENT_REFUND', ?, 'CREDIT', 'COMPLETED', ?, ?, ?)`).run(
+                `wtx-${crypto.randomBytes(6).toString('hex')}`,
+                tenantUserId,
+                walletId,
+                netRefund,
+                existing.id,
+                `Move-out deposit refund (${existing.propertyName} • ${existing.unitOrBed}) — Deducted: ₹${totalDeducted.toLocaleString('en-IN')}`,
+                now
+              );
+            } finally {
+              sqlite.close();
+            }
+          }
+          if (matchedTenant) {
+            await db.tenants.update(matchedTenant.id, { depositStatus: 'REFUNDED' });
+          }
+        } catch (walletErr) {
+          console.warn('[API /api/disputes] Wallet credit skipped:', walletErr);
+        }
+      }
+
       invalidateBootstrapCache();
-      return NextResponse.json({ success: true, data: updated, message: 'Deposit settlement updated.' });
+      return NextResponse.json({ success: true, data: updated, message: 'Deposit settlement updated and wallet synced.' });
     }
 
     // Mode 2: Create a NEW Deposit Settlement with itemized deductions (Painting / Cleaning / Maintenance / Dues / Other)
