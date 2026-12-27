@@ -99,6 +99,18 @@ export async function GET(req: NextRequest) {
       let derivedRentCollected = 0;
       let depositRefunded = 0;
       let depositDeducted = 0;
+      let deductionHistory: Array<{
+        id: string;
+        propertyName: string;
+        unitOrBed: string;
+        tenantName: string;
+        depositPaid: number;
+        totalDeducted: number;
+        refundAmount: number;
+        status: string;
+        deductions: Array<{ item: string; amount: number; category?: string }>;
+        createdAt: string;
+      }> = [];
       if (auth.user.role === 'owner' || auth.user.role === 'admin') {
         const myPropIds = new Set(
           allProps
@@ -111,6 +123,41 @@ export async function GET(req: NextRequest) {
         derivedRentCollected = allInvoices
           .filter(i => i.status === 'Paid' && i.propertyId && myPropIds.has(i.propertyId))
           .reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+
+        const allDisputes = await db.disputes.findMany();
+        const ownerDisputes = allDisputes.filter(
+          d => auth.user.role === 'admin' || (d.propertyId && myPropIds.has(d.propertyId))
+        );
+        for (const d of ownerDisputes) {
+          const deds = Array.isArray(d.deductions) ? d.deductions : [];
+          const dedSum = deds.reduce((s: number, item: any) => s + Number(item?.amount || 0), 0) || Number(d.disputedAmount || 0);
+          const refundAmt = Number(d.proposedRefund || 0) > 0
+            ? Number(d.proposedRefund)
+            : Math.max(0, Number(d.depositPaid || 0) - dedSum);
+          depositDeducted += dedSum;
+          if (d.status === 'Refund Processed' || d.status === 'Agreed') {
+            depositRefunded += refundAmt;
+          }
+          if (dedSum > 0) {
+            deductionHistory.push({
+              id: d.id,
+              propertyName: d.propertyName || 'Property',
+              unitOrBed: d.unitOrBed || '-',
+              tenantName: d.tenantName || 'Tenant',
+              depositPaid: Number(d.depositPaid || 0),
+              totalDeducted: dedSum,
+              refundAmount: refundAmt,
+              status: d.status || 'Disputed',
+              deductions: deds.map((item: any) => ({
+                item: String(item?.item || 'Deduction'),
+                amount: Number(item?.amount || 0),
+                category: item?.category ? String(item.category) : undefined
+              })),
+              createdAt: d.createdAt || ''
+            });
+          }
+        }
+        deductionHistory.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       } else {
         const myTenancies = allTenants.filter(
           t => t.userId === auth.user.id || (auth.user.email && t.email.toLowerCase() === auth.user.email.toLowerCase())
@@ -200,6 +247,7 @@ export async function GET(req: NextRequest) {
           heldEscrowBalance: derivedEscrowHeld,
           depositRefunded,
           depositDeducted,
+          deductionHistory,
           rentCollectedTotal: derivedRentCollected,
           totalWithdrawn,
           yieldRatePct,

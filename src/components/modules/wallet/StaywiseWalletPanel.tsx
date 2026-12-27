@@ -23,6 +23,19 @@ interface BankDetails {
   ifsc: string;
 }
 
+interface DeductionRecord {
+  id: string;
+  propertyName: string;
+  unitOrBed: string;
+  tenantName: string;
+  depositPaid: number;
+  totalDeducted: number;
+  refundAmount: number;
+  status: string;
+  deductions: Array<{ item: string; amount: number; category?: string }>;
+  createdAt: string;
+}
+
 interface WalletData {
   walletId: string;
   userId: string;
@@ -33,6 +46,7 @@ interface WalletData {
   heldEscrowBalance: number;
   depositRefunded: number;
   depositDeducted: number;
+  deductionHistory?: DeductionRecord[];
   rentCollectedTotal: number;
   totalWithdrawn: number;
   yieldRatePct: number;
@@ -213,14 +227,18 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
               </span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Locked Escrow</span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <div className="p-3 rounded-xl bg-white border border-amber-200">
-                <div className="text-[10px] font-bold uppercase text-amber-800">Deposits Held</div>
-                <div className="text-lg font-black text-amber-900 font-tabular mt-0.5">₹{data.heldEscrowBalance.toLocaleString('en-IN')}</div>
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <div className="p-2.5 rounded-xl bg-white border border-amber-200">
+                <div className="text-[9px] font-bold uppercase text-amber-800">Deposits Held</div>
+                <div className="text-base font-black text-amber-900 font-tabular mt-0.5">₹{data.heldEscrowBalance.toLocaleString('en-IN')}</div>
               </div>
-              <div className="p-3 rounded-xl bg-white border border-emerald-200">
-                <div className="text-[10px] font-bold uppercase text-emerald-800">Yield Pool ({data.yieldRatePct}% p.a.)</div>
-                <div className="text-lg font-black text-emerald-900 font-tabular mt-0.5">₹{data.yieldBalance.toLocaleString('en-IN')}</div>
+              <div className="p-2.5 rounded-xl bg-white border border-rose-200">
+                <div className="text-[9px] font-bold uppercase text-rose-700">Deducted (Repairs)</div>
+                <div className="text-base font-black text-rose-800 font-tabular mt-0.5">₹{Number(data.depositDeducted || 0).toLocaleString('en-IN')}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white border border-emerald-200">
+                <div className="text-[9px] font-bold uppercase text-emerald-800">Yield ({data.yieldRatePct}%)</div>
+                <div className="text-base font-black text-emerald-900 font-tabular mt-0.5">₹{data.yieldBalance.toLocaleString('en-IN')}</div>
               </div>
             </div>
           </div>
@@ -324,6 +342,52 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
           </span>
         </button>
       </form>
+
+      {/* Owner-Only Permanent Deposit Deduction & Repair Reserve Log */}
+      {isOwner && (
+        <div className="p-4 rounded-2xl bg-rose-50/40 border border-rose-200 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <div className="font-extrabold text-[#171717]">Deposit Deductions &amp; Repair Reserve Log (Owner Only)</div>
+              <div className="text-[10px] text-[#546E7A]">Permanent history of every amount deducted from tenant deposits for repairs, painting, cleaning, or dues.</div>
+            </div>
+            <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+              Total Deducted: ₹{Number(data.depositDeducted || 0).toLocaleString('en-IN')}
+            </span>
+          </div>
+          {!data.deductionHistory || data.deductionHistory.length === 0 ? (
+            <div className="py-4 text-center text-[11px] text-[#546E7A] bg-white rounded-xl border border-dashed border-rose-200">
+              No deposit deductions recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {data.deductionHistory.map(rec => (
+                <div key={rec.id} className="p-3 rounded-xl bg-white border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <div className="font-bold text-[#171717]">
+                      {rec.tenantName} • {rec.propertyName} ({rec.unitOrBed})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      {rec.deductions.map((d, idx) => (
+                        <span key={idx} className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-bold">
+                          {d.item}: ₹{d.amount.toLocaleString('en-IN')}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="text-[10px] text-[#546E7A]">
+                      {rec.createdAt ? new Date(rec.createdAt).toLocaleDateString('en-IN') : ''} • Status: {rec.status}
+                    </div>
+                  </div>
+                  <div className="text-left sm:text-right shrink-0">
+                    <div className="font-black text-rose-700 font-tabular">Deducted: ₹{rec.totalDeducted.toLocaleString('en-IN')}</div>
+                    <div className="text-[10px] font-bold text-emerald-800 font-tabular">Refunded: ₹{rec.refundAmount.toLocaleString('en-IN')}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Transaction History */}
       <div className="space-y-1.5 pt-2 border-t border-[#EEF2F0]">
