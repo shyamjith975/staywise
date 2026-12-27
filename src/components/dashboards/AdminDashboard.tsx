@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useAppState } from '../../context/AppStateContext';
 import { computePropertyOccupancy } from '../../lib/occupancy/calculator';
+import AdminSubscriptionsPanel from '../modules/admin/AdminSubscriptionsPanel';
 import { InfluencerOffer, DepositSettlementDispute, MaintenanceTicket, TenantReferralItem } from '../../types';
 import { 
   ShieldCheck, 
@@ -496,6 +497,7 @@ export default function AdminDashboard() {
       {/* -------------------------------------------------------------------- */}
       {activeTab === 'OWNERS' && (
         <div className="space-y-4">
+          <AdminSubscriptionsPanel />
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#D2DDD7]">
             <div>
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">

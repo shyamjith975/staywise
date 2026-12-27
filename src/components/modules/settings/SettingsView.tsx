@@ -117,35 +117,36 @@ export default function SettingsView() {
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [upgradeSuccess, setUpgradeSuccess] = useState<boolean>(false);
 
-  // Always default to 1st tab on fresh load (only honor explicit URL ?tab= or programmatic event)
+  // Always default to 1st tab on fresh load (Admin defaults straight to SECURITY; Owners/Others to SUBSCRIPTION)
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const VALID_TABS = ['PORTFOLIO', 'SUBSCRIPTION', 'RENT_RULES', 'UTILITIES', 'BANKING', 'DELEGATES', 'SECURITY'];
+    const defaultTab = activeRole === 'admin' ? 'SECURITY' : 'SUBSCRIPTION';
     const syncTabFromUrl = () => {
       try {
         const urlTab = new URLSearchParams(window.location.search).get('tab') as any;
-        if (urlTab && VALID_TABS.includes(urlTab)) {
+        if (urlTab && VALID_TABS.includes(urlTab) && (activeRole !== 'admin' || urlTab === 'SECURITY')) {
           setActiveTab(urlTab);
         } else {
-          setActiveTab('SUBSCRIPTION');
+          setActiveTab(defaultTab);
         }
       } catch (e) {
-        setActiveTab('SUBSCRIPTION');
+        setActiveTab(defaultTab);
       }
     };
     syncTabFromUrl();
 
     const handleProgrammaticTab = (ev: Event) => {
       const nextTab = (ev as CustomEvent)?.detail;
-      if (nextTab && VALID_TABS.includes(nextTab)) {
+      if (nextTab && VALID_TABS.includes(nextTab) && (activeRole !== 'admin' || nextTab === 'SECURITY')) {
         setActiveTab(nextTab);
       } else {
-        setActiveTab('SUBSCRIPTION');
+        setActiveTab(defaultTab);
       }
     };
     window.addEventListener('staywise:settings-tab', handleProgrammaticTab);
     return () => window.removeEventListener('staywise:settings-tab', handleProgrammaticTab);
-  }, []);
+  }, [activeRole]);
 
   const handleTabChange = (tab: 'PORTFOLIO' | 'SUBSCRIPTION' | 'RENT_RULES' | 'UTILITIES' | 'BANKING' | 'DELEGATES' | 'SECURITY') => {
     setActiveTab(tab);
@@ -467,80 +468,84 @@ export default function SettingsView() {
 
       {/* Settings Navigation Tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#D1D5DB] text-xs">
-        <button
-          onClick={() => handleTabChange('SUBSCRIPTION')}
-          className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'SUBSCRIPTION'
-              ? 'bg-[#06110c] text-white shadow-xs'
-              : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
-          }`}
-        >
-          <Crown className={`h-4 w-4 ${activeTab === 'SUBSCRIPTION' ? 'text-[#a31c1b]' : 'text-[#06110c]'}`} />
-          <span>Subscription &amp; Plans</span>
-          <span className="px-2 py-0.5 rounded-full bg-[#a31c1b] text-[#06110c] text-[10px] font-black">
-            Active
-          </span>
-        </button>
+        {activeRole !== 'admin' && (
+          <>
+            <button
+              onClick={() => handleTabChange('SUBSCRIPTION')}
+              className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'SUBSCRIPTION'
+                  ? 'bg-[#06110c] text-white shadow-xs'
+                  : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
+              }`}
+            >
+              <Crown className={`h-4 w-4 ${activeTab === 'SUBSCRIPTION' ? 'text-[#a31c1b]' : 'text-[#06110c]'}`} />
+              <span>Subscription &amp; Plans</span>
+              <span className="px-2 py-0.5 rounded-full bg-[#a31c1b] text-[#06110c] text-[10px] font-black">
+                Active
+              </span>
+            </button>
 
-        <button
-          onClick={() => handleTabChange('PORTFOLIO')}
-          className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'PORTFOLIO'
-              ? 'bg-[#06110c] text-white shadow-xs'
-              : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
-          }`}
-        >
-          <Building2 className="h-4 w-4" />
-          <span>Entity &amp; Identity</span>
-        </button>
+            <button
+              onClick={() => handleTabChange('PORTFOLIO')}
+              className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'PORTFOLIO'
+                  ? 'bg-[#06110c] text-white shadow-xs'
+                  : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
+              }`}
+            >
+              <Building2 className="h-4 w-4" />
+              <span>Entity &amp; Identity</span>
+            </button>
 
-        <button
-          onClick={() => handleTabChange('RENT_RULES')}
-          className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'RENT_RULES'
-              ? 'bg-[#06110c] text-white shadow-xs'
-              : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
-          }`}
-        >
-          <Sliders className="h-4 w-4" />
-          <span>Rent &amp; Grace Period Rules</span>
-        </button>
+            <button
+              onClick={() => handleTabChange('RENT_RULES')}
+              className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'RENT_RULES'
+                  ? 'bg-[#06110c] text-white shadow-xs'
+                  : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
+              }`}
+            >
+              <Sliders className="h-4 w-4" />
+              <span>Rent &amp; Grace Period Rules</span>
+            </button>
 
-        <button
-          onClick={() => handleTabChange('UTILITIES')}
-          className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'UTILITIES'
-              ? 'bg-[#06110c] text-white shadow-xs'
-              : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
-          }`}
-        >
-          <Zap className={`h-4 w-4 ${activeTab === 'UTILITIES' ? 'text-[#a31c1b]' : 'text-amber-500'}`} />
-          <span>Electricity &amp; Utilities</span>
-        </button>
+            <button
+              onClick={() => handleTabChange('UTILITIES')}
+              className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'UTILITIES'
+                  ? 'bg-[#06110c] text-white shadow-xs'
+                  : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
+              }`}
+            >
+              <Zap className={`h-4 w-4 ${activeTab === 'UTILITIES' ? 'text-[#a31c1b]' : 'text-amber-500'}`} />
+              <span>Electricity &amp; Utilities</span>
+            </button>
 
-        <button
-          onClick={() => handleTabChange('BANKING')}
-          className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'BANKING'
-              ? 'bg-[#06110c] text-white shadow-xs'
-              : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
-          }`}
-        >
-          <CreditCard className="h-4 w-4" />
-          <span>Payout Escrow &amp; UPI</span>
-        </button>
+            <button
+              onClick={() => handleTabChange('BANKING')}
+              className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'BANKING'
+                  ? 'bg-[#06110c] text-white shadow-xs'
+                  : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
+              }`}
+            >
+              <CreditCard className="h-4 w-4" />
+              <span>Payout Escrow &amp; UPI</span>
+            </button>
 
-        <button
-          onClick={() => handleTabChange('DELEGATES')}
-          className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'DELEGATES'
-              ? 'bg-[#06110c] text-white shadow-xs'
-              : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
-          }`}
-        >
-          <Users className="h-4 w-4" />
-          <span>Managers &amp; Accountants</span>
-        </button>
+            <button
+              onClick={() => handleTabChange('DELEGATES')}
+              className={`px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'DELEGATES'
+                  ? 'bg-[#06110c] text-white shadow-xs'
+                  : 'text-[#171717]/70 hover:text-[#171717] hover:bg-white'
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              <span>Managers &amp; Accountants</span>
+            </button>
+          </>
+        )}
 
         <button
           onClick={() => handleTabChange('SECURITY')}
