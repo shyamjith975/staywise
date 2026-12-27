@@ -1245,6 +1245,8 @@ export default function PGBedManagementView() {
             </div>
           )}
 
+          {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'PG') && (
+          <>
           {/* Active Room Filter Banner */}
           {selectedRoomFilter && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 shadow-sm">
@@ -1596,6 +1598,8 @@ export default function PGBedManagementView() {
                 </div>
               </div>
             </div>
+          )}
+          </>
           )}
 
           {/* Commercial & Residential Rooms / Units Grid (mirrors PG Bed Grid) */}
