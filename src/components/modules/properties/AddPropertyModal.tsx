@@ -572,43 +572,72 @@ export default function AddPropertyModal() {
   const generateUnitRoomsFromGrid = () => {
     const floors = Math.max(1, Math.min(50, Number(unitBuilderFloors) || 1));
     const rpf = Math.max(1, Math.min(50, Number(unitBuilderRoomsPerFloor) || 1));
-    const baseRent = flatMonthlyRent !== '' ? Math.max(0, Number(flatMonthlyRent) || 0) : 0;
-    const baseDeposit = flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit) || 0) : 0;
+    const isComm = selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office';
+    const isWh = selectedAsset.type === 'Warehouse';
+    const baseRent = isComm
+      ? (commMonthlyRent !== '' ? Math.max(0, Number(commMonthlyRent) || 0) : 0)
+      : isWh
+      ? (whMonthlyRent !== '' ? Math.max(0, Number(whMonthlyRent) || 0) : 0)
+      : (flatMonthlyRent !== '' ? Math.max(0, Number(flatMonthlyRent) || 0) : 0);
+    const baseDeposit = isComm
+      ? (commSecurityDeposit !== '' ? Math.max(0, Number(commSecurityDeposit) || 0) : 0)
+      : isWh
+      ? (whSecurityDeposit !== '' ? Math.max(0, Number(whSecurityDeposit) || 0) : 0)
+      : (flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit) || 0) : 0);
+    const unitPrefix = isComm ? 'Suite ' : isWh ? 'Bay ' : '';
+    const defaultType = isComm ? 'Office Suite' : isWh ? 'Warehouse Bay' : (selectedAsset.type === 'Flat' ? flatBhkType : selectedAsset.type);
+
     const generated: Array<{ unitNumber: string; floor: number; type: string; rentAmount: number; depositAmount: number }> = [];
     for (let f = 1; f <= floors; f++) {
       for (let r = 1; r <= rpf; r++) {
         generated.push({
-          unitNumber: `${f}${String(r).padStart(2, '0')}`,
+          unitNumber: `${unitPrefix}${f}${String(r).padStart(2, '0')}`,
           floor: f,
-          type: selectedAsset.type === 'Flat' ? flatBhkType : selectedAsset.type,
+          type: defaultType,
           rentAmount: baseRent,
           depositAmount: baseDeposit
         });
       }
     }
     setUnitRoomsConfig(generated);
-    setFlatUnitsCount(generated.length);
+    if (isComm) setCommUnitsCount(generated.length);
+    else if (isWh) setWhUnitsCount(generated.length);
+    else setFlatUnitsCount(generated.length);
   };
 
   const addCustomUnitRoom = () => {
-    const baseRent = flatMonthlyRent !== '' ? Math.max(0, Number(flatMonthlyRent) || 0) : 0;
-    const baseDeposit = flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit) || 0) : 0;
+    const isComm = selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office';
+    const isWh = selectedAsset.type === 'Warehouse';
+    const baseRent = isComm
+      ? (commMonthlyRent !== '' ? Math.max(0, Number(commMonthlyRent) || 0) : 0)
+      : isWh
+      ? (whMonthlyRent !== '' ? Math.max(0, Number(whMonthlyRent) || 0) : 0)
+      : (flatMonthlyRent !== '' ? Math.max(0, Number(flatMonthlyRent) || 0) : 0);
+    const baseDeposit = isComm
+      ? (commSecurityDeposit !== '' ? Math.max(0, Number(commSecurityDeposit) || 0) : 0)
+      : isWh
+      ? (whSecurityDeposit !== '' ? Math.max(0, Number(whSecurityDeposit) || 0) : 0)
+      : (flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit) || 0) : 0);
+    const unitPrefix = isComm ? 'Suite ' : isWh ? 'Bay ' : '';
+    const defaultType = isComm ? 'Office Suite' : isWh ? 'Warehouse Bay' : (selectedAsset.type === 'Flat' ? flatBhkType : selectedAsset.type);
     const last = unitRoomsConfig[unitRoomsConfig.length - 1];
     const nextFloor = last ? last.floor : (Math.max(1, Number(flatFloorNumber) || 1));
     const sameFloorCount = unitRoomsConfig.filter(r => r.floor === nextFloor).length;
-    const nextNum = `${nextFloor}${String(sameFloorCount + 1).padStart(2, '0')}`;
+    const nextNum = `${unitPrefix}${nextFloor}${String(sameFloorCount + 1).padStart(2, '0')}`;
     const next = [
       ...unitRoomsConfig,
       {
         unitNumber: nextNum,
         floor: nextFloor,
-        type: selectedAsset.type === 'Flat' ? flatBhkType : selectedAsset.type,
+        type: defaultType,
         rentAmount: baseRent,
         depositAmount: baseDeposit
       }
     ];
     setUnitRoomsConfig(next);
-    setFlatUnitsCount(next.length);
+    if (isComm) setCommUnitsCount(next.length);
+    else if (isWh) setWhUnitsCount(next.length);
+    else setFlatUnitsCount(next.length);
   };
 
   // Calculations based on asset class
@@ -2501,13 +2530,147 @@ export default function AddPropertyModal() {
                   {Number(commMonthlyRent) > 0 && (
                     <div className="p-2.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="font-bold text-[#171717]">
-                        Total Monthly: ₹{((Math.max(1, Number(commUnitsCount) || 1) * Number(commMonthlyRent)) + (Number(commMaintenanceFee) || 0)).toLocaleString('en-IN')}/mo
+                        Total Monthly: ₹{((Math.max(1, unitRoomsConfig.length > 0 ? unitRoomsConfig.length : (Number(commUnitsCount) || 1)) * Number(commMonthlyRent)) + (Number(commMaintenanceFee) || 0)).toLocaleString('en-IN')}/mo
                       </span>
                       <span className="text-[#546E7A] font-semibold">
                         Deposit: ₹{(Number(commSecurityDeposit) || 0).toLocaleString('en-IN')}/suite
                       </span>
                     </div>
                   )}
+
+                  {/* Commercial Multi-Floor & Bulk Suites Builder */}
+                  <div className="pt-3 border-t border-[#E0E0E0] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-black text-[#171717]">Bulk Multi-Floor Suites Setup</h4>
+                        <p className="text-[10px] text-[#666666]">
+                          Generate multiple commercial floors &amp; suites in one click (e.g. 5 floors × 3 suites = 15 suites).
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={unitBuilderFloors}
+                          onChange={(e) => setUnitBuilderFloors(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-14 px-2 py-1.5 rounded-xl border border-[#D2DDD7] text-xs font-bold text-center"
+                          title="Floors"
+                        />
+                        <span className="text-[10px] text-[#546E7A] font-bold">fl ×</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={unitBuilderRoomsPerFloor}
+                          onChange={(e) => setUnitBuilderRoomsPerFloor(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-14 px-2 py-1.5 rounded-xl border border-[#D2DDD7] text-xs font-bold text-center"
+                          title="Suites per floor"
+                        />
+                        <button
+                          type="button"
+                          onClick={generateUnitRoomsFromGrid}
+                          className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Generate Suites
+                        </button>
+                        <button
+                          type="button"
+                          onClick={addCustomUnitRoom}
+                          className="px-3 py-1.5 rounded-xl bg-[#E8F0EC] text-[#06110c] text-[11px] font-bold border border-[#D2DDD7] cursor-pointer"
+                        >
+                          + Add Suite
+                        </button>
+                      </div>
+                    </div>
+
+                    {unitRoomsConfig.length > 0 && (
+                      <div className="overflow-x-auto max-h-60 border border-[#D2DDD7] rounded-2xl">
+                        <table className="w-full text-left text-[11px] min-w-[540px]">
+                          <thead className="bg-[#E8F0EC] text-[#06110c] text-[9px] uppercase sticky top-0">
+                            <tr>
+                              <th className="py-2 px-2">Suite #</th>
+                              <th className="py-2 px-2">Floor</th>
+                              <th className="py-2 px-2">Type</th>
+                              <th className="py-2 px-2">Rent (₹)</th>
+                              <th className="py-2 px-2">Deposit (₹)</th>
+                              <th className="py-2 px-2 text-right">Del</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EEF2F0]">
+                            {unitRoomsConfig.map((u, idx) => (
+                              <tr key={`comm-u-${idx}`}>
+                                <td className="py-1.5 px-2">
+                                  <input
+                                    type="text"
+                                    value={u.unitNumber}
+                                    onChange={(e) => setUnitRoomsConfig(prev => prev.map((r, i) => i === idx ? { ...r, unitNumber: e.target.value } : r))}
+                                    className="w-24 px-2 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[11px]"
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={u.floor}
+                                    onChange={(e) => setUnitRoomsConfig(prev => prev.map((r, i) => i === idx ? { ...r, floor: Math.max(1, Number(e.target.value) || 1) } : r))}
+                                    className="w-14 px-2 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[11px]"
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <select
+                                    value={u.type}
+                                    onChange={(e) => setUnitRoomsConfig(prev => prev.map((r, i) => i === idx ? { ...r, type: e.target.value } : r))}
+                                    className="w-32 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold text-[11px]"
+                                  >
+                                    <option value={u.type}>{u.type}</option>
+                                    <option value="Office Suite">Office Suite</option>
+                                    <option value="Shop / Retail">Shop / Retail</option>
+                                    <option value="Co-Working Desk">Co-Working Desk</option>
+                                    <option value="Showroom">Showroom</option>
+                                    <option value="Warehouse Bay">Warehouse Bay</option>
+                                  </select>
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={u.rentAmount === 0 ? '' : String(u.rentAmount)}
+                                    onChange={(e) => {
+                                      const clean = sanitizeNumericInput(e.target.value);
+                                      setUnitRoomsConfig(prev => prev.map((r, i) => i === idx ? { ...r, rentAmount: clean === '' ? 0 : Number(clean) } : r));
+                                    }}
+                                    className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[11px]"
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={u.depositAmount === 0 ? '' : String(u.depositAmount)}
+                                    onChange={(e) => {
+                                      const clean = sanitizeNumericInput(e.target.value);
+                                      setUnitRoomsConfig(prev => prev.map((r, i) => i === idx ? { ...r, depositAmount: clean === '' ? 0 : Number(clean) } : r));
+                                    }}
+                                    className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] font-bold text-[11px]"
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => setUnitRoomsConfig(prev => prev.filter((_, i) => i !== idx))}
+                                    className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#E0E0E0]">
                     <div className="space-y-1">
