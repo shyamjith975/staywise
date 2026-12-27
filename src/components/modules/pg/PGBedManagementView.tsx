@@ -913,74 +913,7 @@ export default function PGBedManagementView() {
                 </div>
               )}
 
-              {/* ASSET SECTION 2: Room-Level Overview (Live rooms from DB) */}
-              {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'ROOM') && activePgRooms.length > 0 && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <DoorOpen className="h-4 w-4 text-emerald-600" />
-                      <h2 className="font-extrabold text-[#171717] text-sm">Individual PG Rooms Overview</h2>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {activePgRooms.length} Active Rooms
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {activePgRooms.slice(0, 12).map(room => {
-                      const rBeds = allEffectiveBeds.filter(b => b.roomId === room.id);
-                      const occ = rBeds.filter(b => b.status === 'Occupied').length;
-                      const vac = rBeds.filter(b => b.status === 'Available').length;
-                      const roomTotalRent = rBeds.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
-                      return (
-                        <div key={room.id} className="bg-white p-4 rounded-2xl border border-[#D2DDD7] space-y-2.5 shadow-sm hover:border-[#171717] transition">
-                          <div className="flex items-center justify-between gap-1">
-                            <div>
-                              <span className="text-xs font-black text-slate-900">Room {room.roomNumber}</span>
-                              <span className="block text-[10px] text-slate-500 truncate max-w-[140px]">{room.propertyName}</span>
-                            </div>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                              vac === 0
-                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                                : occ === 0
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
-                            }`}>
-                              {vac === 0 ? 'Full' : occ === 0 ? 'All Vacant' : `${vac} Vacant`}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-600 flex items-center justify-between">
-                            <span className="font-bold text-indigo-700">{room.sharingType}</span>
-                            <span className="font-semibold">Floor {room.floor} • {occ}/{rBeds.length} Rented</span>
-                          </div>
-                          <div className="text-sm font-black text-[#171717]">
-                            ₹{roomTotalRent.toLocaleString('en-IN')}<span className="text-[10px] font-medium text-slate-400">/mo</span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 pt-1">
-                            <button
-                              onClick={() => {
-                                setSelectedPropertyFilter(room.propertyId);
-                                setSelectedRoomFilter(room.roomNumber);
-                                setBedViewMode('ROOM_WISE');
-                                setActiveTab('BEDS');
-                              }}
-                              className="py-1.5 px-2 rounded-xl bg-[#171717] text-white text-[10px] font-bold cursor-pointer"
-                            >
-                              Inspect Beds
-                            </button>
-                            <button
-                              onClick={() => setActiveView('reports')}
-                              className="py-1.5 px-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer"
-                            >
-                              Expenses
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              {/* Individual PG Rooms Overview moved into Rooms & Units Grid (BEDS) tab */}
 
               {/* ASSET SECTION 3: Commercial Buildings (Live from DB) */}
               {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'COMMERCIAL') && commercialPropertiesList.length > 0 && (
@@ -1090,6 +1023,73 @@ export default function PGBedManagementView() {
       )}
 
       {/* TAB 2: BED GRID & ROOM-WISE OCCUPANCY / RENT TRACKER */}
+      {/* Individual PG Rooms Overview (Inside Rooms & Units Grid tab) */}
+      {activeTab === 'BEDS' && activePgRooms.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <DoorOpen className="h-4 w-4 text-emerald-600" />
+              <h2 className="font-extrabold text-[#171717] text-sm">Individual PG Rooms Overview</h2>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {activePgRooms.length} Active Rooms
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {activePgRooms.map(room => {
+              const rBeds = allEffectiveBeds.filter(b => b.roomId === room.id);
+              const occ = rBeds.filter(b => b.status === 'Occupied').length;
+              const vac = rBeds.filter(b => b.status === 'Available').length;
+              const roomTotalRent = rBeds.reduce((s, b) => s + (Number(b.monthlyRent) || 0), 0);
+              return (
+                <div key={room.id} className="bg-white p-4 rounded-2xl border border-[#D2DDD7] space-y-2.5 shadow-sm hover:border-[#171717] transition">
+                  <div className="flex items-center justify-between gap-1">
+                    <div>
+                      <span className="text-xs font-black text-slate-900">Room {room.roomNumber}</span>
+                      <span className="block text-[10px] text-slate-500 truncate max-w-[140px]">{room.propertyName}</span>
+                    </div>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                      vac === 0
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : occ === 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}>
+                      {vac === 0 ? 'Full' : occ === 0 ? 'All Vacant' : `${vac} Vacant`}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 flex items-center justify-between">
+                    <span className="font-bold text-indigo-700">{room.sharingType}</span>
+                    <span className="font-semibold">Floor {room.floor} • {occ}/{rBeds.length} Rented</span>
+                  </div>
+                  <div className="text-sm font-black text-[#171717]">
+                    ₹{roomTotalRent.toLocaleString('en-IN')}<span className="text-[10px] font-medium text-slate-400">/mo</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      onClick={() => {
+                        setSelectedPropertyFilter(room.propertyId);
+                        setSelectedRoomFilter(room.roomNumber);
+                        setBedViewMode('ROOM_WISE');
+                      }}
+                      className="py-1.5 px-2 rounded-xl bg-[#171717] text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      Inspect Beds
+                    </button>
+                    <button
+                      onClick={() => setActiveView('reports')}
+                      className="py-1.5 px-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      Expenses
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {activeTab === 'BEDS' && (
         <div className="space-y-4">
 
@@ -1613,6 +1613,15 @@ export default function PGBedManagementView() {
                               <div className="text-[11px] font-bold text-[#06110c] font-tabular">
                                 ₹{card.rent.toLocaleString('en-IN')}/mo
                               </div>
+                              {!card.tenant && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveView('tenants')}
+                                  className="mt-1.5 w-full py-1.5 px-2 rounded-lg bg-[#06110c] hover:bg-[#171717] text-white text-[10px] font-bold transition cursor-pointer"
+                                >
+                                  + Onboard Tenant
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
