@@ -1188,8 +1188,32 @@ export default function PGBedManagementView() {
       {activeTab === 'BEDS' && (
         <div className="space-y-4">
 
+          {/* Category Filter Pills (All / PG / Commercial / Residential) */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-white p-2.5 rounded-2xl border border-[#D2DDD7]">
+            <span className="text-[10px] uppercase font-bold text-[#546E7A] px-1.5">Asset Type:</span>
+            {([
+              { id: 'ALL', label: 'All Properties' },
+              { id: 'PG', label: 'PG & Co-Living' },
+              { id: 'COMMERCIAL', label: 'Commercial' },
+              { id: 'RESIDENTIAL', label: 'Residential' }
+            ] as const).map(cat => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setListingCategoryFilter(cat.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  listingCategoryFilter === cat.id
+                    ? 'bg-[#06110c] text-white shadow-xs'
+                    : 'bg-[#E8F0EC] text-[#171717] hover:bg-[#D2DDD7]'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
           {/* Property Selector Bar (Switch between All PGs or any individual approved/pending PG) */}
-          {pgPropertiesList.length > 0 && (
+          {(listingCategoryFilter === 'ALL' || listingCategoryFilter === 'PG') && pgPropertiesList.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-2xl border border-[#D2DDD7] min-w-0 max-w-full overflow-hidden">
               <span className="text-[10px] uppercase font-bold text-slate-500 px-1">PG Property:</span>
               <button
@@ -1576,7 +1600,14 @@ export default function PGBedManagementView() {
 
           {/* Commercial & Residential Rooms / Units Grid (mirrors PG Bed Grid) */}
           {(() => {
-            const nonPgProps = userOwnedProperties.filter(p => !isPgPropertyType(p.type));
+            const nonPgProps = userOwnedProperties.filter(p => {
+              if (isPgPropertyType(p.type)) return false;
+              const isComm = isCommercialPropertyType(p.type);
+              if (listingCategoryFilter === 'PG') return false;
+              if (listingCategoryFilter === 'COMMERCIAL') return isComm;
+              if (listingCategoryFilter === 'RESIDENTIAL') return !isComm;
+              return true;
+            });
             if (nonPgProps.length === 0) return null;
             return (
               <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-4">
