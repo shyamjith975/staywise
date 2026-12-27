@@ -291,14 +291,18 @@ export async function POST(req: NextRequest) {
       const wallet = getOrCreateWallet(sqlite, auth.user.id, auth.user.role);
       const walletId = String(wallet.wallet_id);
 
-      // 1. Deposit funds into personal Staywise Wallet (Owner or Tenant)
+      // 1. Deposit funds into personal Staywise Wallet (Owner or Tenant) — requires bank confirmation
       if (action === 'DEPOSIT') {
         const amount = Number(body.amount || 0);
         if (!Number.isFinite(amount) || amount <= 0) {
           return NextResponse.json({ success: false, error: 'Enter a valid deposit amount greater than ₹0.' }, { status: 400 });
         }
+        if (body.bankConfirmed === false) {
+          return NextResponse.json({ success: false, error: 'Please confirm the bank deposit before submitting.' }, { status: 400 });
+        }
         const now = new Date().toISOString();
         const txnId = `wtx-${crypto.randomBytes(6).toString('hex')}`;
+        const userRef = String(body.bankReference || '').trim();
         sqlite.exec('BEGIN');
         try {
           sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance + ?, updated_at = ? WHERE user_id = ?')
@@ -306,19 +310,20 @@ export async function POST(req: NextRequest) {
           sqlite.prepare(`
             INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
             VALUES (?, ?, ?, 'WALLET_DEPOSIT', ?, 'CREDIT', 'COMPLETED', ?, ?, ?)
-          `).run(txnId, auth.user.id, walletId, amount, `DEP-${Date.now()}`, String(body.note || 'Added funds to Staywise Wallet'), now);
+          `).run(txnId, auth.user.id, walletId, amount, userRef, String(body.note || 'Wallet deposit (bank confirmed)'), now);
           sqlite.exec('COMMIT');
         } catch (err) {
           sqlite.exec('ROLLBACK');
           throw err;
         }
         invalidateBootstrapCache();
-        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} added to wallet ${walletId}.` });
+        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} deposited to wallet ${walletId}.` });
       }
 
-      // 2. Move available wallet balance into Yield Pool (earns Admin-configured fintech partner rate)
+      // 2. Move available wallet balance into Yield Pool (Monthly or Yearly Fixed plan)
       if (action === 'ALLOCATE_YIELD') {
         const amount = Number(body.amount || 0);
+        const plan = String(body.yieldPlan || 'MONTHLY').toUpperCase() === 'YEARLY' ? 'YEARLY' : 'MONTHLY';
         if (!Number.isFinite(amount) || amount <= 0) {
           return NextResponse.json({ success: false, error: 'Enter a valid amount to allocate to yield.' }, { status: 400 });
         }
@@ -334,15 +339,44 @@ export async function POST(req: NextRequest) {
             .run(amount, amount, now, auth.user.id);
           sqlite.prepare(`
             INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
-            VALUES (?, ?, ?, 'YIELD_ALLOCATION', ?, 'DEBIT', 'COMPLETED', ?, ?, ?)
-          `).run(txnId, auth.user.id, walletId, amount, `YLD-${Date.now()}`, `Allocated ₹${amount.toLocaleString('en-IN')} to Yield Pool`, now);
+            VALUES (?, ?, ?, 'YIELD_ALLOCATION', ?, 'DEBIT', 'COMPLETED', '', ?, ?)
+          `).run(txnId, auth.user.id, walletId, amount, `Allocated to ${plan === 'YEARLY' ? 'Yearly Fixed' : 'Monthly Fixed'} Yield Pool`, now);
           sqlite.exec('COMMIT');
         } catch (err) {
           sqlite.exec('ROLLBACK');
           throw err;
         }
         invalidateBootstrapCache();
-        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} moved to your Yield Pool.` });
+        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} allocated to ${plan === 'YEARLY' ? 'Yearly' : 'Monthly'} Fixed Yield Pool.` });
+      }
+
+      // 2b. Return funds back from Yield Pool to Main Available Balance
+      if (action === 'REDEEM_YIELD') {
+        const amount = Number(body.amount || 0);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return NextResponse.json({ success: false, error: 'Enter a valid amount to return from Yield Pool.' }, { status: 400 });
+        }
+        const currentYield = Number(wallet.yield_balance || 0);
+        if (amount > currentYield) {
+          return NextResponse.json({ success: false, error: `Insufficient Yield Pool balance. Available in yield: ₹${currentYield.toLocaleString('en-IN')}.` }, { status: 400 });
+        }
+        const now = new Date().toISOString();
+        const txnId = `wtx-${crypto.randomBytes(6).toString('hex')}`;
+        sqlite.exec('BEGIN');
+        try {
+          sqlite.prepare('UPDATE staywise_wallets SET yield_balance = yield_balance - ?, available_balance = available_balance + ?, updated_at = ? WHERE user_id = ?')
+            .run(amount, amount, now, auth.user.id);
+          sqlite.prepare(`
+            INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
+            VALUES (?, ?, ?, 'YIELD_REDEEM', ?, 'CREDIT', 'COMPLETED', '', ?, ?)
+          `).run(txnId, auth.user.id, walletId, amount, 'Returned from Yield Pool to main balance', now);
+          sqlite.exec('COMMIT');
+        } catch (err) {
+          sqlite.exec('ROLLBACK');
+          throw err;
+        }
+        invalidateBootstrapCache();
+        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} returned to your main available balance.` });
       }
 
       // 3. Owner or Tenant withdraws available balance to their verified bank account
@@ -388,14 +422,15 @@ export async function POST(req: NextRequest) {
 
         const now = new Date().toISOString();
         const txnId = `wtx-${crypto.randomBytes(6).toString('hex')}`;
+        const userWithdrawRef = String(body.bankReference || '').trim();
         sqlite.exec('BEGIN');
         try {
           sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance - ?, updated_at = ? WHERE user_id = ?')
             .run(amount, now, auth.user.id);
           sqlite.prepare(`
             INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
-            VALUES (?, ?, ?, 'WITHDRAW_TO_BANK', ?, 'DEBIT', 'COMPLETED', ?, ?, ?)
-          `).run(txnId, auth.user.id, walletId, amount, `BANK-${Date.now()}`, String(body.note || 'Payout withdrawal to verified bank account'), now);
+            VALUES (?, ?, ?, 'WITHDRAW_TO_BANK', ?, 'DEBIT', 'PENDING_BANK_CONFIRM', ?, ?, ?)
+          `).run(txnId, auth.user.id, walletId, amount, userWithdrawRef, String(body.note || 'Withdrawal requested to linked bank account'), now);
           sqlite.exec('COMMIT');
         } catch (err) {
           sqlite.exec('ROLLBACK');

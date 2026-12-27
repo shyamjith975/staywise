@@ -1028,11 +1028,19 @@ export default function TenantDashboard() {
       return;
     }
 
+    const isCommercialEkyc = /commercial|office|warehouse/i.test(
+      String(currentTenant?.tenancyType || (userConnection as any)?.tenancyType || '')
+    );
     const cleanEcPhone = ecPhone.replace(/\D/g, '');
-    if (!ecName.trim() || !/^[6-9]\d{9}$/.test(cleanEcPhone)) {
-      const msg = 'Mandatory: Enter your Emergency Contact Name and a valid 10-digit mobile number.';
+    if (!isCommercialEkyc && (!ecName.trim() || !/^[6-9]\d{9}$/.test(cleanEcPhone))) {
+      const msg = 'Mandatory for PG & Residential: Enter your Guardian / Reference Name and a valid 10-digit mobile number.';
       setEkycError(msg);
-      addNotification('Emergency Contact Required', msg, 'SYSTEM');
+      addNotification('Guardian Contact Required', msg, 'SYSTEM');
+      return;
+    }
+    if (isCommercialEkyc && cleanEcPhone && !/^[6-9]\d{9}$/.test(cleanEcPhone)) {
+      const msg = 'Enter a valid 10-digit mobile number (or leave blank for Commercial).';
+      setEkycError(msg);
       return;
     }
 
