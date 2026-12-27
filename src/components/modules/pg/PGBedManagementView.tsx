@@ -1671,7 +1671,14 @@ export default function PGBedManagementView() {
                                       {!card.tenant && (
                                         <button
                                           type="button"
-                                          onClick={() => setActiveView('tenants')}
+                                          onClick={() => {
+                                            setTenantWizardPrefill?.({
+                                              propertyId: prop.id,
+                                              roomNumber: card.unitLabel,
+                                              monthlyRent: Number(card.rent || 0)
+                                            });
+                                            setIsExistingTenantWizardOpen(true);
+                                          }}
                                           className="mt-1.5 w-full py-1.5 px-2 rounded-lg bg-[#06110c] hover:bg-[#171717] text-white text-[10px] font-bold transition cursor-pointer"
                                         >
                                           + Onboard Tenant
