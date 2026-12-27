@@ -179,6 +179,7 @@ export interface Property {
   verificationStatus?: 'APPROVED' | 'PENDING' | 'REJECTED';
   submittedDocs?: string[];
   parkingConfig?: PropertyParkingConfig;
+  pgMealsIncluded?: string[];
   electricityDiscom?: string;
   electricityTariffPerUnit?: number;
   electricityBillingMode?: 'Sub-meter OCR' | 'Equal Split' | 'Included in Rent' | 'Direct DISCOM Pass-through';

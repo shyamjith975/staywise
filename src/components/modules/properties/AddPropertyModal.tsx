@@ -924,6 +924,7 @@ export default function AddPropertyModal() {
             monthlyFee: Math.max(0, Number(parkingMonthlyFee) || 0)
           }
         : undefined,
+      pgMealsIncluded: isPgAsset && pgMealsIncluded.length > 0 ? pgMealsIncluded : undefined,
       pgRoomsConfig: finalPgRoomsConfig,
       units: !isPgAsset && unitRoomsConfig.length > 0
         ? unitRoomsConfig.map((u, idx) => ({

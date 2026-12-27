@@ -1310,9 +1310,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       electricityBillingMode: newPropData.electricityBillingMode,
       dgBackupRatePerUnit: newPropData.dgBackupRatePerUnit,
       consumerNumber: newPropData.consumerNumber,
+      parkingConfig: (newPropData as any).parkingConfig,
+      pgMealsIncluded: (newPropData as any).pgMealsIncluded,
       pgRoomsConfig: newPropData.pgRoomsConfig,
       units: Array.isArray(newPropData.units) ? newPropData.units : []
-    };
+    } as Property & { parkingConfig?: any; pgMealsIncluded?: string[] };
     
     // Optimistic UI update
     setProperties(prev => [newProp, ...prev.filter(p => p.id !== newProp.id)]);

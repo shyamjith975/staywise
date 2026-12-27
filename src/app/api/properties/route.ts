@@ -270,6 +270,34 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // 2c. Auto-create real SQLite PG meal plans if meals were selected during PG registration
+    const mealsList = Array.isArray(rawBody.pgMealsIncluded)
+      ? rawBody.pgMealsIncluded.map((m: any) => String(m || '').trim()).filter(Boolean)
+      : [];
+    if (isPgAsset && mealsList.length > 0) {
+      const todayIso = new Date().toISOString().split('T')[0];
+      for (const mealName of mealsList) {
+        const mealType: 'Breakfast' | 'Lunch' | 'Dinner' =
+          mealName.toLowerCase().includes('break') ? 'Breakfast'
+          : mealName.toLowerCase().includes('lunch') ? 'Lunch'
+          : 'Dinner';
+        try {
+          await db.pg.createMeal({
+            ownerId: effectiveOwnerId,
+            propertyId: newProperty.id,
+            date: todayIso,
+            mealType,
+            menu: `${mealName} — update menu in Food & Mess section`,
+            vendor: 'In-House Mess',
+            costPerMeal: 0,
+            optedInCount: 0
+          });
+        } catch (mealErr) {
+          console.warn('[API /api/properties] Meal plan creation skipped:', mealErr);
+        }
+      }
+    }
+
     // 3. Record audit event in ledger
     await db.ledger.create({
       description: `New property registered: "${newProperty.name}" submitted by owner [Pending Legal Audit]`,
