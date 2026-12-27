@@ -132,9 +132,19 @@ export default function DepositSettlementsPanel({
     const totalCollected = paidTenantsList.reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
     const totalPendingUnpaid = pendingTenantsList.reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
 
-    // Paid tenants whose deposit has already been marked REFUNDED
-    const tenantRefunded = paidTenantsList
-      .filter(t => t.depositStatus === 'REFUNDED')
+    // Track tenants that have an explicit settlement record so we ALWAYS use net refund (after deductions), never gross depositPaid!
+    const settledTenantKeys = new Set(
+      scopedSettlements
+        .filter(s => s.status === 'Refund Processed' || s.status === 'SETTLED_REFUNDED' || s.status === 'Agreed')
+        .map(s => `${String(s.propertyId || '').toLowerCase()}:${String(s.tenantName || '').toLowerCase()}`)
+    );
+
+    // Paid tenants marked REFUNDED who do NOT have an explicit settlement record (no deductions logged)
+    const fallbackTenantRefunded = paidTenantsList
+      .filter(t =>
+        t.depositStatus === 'REFUNDED' &&
+        !settledTenantKeys.has(`${String(t.propertyId || '').toLowerCase()}:${String(t.name || '').toLowerCase()}`)
+      )
       .reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
 
     let totalDeductions = 0;
@@ -167,7 +177,7 @@ export default function DepositSettlementsPanel({
       }
     }
 
-    const totalRefunded = Math.max(tenantRefunded, settlementRefunded);
+    const totalRefunded = settlementRefunded + fallbackTenantRefunded;
     const activePaidHeld = paidTenantsList
       .filter(t => t.depositStatus === 'PAID' && t.status !== 'Moved Out')
       .reduce((sum, t) => sum + Number(t.depositPaid || 0), 0);
