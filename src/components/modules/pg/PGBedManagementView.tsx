@@ -1435,69 +1435,170 @@ export default function PGBedManagementView() {
                   </span>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-5">
                   {nonPgProps.map(prop => {
                     const propTenants = tenants.filter(
                       t => t.status !== 'Moved Out' && (t.propertyId === prop.id || (t.propertyName && t.propertyName.toLowerCase() === prop.name.toLowerCase()))
                     );
-                    const unitCount = Math.max(1, Number(prop.totalUnits) || propTenants.length || 1);
+                    const realUnits = Array.isArray((prop as any).units) && (prop as any).units.length > 0
+                      ? (prop as any).units
+                      : [];
+                    const unitCount = realUnits.length > 0 ? realUnits.length : Math.max(1, Number(prop.totalUnits) || propTenants.length || 1);
                     const defaultUnitRent = Math.round((Number(prop.expectedMonthlyRent) || 0) / unitCount);
-                    const unitCards = Array.from({ length: unitCount }, (_, idx) => {
-                      const assigned = propTenants[idx];
-                      return {
-                        unitLabel: assigned?.unitNumber || `${String(prop.type).toLowerCase().includes('commercial') || String(prop.type).toLowerCase().includes('warehouse') ? 'Suite' : 'Flat'} ${101 + idx}`,
-                        tenant: assigned || null,
-                        rent: assigned ? (Number(assigned.monthlyRent) || defaultUnitRent) : defaultUnitRent
-                      };
-                    });
+                    const isComm = String(prop.type).toLowerCase().includes('commercial') || String(prop.type).toLowerCase().includes('warehouse');
+
+                    const unitCards = realUnits.length > 0
+                      ? realUnits.map((u: any) => {
+                          const assigned = propTenants.find(t => String(t.unitNumber || '').toLowerCase() === String(u.unitNumber || '').toLowerCase());
+                          const inferredFloor = Number(u.floor) || (parseInt(String(u.unitNumber || '').replace(/\D/g, '').slice(0, 1), 10) || 1);
+                          return {
+                            unitLabel: String(u.unitNumber || 'Unit'),
+                            floor: inferredFloor,
+                            typeLabel: String(u.type || prop.type),
+                            tenant: assigned || null,
+                            rent: assigned ? (Number(assigned.monthlyRent) || Number(u.rentAmount) || defaultUnitRent) : (Number(u.rentAmount) || defaultUnitRent)
+                          };
+                        })
+                      : Array.from({ length: unitCount }, (_, idx) => {
+                          const assigned = propTenants[idx];
+                          const floor = assigned?.unitNumber
+                            ? (parseInt(String(assigned.unitNumber).replace(/\D/g, '').slice(0, 1), 10) || 1)
+                            : Math.floor(idx / 2) + 1;
+                          return {
+                            unitLabel: assigned?.unitNumber || `${isComm ? 'Suite' : 'Flat'} ${floor}0${(idx % 2) + 1}`,
+                            floor,
+                            typeLabel: String(prop.type),
+                            tenant: assigned || null,
+                            rent: assigned ? (Number(assigned.monthlyRent) || defaultUnitRent) : defaultUnitRent
+                          };
+                        });
+
+                    const rentedCount = unitCards.filter((c: any) => Boolean(c.tenant)).length;
+                    const vacantCount = Math.max(0, unitCards.length - rentedCount);
+                    const fullPotential = unitCards.reduce((s: number, c: any) => s + Number(c.rent || 0), 0);
+                    const unrentedPotential = unitCards.filter((c: any) => !c.tenant).reduce((s: number, c: any) => s + Number(c.rent || 0), 0);
+                    const rentedPct = unitCards.length > 0 ? Math.round((rentedCount / unitCards.length) * 100) : 0;
+                    const propCollectedRent = Number((prop as any).collectedRent || 0);
+
+                    // Group units floor-wise
+                    const floorMap = new Map<number, typeof unitCards>();
+                    for (const card of unitCards) {
+                      const f = Number(card.floor) || 1;
+                      if (!floorMap.has(f)) floorMap.set(f, []);
+                      floorMap.get(f)!.push(card);
+                    }
+                    const sortedFloors = Array.from(floorMap.entries()).sort((a, b) => a[0] - b[0]);
 
                     return (
-                      <div key={prop.id} className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div key={prop.id} className="p-4 sm:p-5 rounded-3xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-4">
+                        {/* Header matching PG card */}
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
-                            <div className="font-extrabold text-sm text-[#171717]">{prop.name}</div>
-                            <div className="text-[11px] text-[#546E7A]">{prop.type} • {prop.city || prop.address}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                              <span className="text-[10px] font-black uppercase text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
+                                {prop.type} • {prop.city || 'India'}
+                              </span>
+                              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                                prop.verificationStatus === 'APPROVED'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}>
+                                {prop.verificationStatus === 'APPROVED' ? 'Approved & Live' : 'Pending Approval'}
+                              </span>
+                            </div>
+                            <div className="font-extrabold text-base text-[#171717]">{prop.name}</div>
+                            <div className="text-[11px] text-[#546E7A]">{prop.address}</div>
                           </div>
-                          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-[#D2DDD7] text-[#06110c]">
-                            {propTenants.length} / {unitCount} Occupied
+                          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-white border border-[#D2DDD7] text-[#06110c]">
+                            {rentedPct}% Rented
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs">
-                          {unitCards.map(card => (
-                            <div
-                              key={`${prop.id}-${card.unitLabel}`}
-                              className={`p-3 rounded-xl border space-y-1 ${
-                                card.tenant
-                                  ? 'bg-emerald-50/70 border-emerald-200'
-                                  : 'bg-white border-dashed border-[#D2DDD7]'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="font-black text-[#171717] truncate">{card.unitLabel}</span>
-                                <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full shrink-0 ${
-                                  card.tenant ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800'
-                                }`}>
-                                  {card.tenant ? 'Rented' : 'Vacant'}
-                                </span>
+                        {/* PG-Style Summary Stats Bar */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#E8F0EC] p-3 rounded-2xl text-center">
+                          <div>
+                            <div className="text-[9px] font-bold uppercase text-[#546E7A]">Rooms</div>
+                            <div className="text-base font-black text-[#171717] font-tabular">{unitCards.length}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-bold uppercase text-indigo-700">Rented</div>
+                            <div className="text-base font-black text-indigo-900 font-tabular">{rentedCount}/{unitCards.length}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-bold uppercase text-emerald-700">Vacant</div>
+                            <div className="text-base font-black text-emerald-900 font-tabular">{vacantCount}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-bold uppercase text-rose-700">Unrented ₹</div>
+                            <div className="text-base font-black text-rose-800 font-tabular">₹{unrentedPotential.toLocaleString('en-IN')}</div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                            <span className="font-bold text-emerald-800">Rent Collected</span>
+                            <span className="font-black text-[#06110c] font-tabular">₹{propCollectedRent.toLocaleString('en-IN')}</span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-white border border-[#D2DDD7] flex items-center justify-between">
+                            <span className="font-bold text-[#546E7A]">Full Potential</span>
+                            <span className="font-black text-[#06110c] font-tabular">₹{fullPotential.toLocaleString('en-IN')}</span>
+                          </div>
+                        </div>
+
+                        {/* Floor-wise Units Grid */}
+                        <div className="space-y-3 pt-1">
+                          {sortedFloors.map(([floorNum, cards]) => {
+                            const fRented = cards.filter((c: any) => Boolean(c.tenant)).length;
+                            return (
+                              <div key={`${prop.id}-floor-${floorNum}`} className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[11px] font-black uppercase tracking-wider text-[#06110c]">
+                                    Floor {floorNum}
+                                  </span>
+                                  <span className="text-[10px] font-bold text-[#546E7A]">
+                                    {fRented}/{cards.length} Rented
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs">
+                                  {cards.map((card: any) => (
+                                    <div
+                                      key={`${prop.id}-${card.unitLabel}`}
+                                      className={`p-3 rounded-xl border space-y-1 ${
+                                        card.tenant
+                                          ? 'bg-emerald-50/70 border-emerald-200'
+                                          : 'bg-white border-dashed border-[#D2DDD7]'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="font-black text-[#171717] truncate">{card.unitLabel}</span>
+                                        <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full shrink-0 ${
+                                          card.tenant ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800'
+                                        }`}>
+                                          {card.tenant ? 'Rented' : 'Vacant'}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] font-bold text-indigo-700 truncate">{card.typeLabel}</div>
+                                      <div className="text-[11px] text-[#546E7A] truncate">
+                                        {card.tenant ? card.tenant.name : 'Available for lease'}
+                                      </div>
+                                      <div className="text-[11px] font-bold text-[#06110c] font-tabular">
+                                        ₹{Number(card.rent || 0).toLocaleString('en-IN')}/mo
+                                      </div>
+                                      {!card.tenant && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveView('tenants')}
+                                          className="mt-1.5 w-full py-1.5 px-2 rounded-lg bg-[#06110c] hover:bg-[#171717] text-white text-[10px] font-bold transition cursor-pointer"
+                                        >
+                                          + Onboard Tenant
+                                        </button>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
                               </div>
-                              <div className="text-[11px] text-[#546E7A] truncate">
-                                {card.tenant ? card.tenant.name : 'Available for lease'}
-                              </div>
-                              <div className="text-[11px] font-bold text-[#06110c] font-tabular">
-                                ₹{card.rent.toLocaleString('en-IN')}/mo
-                              </div>
-                              {!card.tenant && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveView('tenants')}
-                                  className="mt-1.5 w-full py-1.5 px-2 rounded-lg bg-[#06110c] hover:bg-[#171717] text-white text-[10px] font-bold transition cursor-pointer"
-                                >
-                                  + Onboard Tenant
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     );
