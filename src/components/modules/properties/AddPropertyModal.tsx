@@ -2190,12 +2190,22 @@ export default function AddPropertyModal() {
                                   />
                                 </td>
                                 <td className="py-1.5 px-2">
-                                  <input
-                                    type="text"
+                                  <select
                                     value={u.type}
                                     onChange={(e) => setUnitRoomsConfig(prev => prev.map((r, i) => i === idx ? { ...r, type: e.target.value } : r))}
-                                    className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] text-[11px]"
-                                  />
+                                    className="w-28 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold text-[11px] text-[#171717]"
+                                  >
+                                    <option value={u.type}>{u.type || 'Select Type'}</option>
+                                    <option value="1 BHK">1 BHK</option>
+                                    <option value="2 BHK">2 BHK</option>
+                                    <option value="3 BHK">3 BHK</option>
+                                    <option value="4 BHK">4 BHK</option>
+                                    <option value="Studio">Studio</option>
+                                    <option value="Penthouse">Penthouse</option>
+                                    <option value="Office Suite">Office Suite</option>
+                                    <option value="Shop / Retail">Shop / Retail</option>
+                                    <option value="Warehouse Bay">Warehouse Bay</option>
+                                  </select>
                                 </td>
                                 <td className="py-1.5 px-2">
                                   <input

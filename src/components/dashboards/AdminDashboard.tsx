@@ -1259,7 +1259,7 @@ export default function AdminDashboard() {
           <div className="space-y-3">
             {filteredProperties.map((prop) => {
               const isPending = prop.verificationStatus === 'PENDING';
-              const submittedDocs = prop.submittedDocs || ['Title_Deed_Ownership.pdf', 'Fire_Safety_NOC.pdf', 'Building_Permit.pdf'];
+              const submittedDocs = Array.isArray(prop.submittedDocs) ? prop.submittedDocs : [];
 
               return (
                 <div

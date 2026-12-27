@@ -79,6 +79,8 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   const [bankRefInput, setBankRefInput] = useState('');
   const [bankConfirmChecked, setBankConfirmChecked] = useState(false);
   const [yieldRateInput, setYieldRateInput] = useState('');
+  const [adminRoleFilter, setAdminRoleFilter] = useState<'ALL' | 'owner' | 'tenant'>('ALL');
+  const [adminSortBy, setAdminSortBy] = useState<'role' | 'name' | 'available' | 'escrow' | 'yield'>('role');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -196,7 +198,16 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   if (isAdmin) {
     const overview = data.adminOverview;
     const totals = overview?.totals || { walletCount: 0, totalAvailable: 0, totalEscrowHeld: 0, totalYieldPool: 0, totalWithdrawn: 0 };
-    const wallets = overview?.wallets || [];
+    const wallets = (overview?.wallets || [])
+      .filter(w => adminRoleFilter === 'ALL' || w.role === adminRoleFilter)
+      .slice()
+      .sort((a, b) => {
+        if (adminSortBy === 'name') return a.name.localeCompare(b.name);
+        if (adminSortBy === 'available') return b.availableBalance - a.availableBalance;
+        if (adminSortBy === 'escrow') return b.heldEscrowBalance - a.heldEscrowBalance;
+        if (adminSortBy === 'yield') return b.yieldBalance - a.yieldBalance;
+        return a.role.localeCompare(b.role) || b.availableBalance - a.availableBalance;
+      });
     const allTxns = overview?.transactions || [];
 
     return (
@@ -268,11 +279,42 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
 
         {/* All Owner & Tenant Wallets Table */}
         <div className="bg-white rounded-3xl border border-[#D2DDD7] p-5 sm:p-6 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="text-sm font-extrabold text-[#171717] flex items-center gap-2">
               <Users className="h-4 w-4 text-[#06110c]" />
               <span>All Owner &amp; Tenant Wallets ({wallets.length})</span>
             </h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7]">
+                {([
+                  { id: 'ALL', label: 'All' },
+                  { id: 'owner', label: 'Owners' },
+                  { id: 'tenant', label: 'Tenants' }
+                ] as const).map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setAdminRoleFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                      adminRoleFilter === f.id ? 'bg-[#06110c] text-white' : 'text-[#546E7A]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={adminSortBy}
+                onChange={e => setAdminSortBy(e.target.value as any)}
+                className="px-2.5 py-1 rounded-xl border border-[#D2DDD7] bg-white text-[11px] font-bold text-[#171717]"
+              >
+                <option value="role">Sort: Role (Owner/Tenant)</option>
+                <option value="name">Sort: Name (A–Z)</option>
+                <option value="available">Sort: Available Balance</option>
+                <option value="escrow">Sort: Escrow Held</option>
+                <option value="yield">Sort: Yield Pool</option>
+              </select>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse min-w-[700px]">

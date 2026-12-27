@@ -187,6 +187,22 @@ export async function POST(req: NextRequest) {
       }
 
       const ownerSub = await db.subscriptions.getForUser(effectiveOwnerId);
+      const isSubExpired = Boolean(
+        ownerSub && (
+          ownerSub.status === 'EXPIRED' ||
+          (Boolean(ownerSub.isTrial || ownerSub.status === 'TRIAL') && Number(ownerSub.daysRemaining ?? 0) <= 0)
+        )
+      );
+      if (isSubExpired) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'SUBSCRIPTION_EXPIRED',
+            error: 'Your subscription plan has ended. Please renew your plan in Settings before adding new properties.'
+          },
+          { status: 403 }
+        );
+      }
       const limits = getPlanLimits(ownerSub?.planId || 'starter');
 
       if (!limits.isUnlimited) {

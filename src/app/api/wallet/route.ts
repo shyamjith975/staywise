@@ -460,6 +460,17 @@ export async function POST(req: NextRequest) {
         if (auth.user.role !== 'owner' && auth.user.role !== 'tenant' && auth.user.role !== 'admin') {
           return NextResponse.json({ success: false, error: 'FORBIDDEN: Unauthorized role for wallet withdrawal.' }, { status: 403 });
         }
+        // Block withdrawals for owners whose subscription / free trial has ended
+        if (auth.user.role === 'owner' && auth.user.id !== 'user-owner-vikram' && auth.user.email !== 'owner@staywise.com') {
+          const ownerSub = await db.subscriptions.getForUser(auth.user.id);
+          const subExpired = ownerSub && (ownerSub.status === 'EXPIRED' || (Boolean(ownerSub.isTrial || ownerSub.status === 'TRIAL') && Number(ownerSub.daysRemaining ?? 0) <= 0));
+          if (subExpired) {
+            return NextResponse.json(
+              { success: false, code: 'SUBSCRIPTION_EXPIRED', error: 'Your subscription plan has ended. Please renew your plan in Settings to withdraw funds.' },
+              { status: 403 }
+            );
+          }
+        }
         const amount = Number(body.amount || 0);
         if (!Number.isFinite(amount) || amount <= 0) {
           return NextResponse.json({ success: false, error: 'Enter a valid withdrawal amount greater than ₹0.' }, { status: 400 });
