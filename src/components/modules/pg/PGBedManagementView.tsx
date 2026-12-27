@@ -988,7 +988,7 @@ export default function PGBedManagementView() {
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {residentialPropertiesList.map(prop => {
                       const occ = computePropertyOccupancy(prop, tenants);
                       const totalR = Math.max(1, occ.totalUnits || Number(prop.totalUnits) || 1);
