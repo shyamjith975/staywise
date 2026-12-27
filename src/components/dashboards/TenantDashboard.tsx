@@ -155,12 +155,26 @@ export default function TenantDashboard() {
     r => r.status === 'MOVE_OUT_PENDING' && r.id !== userConnection?.id
   ) || (userConnection?.status === 'MOVE_OUT_PENDING' ? userConnection : null);
 
-  const pendingInvoice = currentTenant 
-    ? invoices.find(i => (i.tenantId === currentTenant.id || (currentTenant.name && i.tenantName?.toLowerCase().includes(currentTenant.name.toLowerCase()))) && (i.status === 'Due' || i.status === 'Overdue'))
+  // Strictly scope invoices to the CURRENT active owner/property tenancy (never show old owner payment details)
+  const matchesCurrentTenancy = (i: any) =>
+    Boolean(currentTenant) && (
+      i.tenantId === currentTenant!.id ||
+      (
+        Boolean(currentTenant!.propertyId) &&
+        i.propertyId === currentTenant!.propertyId &&
+        Boolean(currentTenant!.unitNumber) &&
+        String(i.unitNumber || '').toLowerCase() === String(currentTenant!.unitNumber || '').toLowerCase() &&
+        Boolean(currentTenant!.name) &&
+        String(i.tenantName || '').toLowerCase() === String(currentTenant!.name || '').toLowerCase()
+      )
+    );
+
+  const pendingInvoice = currentTenant
+    ? invoices.find(i => matchesCurrentTenancy(i) && (i.status === 'Due' || i.status === 'Overdue'))
     : null;
-  
-  const lastPaidInvoice = currentTenant 
-    ? invoices.find(i => (i.tenantId === currentTenant.id || (currentTenant.name && i.tenantName?.toLowerCase().includes(currentTenant.name.toLowerCase()))) && i.status === 'Paid')
+
+  const lastPaidInvoice = currentTenant
+    ? invoices.find(i => matchesCurrentTenancy(i) && i.status === 'Paid')
     : null;
 
   const tenantTickets = currentTenant 

@@ -67,6 +67,28 @@ export async function POST(req: NextRequest) {
 
       // Reset failed attempt counter on success
       recordLoginSuccess(email);
+
+      // Strictly enforce selected login role tab (Owner tab = owners only, Tenant tab = tenants only)
+      if (role && user.role !== role) {
+        const roleLabels: Record<string, string> = {
+          owner: 'Owner',
+          tenant: 'Tenant',
+          manager: 'Manager',
+          vendor: 'Vendor',
+          admin: 'Admin',
+          estate_manager: 'Estate OS'
+        };
+        const actualLabel = roleLabels[user.role] || user.role;
+        const selectedLabel = roleLabels[role] || role;
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'ROLE_MISMATCH',
+            error: `This account is registered as a ${actualLabel}, not a ${selectedLabel}. Please switch to the ${actualLabel} tab to sign in.`
+          },
+          { status: 403 }
+        );
+      }
     } else if (role) {
       // Role-based demo switcher: strictly map to canonical demo accounts
       // In strict production mode, unauthenticated demo switching is disallowed

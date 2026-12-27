@@ -15,15 +15,18 @@ function openWalletDb(): DatabaseSync {
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS staywise_wallets (
       user_id TEXT PRIMARY KEY,
+      wallet_id TEXT UNIQUE,
       role TEXT NOT NULL,
       available_balance REAL NOT NULL DEFAULT 0,
       held_escrow_balance REAL NOT NULL DEFAULT 0,
+      yield_balance REAL NOT NULL DEFAULT 0,
       yield_rate_pct REAL NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS staywise_wallet_transactions (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
+      wallet_id TEXT,
       type TEXT NOT NULL,
       amount REAL NOT NULL,
       direction TEXT NOT NULL,
@@ -33,17 +36,32 @@ function openWalletDb(): DatabaseSync {
       created_at TEXT NOT NULL
     );
   `);
+  // Safe additive migrations for existing tables
+  try { sqlite.exec('ALTER TABLE staywise_wallets ADD COLUMN wallet_id TEXT;'); } catch {}
+  try { sqlite.exec('ALTER TABLE staywise_wallets ADD COLUMN yield_balance REAL NOT NULL DEFAULT 0;'); } catch {}
+  try { sqlite.exec('ALTER TABLE staywise_wallet_transactions ADD COLUMN wallet_id TEXT;'); } catch {}
   return sqlite;
+}
+
+function makeUniqueWalletId(userId: string, role: string): string {
+  const prefix = role === 'owner' ? 'SW-OWN' : role === 'tenant' ? 'SW-TEN' : role === 'admin' ? 'SW-ADM' : 'SW-USR';
+  const digest = crypto.createHash('sha256').update(`${userId}:${role}`).digest('hex').slice(0, 8).toUpperCase();
+  return `${prefix}-${digest}`;
 }
 
 function getOrCreateWallet(sqlite: DatabaseSync, userId: string, role: string) {
   let row = sqlite.prepare('SELECT * FROM staywise_wallets WHERE user_id = ?').get(userId) as any;
+  const expectedWalletId = makeUniqueWalletId(userId, role);
   if (!row) {
     const now = new Date().toISOString();
     sqlite.prepare(`
-      INSERT INTO staywise_wallets (user_id, role, available_balance, held_escrow_balance, yield_rate_pct, updated_at)
-      VALUES (?, ?, 0, 0, 0, ?)
-    `).run(userId, role, now);
+      INSERT INTO staywise_wallets (user_id, wallet_id, role, available_balance, held_escrow_balance, yield_balance, yield_rate_pct, updated_at)
+      VALUES (?, ?, ?, 0, 0, 0, 0, ?)
+    `).run(userId, expectedWalletId, role, now);
+    row = sqlite.prepare('SELECT * FROM staywise_wallets WHERE user_id = ?').get(userId) as any;
+  } else if (!row.wallet_id || row.role !== role) {
+    sqlite.prepare('UPDATE staywise_wallets SET wallet_id = ?, role = ?, updated_at = ? WHERE user_id = ?')
+      .run(expectedWalletId, role, new Date().toISOString(), userId);
     row = sqlite.prepare('SELECT * FROM staywise_wallets WHERE user_id = ?').get(userId) as any;
   }
   return row;
@@ -60,8 +78,8 @@ export async function GET(req: NextRequest) {
     try {
       const wallet = getOrCreateWallet(sqlite, auth.user.id, auth.user.role);
       const txns = sqlite
-        .prepare('SELECT * FROM staywise_wallet_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 50')
-        .all(auth.user.id) as any[];
+        .prepare('SELECT * FROM staywise_wallet_transactions WHERE user_id = ? AND (wallet_id IS NULL OR wallet_id = ?) ORDER BY created_at DESC LIMIT 50')
+        .all(auth.user.id, wallet.wallet_id) as any[];
 
       // Read live fintech partner yield rate configured by Admin (default 0% — never fake)
       const allUsers = await db.users.findMany();
@@ -69,7 +87,7 @@ export async function GET(req: NextRequest) {
       const adminSettings = adminUser ? await db.settings.getForUser(adminUser.id) : null;
       const yieldRatePct = Number(adminSettings?.preferences?.walletYieldRatePct || 0);
 
-      // Compute authoritative DB escrow & rent totals for transparency
+      // Compute strictly role-scoped DB escrow & rent totals
       const [allProps, allTenants, allInvoices, mySettings] = await Promise.all([
         db.properties.findMany(),
         db.tenants.findMany(),
@@ -103,11 +121,13 @@ export async function GET(req: NextRequest) {
         (Array.isArray(mySettings?.preferences?.ownerBankAccounts) && mySettings.preferences.ownerBankAccounts.length > 0)
       );
 
-      // Build masked linked bank account summary from SQLite settings (never expose full account number)
+      // Masked bank details strictly for THIS authenticated user
       const ownerBanks = Array.isArray(mySettings?.preferences?.ownerBankAccounts)
         ? mySettings!.preferences!.ownerBankAccounts
         : [];
-      const primaryOwnerBank = ownerBanks.find((b: any) => b?.isPrimary) || ownerBanks[0] || null;
+      const primaryOwnerBank = auth.user.role === 'owner'
+        ? (ownerBanks.find((b: any) => b?.isPrimary) || ownerBanks[0] || null)
+        : null;
       const rawAcct = String(mySettings?.bankAccount || primaryOwnerBank?.accountMasked || '').trim();
       const maskedAcct = rawAcct
         ? (rawAcct.includes('•') || rawAcct.includes('*') ? rawAcct : `•••• •••• ${rawAcct.slice(-4)}`)
@@ -121,21 +141,25 @@ export async function GET(req: NextRequest) {
           }
         : null;
 
-      // Keep wallet ledger summary accurate
+      const availableBalance = Number(wallet.available_balance || 0);
+      const yieldBalance = Number(wallet.yield_balance || 0);
       const totalWithdrawn = txns
         .filter(t => t.type === 'WITHDRAW_TO_BANK' && t.direction === 'DEBIT')
         .reduce((s, t) => s + Number(t.amount || 0), 0);
 
       const estAnnualYield = yieldRatePct > 0
-        ? Math.round(((Number(wallet.available_balance || 0) + derivedEscrowHeld) * yieldRatePct) / 100)
+        ? Math.round((yieldBalance * yieldRatePct) / 100)
         : 0;
 
       return NextResponse.json({
         success: true,
         data: {
+          walletId: String(wallet.wallet_id),
           userId: auth.user.id,
           role: auth.user.role,
-          availableBalance: Number(wallet.available_balance || 0),
+          ownerName: auth.user.name,
+          availableBalance,
+          yieldBalance,
           heldEscrowBalance: derivedEscrowHeld,
           rentCollectedTotal: derivedRentCollected,
           totalWithdrawn,
@@ -145,6 +169,7 @@ export async function GET(req: NextRequest) {
           bankDetails,
           transactions: txns.map(t => ({
             id: t.id,
+            walletId: t.wallet_id || wallet.wallet_id,
             type: t.type,
             amount: Number(t.amount || 0),
             direction: t.direction,
@@ -176,7 +201,64 @@ export async function POST(req: NextRequest) {
     const sqlite = openWalletDb();
 
     try {
-      // 1. Owner or Tenant withdraws available balance to their verified payout bank account
+      const wallet = getOrCreateWallet(sqlite, auth.user.id, auth.user.role);
+      const walletId = String(wallet.wallet_id);
+
+      // 1. Deposit funds into personal Staywise Wallet (Owner or Tenant)
+      if (action === 'DEPOSIT') {
+        const amount = Number(body.amount || 0);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return NextResponse.json({ success: false, error: 'Enter a valid deposit amount greater than ₹0.' }, { status: 400 });
+        }
+        const now = new Date().toISOString();
+        const txnId = `wtx-${crypto.randomBytes(6).toString('hex')}`;
+        sqlite.exec('BEGIN');
+        try {
+          sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance + ?, updated_at = ? WHERE user_id = ?')
+            .run(amount, now, auth.user.id);
+          sqlite.prepare(`
+            INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
+            VALUES (?, ?, ?, 'WALLET_DEPOSIT', ?, 'CREDIT', 'COMPLETED', ?, ?, ?)
+          `).run(txnId, auth.user.id, walletId, amount, `DEP-${Date.now()}`, String(body.note || 'Added funds to Staywise Wallet'), now);
+          sqlite.exec('COMMIT');
+        } catch (err) {
+          sqlite.exec('ROLLBACK');
+          throw err;
+        }
+        invalidateBootstrapCache();
+        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} added to wallet ${walletId}.` });
+      }
+
+      // 2. Move available wallet balance into Yield Pool (earns Admin-configured fintech partner rate)
+      if (action === 'ALLOCATE_YIELD') {
+        const amount = Number(body.amount || 0);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return NextResponse.json({ success: false, error: 'Enter a valid amount to allocate to yield.' }, { status: 400 });
+        }
+        const available = Number(wallet.available_balance || 0);
+        if (amount > available) {
+          return NextResponse.json({ success: false, error: `Insufficient available balance. Available: ₹${available.toLocaleString('en-IN')}.` }, { status: 400 });
+        }
+        const now = new Date().toISOString();
+        const txnId = `wtx-${crypto.randomBytes(6).toString('hex')}`;
+        sqlite.exec('BEGIN');
+        try {
+          sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance - ?, yield_balance = yield_balance + ?, updated_at = ? WHERE user_id = ?')
+            .run(amount, amount, now, auth.user.id);
+          sqlite.prepare(`
+            INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
+            VALUES (?, ?, ?, 'YIELD_ALLOCATION', ?, 'DEBIT', 'COMPLETED', ?, ?, ?)
+          `).run(txnId, auth.user.id, walletId, amount, `YLD-${Date.now()}`, `Allocated ₹${amount.toLocaleString('en-IN')} to Yield Pool`, now);
+          sqlite.exec('COMMIT');
+        } catch (err) {
+          sqlite.exec('ROLLBACK');
+          throw err;
+        }
+        invalidateBootstrapCache();
+        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} moved to your Yield Pool.` });
+      }
+
+      // 3. Owner or Tenant withdraws available balance to their verified bank account
       if (action === 'WITHDRAW') {
         if (auth.user.role !== 'owner' && auth.user.role !== 'tenant' && auth.user.role !== 'admin') {
           return NextResponse.json({ success: false, error: 'FORBIDDEN: Unauthorized role for wallet withdrawal.' }, { status: 403 });
@@ -194,12 +276,10 @@ export async function POST(req: NextRequest) {
         if (!hasBank) {
           return NextResponse.json({ success: false, error: 'Connect a verified bank account before withdrawing.' }, { status: 400 });
         }
-
-        const wallet = getOrCreateWallet(sqlite, auth.user.id, auth.user.role);
         const available = Number(wallet.available_balance || 0);
         if (amount > available) {
           return NextResponse.json(
-            { success: false, error: `Insufficient withdrawable balance. Available: ₹${available.toLocaleString('en-IN')}. (Security deposits in escrow remain locked until settlement.)` },
+            { success: false, error: `Insufficient withdrawable balance. Available: ₹${available.toLocaleString('en-IN')}.` },
             { status: 400 }
           );
         }
@@ -211,19 +291,19 @@ export async function POST(req: NextRequest) {
           sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance - ?, updated_at = ? WHERE user_id = ?')
             .run(amount, now, auth.user.id);
           sqlite.prepare(`
-            INSERT INTO staywise_wallet_transactions (id, user_id, type, amount, direction, status, reference_id, note, created_at)
-            VALUES (?, ?, 'WITHDRAW_TO_BANK', ?, 'DEBIT', 'COMPLETED', ?, ?, ?)
-          `).run(txnId, auth.user.id, amount, `BANK-${Date.now()}`, String(body.note || 'Payout withdrawal to verified bank account'), now);
+            INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
+            VALUES (?, ?, ?, 'WITHDRAW_TO_BANK', ?, 'DEBIT', 'COMPLETED', ?, ?, ?)
+          `).run(txnId, auth.user.id, walletId, amount, `BANK-${Date.now()}`, String(body.note || 'Payout withdrawal to verified bank account'), now);
           sqlite.exec('COMMIT');
         } catch (err) {
           sqlite.exec('ROLLBACK');
           throw err;
         }
         invalidateBootstrapCache();
-        return NextResponse.json({ success: true, txnId, message: `₹${amount.toLocaleString('en-IN')} withdrawal queued to your verified bank account.` });
+        return NextResponse.json({ success: true, txnId, walletId, message: `₹${amount.toLocaleString('en-IN')} withdrawal queued to your verified bank account.` });
       }
 
-      // 2. Admin sets live fintech partner return rate (% p.a.)
+      // 4. Admin sets live fintech partner return rate (% p.a.)
       if (action === 'SET_YIELD_RATE') {
         if (auth.user.role !== 'admin') {
           return NextResponse.json({ success: false, error: 'FORBIDDEN: Only Admin can configure fintech yield rate.' }, { status: 403 });
@@ -237,7 +317,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, yieldRatePct: rate, message: `Fintech partner wallet return rate updated to ${rate}% p.a.` });
       }
 
-      // 3. Admin settles move-out refund directly into tenant's Staywise Wallet
+      // 5. Admin settles move-out refund directly into tenant's unique Staywise Wallet
       if (action === 'ADMIN_SETTLE_TO_TENANT') {
         if (auth.user.role !== 'admin') {
           return NextResponse.json({ success: false, error: 'FORBIDDEN: Only Admin can release escrow settlements to tenant wallets.' }, { status: 403 });
@@ -252,16 +332,17 @@ export async function POST(req: NextRequest) {
         const now = new Date().toISOString();
         sqlite.exec('BEGIN');
         try {
-          getOrCreateWallet(sqlite, tenantUserId, 'tenant');
+          const tenantWallet = getOrCreateWallet(sqlite, tenantUserId, 'tenant');
           if (refundAmount > 0) {
             sqlite.prepare('UPDATE staywise_wallets SET available_balance = available_balance + ?, updated_at = ? WHERE user_id = ?')
               .run(refundAmount, now, tenantUserId);
             sqlite.prepare(`
-              INSERT INTO staywise_wallet_transactions (id, user_id, type, amount, direction, status, reference_id, note, created_at)
-              VALUES (?, ?, 'SETTLEMENT_REFUND', ?, 'CREDIT', 'COMPLETED', ?, ?, ?)
+              INSERT INTO staywise_wallet_transactions (id, user_id, wallet_id, type, amount, direction, status, reference_id, note, created_at)
+              VALUES (?, ?, ?, 'SETTLEMENT_REFUND', ?, 'CREDIT', 'COMPLETED', ?, ?, ?)
             `).run(
               `wtx-${crypto.randomBytes(6).toString('hex')}`,
               tenantUserId,
+              String(tenantWallet.wallet_id),
               refundAmount,
               referenceId,
               String(body.note || `Admin-verified escrow refund (Deducted: ₹${deductionAmount.toLocaleString('en-IN')})`),

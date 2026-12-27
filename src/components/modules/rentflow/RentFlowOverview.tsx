@@ -421,11 +421,32 @@ export default function RentFlowOverview() {
 
   const allPaymentRows = dynamicPaymentRows;
   
+  const isSystemConfigLog = (desc?: string, account?: string) => {
+    const d = String(desc || '').toLowerCase();
+    const a = String(account || '').toLowerCase();
+    return (
+      d.includes('platform configurations updated') ||
+      d.includes('[sqlite verified]') ||
+      d.includes('settings updated') ||
+      d.includes('password updated') ||
+      d.includes('ekyc') ||
+      a.includes('system config') ||
+      a.includes('configuration')
+    );
+  };
+
   const displayedLedger = (activeRole === 'tenant')
-    ? (isDemoTenant ? tenantLedger : ledger.filter(l => (currentUser?.id && l.referenceId.includes(currentUser.id)) || (currentUser?.name && l.description.toLowerCase().includes(currentUser.name.toLowerCase()))))
+    ? (isDemoTenant ? tenantLedger : ledger.filter(l => {
+        if (isSystemConfigLog(l.description, l.account)) return false;
+        const matchesUser = (currentUser?.id && l.referenceId.includes(currentUser.id)) ||
+          (currentUser?.name && l.description.toLowerCase().includes(currentUser.name.toLowerCase()));
+        const isPaymentEntry = /rent|deposit|escrow|invoice|utility|electric|bill|refund|payment|settlement/i.test(`${l.description} ${l.account}`);
+        return matchesUser && isPaymentEntry;
+      }))
     : (activeRole === 'admin')
     ? ledger
     : ledger.filter(l => {
+        if (isSystemConfigLog(l.description, l.account)) return false;
         const ownerProps = properties.filter(p => p.ownerId === currentUser?.id);
         const propIds = ownerProps.map(p => p.id);
         return propIds.some(pid => l.referenceId.includes(pid));
