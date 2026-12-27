@@ -2585,72 +2585,117 @@ class DatabaseEngine {
 
         // 1. Sync property_units table
         try {
-          const existingPropUnits = this.sqlite
-            .prepare('SELECT id, unit_number, floor, status, deposit_amount FROM property_units WHERE property_id = ? ORDER BY floor ASC, unit_number ASC')
-            .all(id) as Array<{ id: string; unit_number: string; floor: number; status: string; deposit_amount?: number }>;
-
-          const updateVacantUnitWithDeposit = this.sqlite.prepare(
-            `UPDATE property_units
-             SET type = ?, rent_amount = ?, deposit_amount = ?
-             WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
-          );
-          const updateVacantUnitKeepDeposit = this.sqlite.prepare(
-            `UPDATE property_units
-             SET type = ?, rent_amount = ?
-             WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
-          );
-          const updateOccupiedType = this.sqlite.prepare(
-            `UPDATE property_units SET type = ? WHERE id = ?`
-          );
-
-          for (const pu of existingPropUnits) {
-            if (String(pu.status || '').toUpperCase() === 'OCCUPIED') {
-              updateOccupiedType.run(merged.type || 'Standard', pu.id);
-            } else if (hasDepositOverride) {
-              updateVacantUnitWithDeposit.run(merged.type || 'Standard', rentPerUnit, depositPerUnit, pu.id);
-            } else {
-              updateVacantUnitKeepDeposit.run(merged.type || 'Standard', rentPerUnit, pu.id);
-            }
-          }
-
-          if (existingPropUnits.length < nextUnitCount) {
-            const usedNums = new Set(existingPropUnits.map(u => String(u.unit_number || '').trim().toLowerCase()));
-            const insertUnit = this.sqlite.prepare(`
-              INSERT OR REPLACE INTO property_units (
+          const explicitUnits = Array.isArray((updates as any).units) ? (updates as any).units : null;
+          if (explicitUnits && explicitUnits.length > 0) {
+            const upsertUnit = this.sqlite.prepare(`
+              INSERT INTO property_units (
                 id, property_id, unit_number, floor, type, rent_amount, deposit_amount,
                 status, current_tenant_id, current_tenant_name, lease_end, area_sq_ft, bedrooms, bathrooms
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, 'VACANT', NULL, NULL, NULL, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                unit_number = excluded.unit_number,
+                floor = excluded.floor,
+                type = excluded.type,
+                rent_amount = excluded.rent_amount,
+                deposit_amount = excluded.deposit_amount
             `);
-            let seq = 1;
-            let added = 0;
-            const need = nextUnitCount - existingPropUnits.length;
-            while (added < need && seq < 5000) {
-              const floor = Math.ceil(seq / 4);
-              const unitNum = `${floor}0${((seq - 1) % 4) + 1}`;
-              seq++;
-              if (usedNums.has(unitNum.toLowerCase())) continue;
-              usedNums.add(unitNum.toLowerCase());
-              insertUnit.run(
-                generateUnitId(id, unitNum),
+            const keepIds = new Set<string>();
+            for (const u of explicitUnits) {
+              const uId = u.id || generateUnitId(id, String(u.unitNumber || 'unit'));
+              keepIds.add(uId);
+              upsertUnit.run(
+                uId,
                 id,
-                unitNum,
-                floor,
-                merged.type || 'Standard',
-                rentPerUnit,
-                depositPerUnit,
-                isWarehouseLike ? 5000 : isCommProp ? 2500 : 1000,
-                isCommProp ? 0 : 2,
-                isCommProp ? 1 : 2
+                String(u.unitNumber || 'Unit').trim(),
+                Math.max(1, Number(u.floor) || 1),
+                String(u.type || merged.type || 'Standard').trim(),
+                Math.max(0, Number(u.rentAmount) || 0),
+                Math.max(0, Number(u.depositAmount) || 0),
+                String(u.status || 'VACANT').toUpperCase(),
+                sb(u.currentTenantId, null),
+                sb(u.currentTenantName, null),
+                sb(u.leaseEnd, null),
+                Math.max(100, Number(u.areaSqFt) || (isWarehouseLike ? 5000 : isCommProp ? 2500 : 1000)),
+                Number(u.bedrooms) || (isCommProp ? 0 : 2),
+                Number(u.bathrooms) || (isCommProp ? 1 : 2)
               );
-              added++;
             }
-          } else if (existingPropUnits.length > nextUnitCount) {
-            let excess = existingPropUnits.length - nextUnitCount;
-            for (let i = existingPropUnits.length - 1; i >= 0 && excess > 0; i--) {
-              const pu = existingPropUnits[i];
-              if (String(pu.status || '').toUpperCase() !== 'OCCUPIED') {
-                this.sqlite.prepare('DELETE FROM property_units WHERE id = ?').run(pu.id);
-                excess--;
+            const existingRows = this.sqlite
+              .prepare('SELECT id, status FROM property_units WHERE property_id = ?')
+              .all(id) as Array<{ id: string; status: string }>;
+            for (const row of existingRows) {
+              if (!keepIds.has(row.id) && String(row.status || '').toUpperCase() !== 'OCCUPIED') {
+                this.sqlite.prepare('DELETE FROM property_units WHERE id = ?').run(row.id);
+              }
+            }
+          } else {
+            const existingPropUnits = this.sqlite
+              .prepare('SELECT id, unit_number, floor, status, deposit_amount FROM property_units WHERE property_id = ? ORDER BY floor ASC, unit_number ASC')
+              .all(id) as Array<{ id: string; unit_number: string; floor: number; status: string; deposit_amount?: number }>;
+
+            const updateVacantUnitWithDeposit = this.sqlite.prepare(
+              `UPDATE property_units
+               SET type = ?, rent_amount = ?, deposit_amount = ?
+               WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
+            );
+            const updateVacantUnitKeepDeposit = this.sqlite.prepare(
+              `UPDATE property_units
+               SET type = ?, rent_amount = ?
+               WHERE id = ? AND UPPER(COALESCE(status, 'VACANT')) != 'OCCUPIED'`
+            );
+            const updateOccupiedType = this.sqlite.prepare(
+              `UPDATE property_units SET type = ? WHERE id = ?`
+            );
+
+            for (const pu of existingPropUnits) {
+              if (String(pu.status || '').toUpperCase() === 'OCCUPIED') {
+                updateOccupiedType.run(merged.type || 'Standard', pu.id);
+              } else if (hasDepositOverride) {
+                updateVacantUnitWithDeposit.run(merged.type || 'Standard', rentPerUnit, depositPerUnit, pu.id);
+              } else {
+                updateVacantUnitKeepDeposit.run(merged.type || 'Standard', rentPerUnit, pu.id);
+              }
+            }
+
+            if (existingPropUnits.length < nextUnitCount) {
+              const usedNums = new Set(existingPropUnits.map(u => String(u.unit_number || '').trim().toLowerCase()));
+              const insertUnit = this.sqlite.prepare(`
+                INSERT OR REPLACE INTO property_units (
+                  id, property_id, unit_number, floor, type, rent_amount, deposit_amount,
+                  status, current_tenant_id, current_tenant_name, lease_end, area_sq_ft, bedrooms, bathrooms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'VACANT', NULL, NULL, NULL, ?, ?, ?)
+              `);
+              let seq = 1;
+              let added = 0;
+              const need = nextUnitCount - existingPropUnits.length;
+              while (added < need && seq < 5000) {
+                const floor = Math.ceil(seq / 4);
+                const unitNum = `${floor}0${((seq - 1) % 4) + 1}`;
+                seq++;
+                if (usedNums.has(unitNum.toLowerCase())) continue;
+                usedNums.add(unitNum.toLowerCase());
+                insertUnit.run(
+                  generateUnitId(id, unitNum),
+                  id,
+                  unitNum,
+                  floor,
+                  merged.type || 'Standard',
+                  rentPerUnit,
+                  depositPerUnit,
+                  isWarehouseLike ? 5000 : isCommProp ? 2500 : 1000,
+                  isCommProp ? 0 : 2,
+                  isCommProp ? 1 : 2
+                );
+                added++;
+              }
+            } else if (existingPropUnits.length > nextUnitCount) {
+              let excess = existingPropUnits.length - nextUnitCount;
+              for (let i = existingPropUnits.length - 1; i >= 0 && excess > 0; i--) {
+                const pu = existingPropUnits[i];
+                if (String(pu.status || '').toUpperCase() !== 'OCCUPIED') {
+                  this.sqlite.prepare('DELETE FROM property_units WHERE id = ?').run(pu.id);
+                  excess--;
+                }
               }
             }
           }

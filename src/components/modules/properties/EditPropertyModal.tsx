@@ -73,6 +73,15 @@ export default function EditPropertyModal() {
 
   const [formData, setFormData] = useState<Partial<Property>>({});
   const [unitDepositAmount, setUnitDepositAmount] = useState<number>(0);
+  const [unitRowsDraft, setUnitRowsDraft] = useState<Array<{
+    id?: string;
+    unitNumber: string;
+    floor: number;
+    type: string;
+    rentAmount: number;
+    depositAmount: number;
+    status?: string;
+  }>>([]);
   const [pgRoomsDraft, setPgRoomsDraft] = useState<Array<PGRoomConfigItem & { id?: string; occupiedCount?: number }>>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -108,6 +117,21 @@ export default function EditPropertyModal() {
         existingUnitDeposit !== undefined && existingUnitDeposit !== null
           ? Number(existingUnitDeposit)
           : Math.round((Number(propertyToEdit.expectedMonthlyRent) || 0) / Math.max(1, Number(propertyToEdit.totalUnits) || 1)) * 2
+      );
+      setUnitRowsDraft(
+        Array.isArray(propertyToEdit.units) && propertyToEdit.units.length > 0
+          ? [...propertyToEdit.units]
+              .sort((a, b) => (Number(a.floor) - Number(b.floor)) || String(a.unitNumber).localeCompare(String(b.unitNumber), undefined, { numeric: true }))
+              .map(u => ({
+                id: u.id,
+                unitNumber: String(u.unitNumber || ''),
+                floor: Math.max(1, Number(u.floor) || 1),
+                type: String(u.type || propertyToEdit.type || 'Flat'),
+                rentAmount: Number(u.rentAmount) || 0,
+                depositAmount: Number(u.depositAmount) || 0,
+                status: u.status || 'VACANT'
+              }))
+          : []
       );
 
       const existingRooms = pgRooms
@@ -232,8 +256,17 @@ export default function EditPropertyModal() {
       }
     }
 
-    const safeTotalUnits = usePgRooms ? Math.max(1, draftTotalPgBeds) : (Number(formData.totalUnits) || 1);
-    const safeExpectedRent = usePgRooms ? Math.max(0, draftTotalPgRent) : (Number(formData.expectedMonthlyRent) || 0);
+    const useCustomUnits = !isEditingPg && unitRowsDraft.length > 0;
+    const safeTotalUnits = usePgRooms
+      ? Math.max(1, draftTotalPgBeds)
+      : useCustomUnits
+      ? unitRowsDraft.length
+      : (Number(formData.totalUnits) || 1);
+    const safeExpectedRent = usePgRooms
+      ? Math.max(0, draftTotalPgRent)
+      : useCustomUnits
+      ? unitRowsDraft.reduce((s, u) => s + (Number(u.rentAmount) || 0), 0)
+      : (Number(formData.expectedMonthlyRent) || 0);
     const autoOccupiedUnits = Math.min(safeTotalUnits, realOccupiedUnits);
 
     setIsSaving(true);
@@ -250,6 +283,11 @@ export default function EditPropertyModal() {
         ...(usePgRooms
           ? {
               pgRoomsConfig: pgRoomsDraft.map(({ occupiedCount, ...r }) => r)
+            }
+          : useCustomUnits
+          ? {
+              units: unitRowsDraft as any,
+              defaultUnitDeposit: Math.max(0, Number(unitDepositAmount) || 0)
             }
           : {
               defaultUnitDeposit: Math.max(0, Number(unitDepositAmount) || 0)
@@ -793,6 +831,163 @@ export default function EditPropertyModal() {
                 </div>
               </div>
             )}
+
+            {/* Floor-Wise Unit Editor for Residential & Commercial Properties */}
+            {!isEditingPg && (() => {
+              const floorsMap = new Map<number, Array<{ row: typeof unitRowsDraft[number]; idx: number }>>();
+              unitRowsDraft.forEach((row, idx) => {
+                const f = Math.max(1, Number(row.floor) || 1);
+                if (!floorsMap.has(f)) floorsMap.set(f, []);
+                floorsMap.get(f)!.push({ row, idx });
+              });
+              const sortedFloors = Array.from(floorsMap.entries()).sort((a, b) => a[0] - b[0]);
+
+              return (
+                <div className="pt-3 border-t border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-black text-[#171717]">Floor-Wise Rooms / Units Editor ({unitRowsDraft.length})</h4>
+                      <p className="text-[10px] text-slate-500">Edit each unit&apos;s room number, floor, BHK/type, rent, and deposit individually.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const last = unitRowsDraft[unitRowsDraft.length - 1];
+                        const nextFloor = last ? last.floor : 1;
+                        const countOnFloor = unitRowsDraft.filter(r => r.floor === nextFloor).length;
+                        setUnitRowsDraft(prev => [
+                          ...prev,
+                          {
+                            unitNumber: `${nextFloor}${String(countOnFloor + 1).padStart(2, '0')}`,
+                            floor: nextFloor,
+                            type: last ? last.type : String(formData.type || '2 BHK'),
+                            rentAmount: last ? last.rentAmount : 0,
+                            depositAmount: last ? last.depositAmount : 0,
+                            status: 'VACANT'
+                          }
+                        ]);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      + Add Unit
+                    </button>
+                  </div>
+
+                  {sortedFloors.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-[11px] text-slate-500">
+                      No individual rooms configured yet. Click &ldquo;+ Add Unit&rdquo; above to add rooms floor-wise.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                      {sortedFloors.map(([floorNum, entries]) => (
+                        <div key={`edit-floor-${floorNum}`} className="p-3 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-2">
+                          <div className="flex items-center justify-between text-[11px] font-black text-[#06110c]">
+                            <span>Floor {floorNum}</span>
+                            <span className="text-[10px] font-bold text-[#546E7A]">{entries.length} unit(s)</span>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-[11px] min-w-[540px]">
+                              <thead className="text-[9px] uppercase text-[#546E7A] border-b border-[#D2DDD7]">
+                                <tr>
+                                  <th className="py-1 pr-1.5">Unit #</th>
+                                  <th className="py-1 px-1.5">Floor</th>
+                                  <th className="py-1 px-1.5">Type / BHK</th>
+                                  <th className="py-1 px-1.5">Rent (₹)</th>
+                                  <th className="py-1 px-1.5">Deposit (₹)</th>
+                                  <th className="py-1 pl-1.5 text-right">Del</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#E8F0EC]">
+                                {entries.map(({ row, idx }) => (
+                                  <tr key={row.id || `unit-row-${idx}`}>
+                                    <td className="py-1.5 pr-1.5">
+                                      <input
+                                        type="text"
+                                        value={row.unitNumber}
+                                        onChange={e => setUnitRowsDraft(prev => prev.map((r, i) => i === idx ? { ...r, unitNumber: e.target.value } : r))}
+                                        className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 px-1.5">
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={row.floor}
+                                        onChange={e => setUnitRowsDraft(prev => prev.map((r, i) => i === idx ? { ...r, floor: Math.max(1, Number(e.target.value) || 1) } : r))}
+                                        className="w-14 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 px-1.5">
+                                      <select
+                                        value={row.type}
+                                        onChange={e => setUnitRowsDraft(prev => prev.map((r, i) => i === idx ? { ...r, type: e.target.value } : r))}
+                                        className="w-36 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold"
+                                      >
+                                        <option value={row.type}>{row.type}</option>
+                                        <option value="1 BHK">1 BHK</option>
+                                        <option value="2 BHK">2 BHK</option>
+                                        <option value="3 BHK">3 BHK</option>
+                                        <option value="4 BHK">4 BHK</option>
+                                        <option value="4 BHK Penthouse">4 BHK Penthouse</option>
+                                        <option value="Studio">Studio</option>
+                                        <option value="Penthouse">Penthouse</option>
+                                        <option value="Office Suite">Office Suite</option>
+                                        <option value="Shop / Retail">Shop / Retail</option>
+                                        <option value="Warehouse Bay">Warehouse Bay</option>
+                                      </select>
+                                    </td>
+                                    <td className="py-1.5 px-1.5">
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={row.rentAmount === 0 ? '' : String(row.rentAmount)}
+                                        onChange={e => {
+                                          const clean = stripLeadingZeros(e.target.value);
+                                          setUnitRowsDraft(prev => prev.map((r, i) => i === idx ? { ...r, rentAmount: clean === '' ? 0 : Number(clean) } : r));
+                                        }}
+                                        className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 px-1.5">
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={row.depositAmount === 0 ? '' : String(row.depositAmount)}
+                                        onChange={e => {
+                                          const clean = stripLeadingZeros(e.target.value);
+                                          setUnitRowsDraft(prev => prev.map((r, i) => i === idx ? { ...r, depositAmount: clean === '' ? 0 : Number(clean) } : r));
+                                        }}
+                                        className="w-20 px-2 py-1 rounded-lg border border-[#D2DDD7] bg-white font-bold"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 pl-1.5 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (String(row.status || '').toUpperCase() === 'OCCUPIED') {
+                                            setSaveError(`Unit ${row.unitNumber} is currently occupied and cannot be deleted.`);
+                                            return;
+                                          }
+                                          setUnitRowsDraft(prev => prev.filter((_, i) => i !== idx));
+                                        }}
+                                        className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                                        title="Remove unit"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Delete Danger Zone */}
