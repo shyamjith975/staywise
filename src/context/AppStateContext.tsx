@@ -1946,17 +1946,31 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addNotification('Payment Cleared', `₹${targetInv.totalAmount.toLocaleString('en-IN')} received via ${method} for Unit ${targetInv.unitNumber}. Receipt generated.`, 'RENT');
     }
 
-    // Persist payment to database via API
+    // Persist payment to database via API (with auth token so advance invoices resolve the authenticated tenant)
     try {
-      await fetch(`/api/invoices/${invoiceId}/pay`, {
+      const effectiveToken =
+        typeof window !== 'undefined'
+          ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+          : null;
+      const res = await fetch(`/api/invoices/${invoiceId}/pay`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {})
+        },
         body: JSON.stringify({ paymentMethod: method })
       });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        addNotification('Payment Failed', json?.error || 'Could not record payment in database.', 'SYSTEM');
+        return;
+      }
       broadcastSync('INVOICE_PAID', { invoiceId, method });
       await loadDatabaseData(undefined, true);
     } catch (err) {
       console.error('[API /api/invoices/[id]/pay] Payment persist failed:', err);
+      addNotification('Payment Failed', 'Network error while recording payment.', 'SYSTEM');
     }
   };
 

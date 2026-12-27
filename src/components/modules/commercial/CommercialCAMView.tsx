@@ -69,9 +69,10 @@ export default function CommercialCAMView() {
     ? properties.filter(p => isCommercialPropertyType(p.type))
     : properties.filter(p => p.ownerId === currentUser?.id && isCommercialPropertyType(p.type));
 
+  // Always derive commercial units from real properties + merge any tenants/commercial_units rows (so rooms NEVER vanish after onboarding!)
   const synthesizedCommUnits: CommercialUnit[] = React.useMemo(() => {
-    if (activeCommercialUnits.length > 0) return activeCommercialUnits;
     const units: CommercialUnit[] = [];
+    const seenKeys = new Set<string>();
     commercialProps.forEach(prop => {
       const propTenants = tenants.filter(t => t.propertyId === prop.id && t.status !== 'Moved Out');
       const dbUnits = Array.isArray((prop as any).units) ? (prop as any).units : [];
@@ -84,7 +85,9 @@ export default function CommercialCAMView() {
         const u = dbUnits[i];
         const floor = Number(u?.floor) || Math.ceil((i + 1) / 2);
         const unitLabel = String(u?.unitNumber || `Suite ${floor}0${(i % 2) + 1}`);
-        const assignedTenant = propTenants.find(t => String(t.unitNumber || '').toLowerCase() === unitLabel.toLowerCase()) || propTenants[i];
+        const key = `${prop.id}:${unitLabel.toLowerCase()}`;
+        seenKeys.add(key);
+        const assignedTenant = propTenants.find(t => String(t.unitNumber || '').toLowerCase() === unitLabel.toLowerCase()) || undefined;
         const unitArea = Number(u?.areaSqFt || 0);
         const unitRent = assignedTenant ? (Number(assignedTenant.monthlyRent) || Number(u?.rentAmount) || baseRentPerUnit) : (Number(u?.rentAmount) || baseRentPerUnit);
 
@@ -106,6 +109,13 @@ export default function CommercialCAMView() {
           fitOutStatus: 'Ready for Opening',
           status: assignedTenant ? 'Occupied' : 'Vacant'
         });
+      }
+    });
+    // Also include any commercial_units rows that aren't already represented above
+    activeCommercialUnits.forEach(cu => {
+      const key = `${cu.propertyId}:${String(cu.unitNumber || '').toLowerCase()}`;
+      if (!seenKeys.has(key)) {
+        units.push(cu);
       }
     });
     return units;
@@ -135,7 +145,7 @@ export default function CommercialCAMView() {
       .catch(() => {});
   }, []);
 
-  const effectiveCommercialUnits = activeCommercialUnits.length > 0 ? activeCommercialUnits : synthesizedCommUnits;
+  const effectiveCommercialUnits = synthesizedCommUnits;
 
   // Real authoritative CAM expenses only
   const activeCamExpenses = camExpenses;
@@ -334,12 +344,18 @@ export default function CommercialCAMView() {
                     </div>
                   </div>
 
-                  {/* Lease Clauses (Lock-in, Escalation, Notice) */}
+                  {/* Lease Lock-in (Fetched from DB; mock Notice & Escalation removed) */}
                   <div className="flex items-center justify-between text-xs text-slate-600 border-t border-slate-100 pt-3">
                     <div className="flex items-center gap-3 text-[11px]">
-                      <div>Lock-in: <span className="font-bold text-slate-800">{unit.lockInPeriodMonths} mo</span></div>
-                      <div>Notice: <span className="font-bold text-slate-800">{unit.noticePeriodMonths} mo</span></div>
-                      <div>Escalation: <span className="font-bold text-slate-800">{unit.escalationPercent}%</span></div>
+                      <div>
+                        Lock-in:{' '}
+                        <span className="font-bold text-slate-800">
+                          {(() => {
+                            const dbLock = Number((parentProp as any)?.lockInPeriodMonths || unit.lockInPeriodMonths || 0);
+                            return dbLock > 0 ? `${dbLock} mo` : 'Not set';
+                          })()}
+                        </span>
+                      </div>
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] text-slate-400 block">Monthly Rent</span>
