@@ -145,7 +145,7 @@ export default function CommercialCAMView() {
   const occupiedUnits = effectiveCommercialUnits.filter(u => u.status === 'Occupied');
   const camRecoveryRate = totalCAMMonthlyCost > 0 ? ((totalCAMRecovered / totalCAMMonthlyCost) * 100).toFixed(1) : '0.0';
   const leasedPercent = totalLeasableSqFt > 0 ? ((totalOccupiedSqFt / totalLeasableSqFt) * 100).toFixed(1) : '0.0';
-  const totalMonthlyInvoiced = baseCommercialRent + totalCAMRecovered;
+  const totalMonthlyInvoiced = baseCommercialRent;
 
   return (
     <div className="space-y-6 font-sans">
@@ -291,8 +291,16 @@ export default function CommercialCAMView() {
                       <div className="font-black text-emerald-800">₹{unit.baseRent.toLocaleString('en-IN')}</div>
                     </div>
                     <div>
-                      <div className="text-[9px] uppercase font-bold text-slate-400">CAM Charge</div>
-                      <div className="font-black text-amber-800">₹{unit.camAmount.toLocaleString('en-IN')}</div>
+                      <div className="text-[9px] uppercase font-bold text-slate-400">Deposit (One-Time)</div>
+                      {(() => {
+                        const matchedDbUnit = Array.isArray((parentProp as any)?.units)
+                          ? (parentProp as any).units.find((u: any) => String(u.unitNumber || '').toLowerCase() === String(unit.unitNumber || '').toLowerCase())
+                          : null;
+                        const oneTimeDeposit = Number(matchedDbUnit?.depositAmount || 0);
+                        return (
+                          <div className="font-black text-amber-800">₹{oneTimeDeposit.toLocaleString('en-IN')}</div>
+                        );
+                      })()}
                     </div>
                     <div>
                       <div className="text-[9px] uppercase font-bold text-slate-400">Parking</div>
@@ -315,9 +323,9 @@ export default function CommercialCAMView() {
                       <div>Escalation: <span className="font-bold text-slate-800">{unit.escalationPercent}%</span></div>
                     </div>
                     <div className="text-right">
-                      <span className="text-[10px] text-slate-400 block">Total Monthly</span>
+                      <span className="text-[10px] text-slate-400 block">Monthly Rent</span>
                       <span className="text-sm font-black text-slate-900">
-                        ₹{(unit.baseRent + unit.camAmount).toLocaleString('en-IN')}
+                        ₹{unit.baseRent.toLocaleString('en-IN')}
                       </span>
                     </div>
                   </div>
