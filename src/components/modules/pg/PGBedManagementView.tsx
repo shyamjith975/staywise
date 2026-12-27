@@ -1788,7 +1788,8 @@ export default function PGBedManagementView() {
                                             setTenantWizardPrefill?.({
                                               propertyId: prop.id,
                                               roomNumber: card.unitLabel,
-                                              monthlyRent: Number(card.rent || 0)
+                                              monthlyRent: Number(card.rent || 0),
+                                              tenancyType: isCommercialPropertyType(prop.type) ? 'Commercial' : isPgPropertyType(prop.type) ? 'PG' : 'Residential'
                                             });
                                             setIsExistingTenantWizardOpen(true);
                                           }}

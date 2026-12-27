@@ -286,7 +286,8 @@ export default function CommercialCAMView() {
                             setTenantWizardPrefill?.({
                               propertyId: unit.propertyId,
                               roomNumber: unit.unitNumber,
-                              monthlyRent: Number(unit.baseRent || 0)
+                              monthlyRent: Number(unit.baseRent || 0),
+                              tenancyType: 'Commercial'
                             });
                             setIsExistingTenantWizardOpen(true);
                           }}
