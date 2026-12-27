@@ -161,11 +161,28 @@ export async function GET(req: NextRequest) {
           }
         : null;
 
-      const availableBalance = Number(wallet.available_balance || 0);
       const yieldBalance = Number(wallet.yield_balance || 0);
       const totalWithdrawn = txns
         .filter(t => t.type === 'WITHDRAW_TO_BANK' && t.direction === 'DEBIT')
         .reduce((s, t) => s + Number(t.amount || 0), 0);
+      const totalManualDeposits = txns
+        .filter(t => t.type === 'WALLET_DEPOSIT' && t.direction === 'CREDIT')
+        .reduce((s, t) => s + Number(t.amount || 0), 0);
+      const totalSettlementRefunds = txns
+        .filter(t => t.type === 'SETTLEMENT_REFUND' && t.direction === 'CREDIT')
+        .reduce((s, t) => s + Number(t.amount || 0), 0);
+
+      // Authoritative available balance derived strictly from SQLite (NO double-counting with Yield Pool!)
+      // Owner: total collected rent + held deposits + manual deposits - withdrawn - moved to yield
+      // Tenant: refunded settlements + manual deposits - withdrawn - moved to yield
+      const derivedGrossBalance = (auth.user.role === 'owner' || auth.user.role === 'admin')
+        ? (derivedRentCollected + derivedEscrowHeld + totalManualDeposits)
+        : (totalSettlementRefunds + totalManualDeposits);
+      const availableBalance = Math.max(0, derivedGrossBalance - totalWithdrawn - yieldBalance);
+
+      // Keep stored available_balance synced for consistency
+      sqlite.prepare('UPDATE staywise_wallets SET available_balance = ?, held_escrow_balance = ?, updated_at = ? WHERE user_id = ?')
+        .run(availableBalance, derivedEscrowHeld, new Date().toISOString(), auth.user.id);
 
       const estAnnualYield = yieldRatePct > 0
         ? Math.round((yieldBalance * yieldRatePct) / 100)
@@ -298,7 +315,22 @@ export async function POST(req: NextRequest) {
         if (!hasBank) {
           return NextResponse.json({ success: false, error: 'Connect a verified bank account before withdrawing.' }, { status: 400 });
         }
-        const available = Number(wallet.available_balance || 0);
+        // Recompute authoritative balance strictly from SQLite so withdrawals always reflect real rent + deposits - yield - prior withdrawals
+        const walletTxnsNow = sqlite
+          .prepare('SELECT type, direction, amount FROM staywise_wallet_transactions WHERE user_id = ?')
+          .all(auth.user.id) as any[];
+        const withdrawnNow = walletTxnsNow.filter(t => t.type === 'WITHDRAW_TO_BANK' && t.direction === 'DEBIT').reduce((s, t) => s + Number(t.amount || 0), 0);
+        const manualDepNow = walletTxnsNow.filter(t => t.type === 'WALLET_DEPOSIT' && t.direction === 'CREDIT').reduce((s, t) => s + Number(t.amount || 0), 0);
+        const refundsNow = walletTxnsNow.filter(t => t.type === 'SETTLEMENT_REFUND' && t.direction === 'CREDIT').reduce((s, t) => s + Number(t.amount || 0), 0);
+        let grossNow = refundsNow + manualDepNow;
+        if (auth.user.role === 'owner' || auth.user.role === 'admin') {
+          const [pList, tList, iList] = await Promise.all([db.properties.findMany(), db.tenants.findMany(), db.invoices.findMany()]);
+          const pIds = new Set(pList.filter(p => auth.user.role === 'admin' || p.ownerId === auth.user.id).map(p => p.id));
+          const rentNow = iList.filter(i => i.status === 'Paid' && i.propertyId && pIds.has(i.propertyId)).reduce((s, i) => s + Number(i.paidAmount || i.totalAmount || 0), 0);
+          const depNow = tList.filter(t => t.status !== 'Moved Out' && t.propertyId && pIds.has(t.propertyId) && t.depositStatus === 'PAID').reduce((s, t) => s + Number(t.depositPaid || 0), 0);
+          grossNow = rentNow + depNow + manualDepNow;
+        }
+        const available = Math.max(0, grossNow - withdrawnNow - Number(wallet.yield_balance || 0));
         if (amount > available) {
           return NextResponse.json(
             { success: false, error: `Insufficient withdrawable balance. Available: ₹${available.toLocaleString('en-IN')}.` },

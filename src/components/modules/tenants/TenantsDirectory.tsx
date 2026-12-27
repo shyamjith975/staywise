@@ -282,10 +282,10 @@ export default function TenantsDirectory() {
         <div className="organic-card p-5">
           <span className="text-xs font-semibold text-[#666666]">Escrow Deposits Held</span>
           <div className="text-2xl font-black text-[#171717] font-tabular mt-1">
-            ₹{(totalDeposits / 1000).toFixed(0)}K
+            ₹{totalDeposits.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] font-bold text-[#171717] bg-[#E8F0EC] px-2 py-0.5 rounded-full mt-2 inline-block">
-            Axis Bank Escrow Trust
+            Exact Verified Deposits
           </span>
         </div>
 
