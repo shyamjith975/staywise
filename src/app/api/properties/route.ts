@@ -264,7 +264,8 @@ export async function POST(req: NextRequest) {
       ...payload,
       ownerId: effectiveOwnerId,
       verificationStatus: 'PENDING',
-      submittedDocs: submittedDocsList
+      submittedDocs: submittedDocsList,
+      lockInPeriodMonths: Number(rawBody.lockInPeriodMonths) > 0 ? Number(rawBody.lockInPeriodMonths) : 0
     });
 
     // 2b. Auto-generate real SQLite parking slots if configured during property creation

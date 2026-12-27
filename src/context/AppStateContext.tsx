@@ -1312,6 +1312,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       consumerNumber: newPropData.consumerNumber,
       parkingConfig: (newPropData as any).parkingConfig,
       pgMealsIncluded: (newPropData as any).pgMealsIncluded,
+      lockInPeriodMonths: (newPropData as any).lockInPeriodMonths,
       pgRoomsConfig: newPropData.pgRoomsConfig,
       units: Array.isArray(newPropData.units) ? newPropData.units : []
     } as Property & { parkingConfig?: any; pgMealsIncluded?: string[] };

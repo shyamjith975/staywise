@@ -1285,6 +1285,7 @@ class DatabaseEngine {
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN dg_backup_rate_per_unit REAL;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN consumer_number TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN maintenance_fee REAL DEFAULT 0;'); } catch (e) {}
+    try { this.sqlite.exec('ALTER TABLE properties ADD COLUMN lock_in_period_months INTEGER DEFAULT 0;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE platform_settings ADD COLUMN registered_address TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN owner_id TEXT;'); } catch (e) {}
     try { this.sqlite.exec('ALTER TABLE pg_meals ADD COLUMN property_id TEXT;'); } catch (e) {}
@@ -2086,6 +2087,7 @@ class DatabaseEngine {
           electricityBillingMode: r.electricity_billing_mode || undefined,
           dgBackupRatePerUnit: r.dg_backup_rate_per_unit != null ? r.dg_backup_rate_per_unit : undefined,
           consumerNumber: r.consumer_number || undefined,
+          lockInPeriodMonths: r.lock_in_period_months !== null && r.lock_in_period_months !== undefined ? Number(r.lock_in_period_months) : undefined,
           submittedDocs,
           amenities,
           units
@@ -2177,6 +2179,7 @@ class DatabaseEngine {
         electricityBillingMode: row.electricity_billing_mode || undefined,
         dgBackupRatePerUnit: row.dg_backup_rate_per_unit != null ? row.dg_backup_rate_per_unit : undefined,
         consumerNumber: row.consumer_number || undefined,
+        lockInPeriodMonths: row.lock_in_period_months !== null && row.lock_in_period_months !== undefined ? Number(row.lock_in_period_months) : undefined,
         submittedDocs,
         amenities,
         units
@@ -2225,9 +2228,9 @@ class DatabaseEngine {
           id, owner_id, name, type, portfolio, address, city, state, pincode,
           total_units, occupied_units, expected_monthly_rent, maintenance_fee, collected_rent, pending_rent,
           image_url, status, health_score, verification_status, submitted_docs, amenities,
-          electricity_discom, electricity_tariff_per_unit, electricity_billing_mode, dg_backup_rate_per_unit, consumer_number,
+          electricity_discom, electricity_tariff_per_unit, electricity_billing_mode, dg_backup_rate_per_unit, consumer_number, lock_in_period_months,
           created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       insert.run(
@@ -2257,6 +2260,7 @@ class DatabaseEngine {
         sb(payload.electricityBillingMode, 'Sub-meter OCR'),
         sb(payload.dgBackupRatePerUnit, 24.0),
         sb(payload.consumerNumber, null),
+        sb((payload as any).lockInPeriodMonths, 0),
         createdAt
       );
 
