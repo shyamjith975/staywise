@@ -1365,65 +1365,6 @@ export default function PGBedManagementView() {
             </div>
           )}
 
-          {/* Vacant / Unrented Beds Audit Table */}
-          {vacantBedsList.length > 0 && (
-            <div className="bg-white rounded-3xl border border-emerald-200 p-4 sm:p-5 space-y-3 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-black text-[#171717]">
-                    Unrented / Vacant Beds Breakdown ({vacantBedsList.length})
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Exact list of beds currently not rented • Total unrented rent potential:{' '}
-                    <b className="text-rose-700">₹{unrentedRevenueLoss.toLocaleString('en-IN')}/mo</b>
-                  </p>
-                </div>
-                <button
-                  onClick={() => openAssignModalForBed(vacantBedsList[0] || null)}
-                  className="px-3.5 py-2 rounded-xl bg-[#06110c] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  <span>Onboard Tenant</span>
-                </button>
-              </div>
-              <div className="overflow-x-auto max-h-64 border border-[#D2DDD7] rounded-2xl">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-[#E8F0EC] text-[#06110c] uppercase text-[9px] sticky top-0">
-                    <tr>
-                      <th className="py-2 px-3">Property</th>
-                      <th className="py-2 px-3">Room</th>
-                      <th className="py-2 px-3">Bed Code</th>
-                      <th className="py-2 px-3">Sharing</th>
-                      <th className="py-2 px-3">Floor</th>
-                      <th className="py-2 px-3 text-right">Monthly Rent</th>
-                      <th className="py-2 px-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {vacantBedsList.slice(0, 50).map(b => (
-                      <tr key={b.id} className="hover:bg-emerald-50/40">
-                        <td className="py-2 px-3 font-semibold text-slate-800">{b.propertyName}</td>
-                        <td className="py-2 px-3 font-bold text-slate-900">Room {b.roomNumber}</td>
-                        <td className="py-2 px-3 font-mono font-bold text-emerald-800">{b.bedCode}</td>
-                        <td className="py-2 px-3 text-slate-600">{b.sharingType}</td>
-                        <td className="py-2 px-3 text-slate-600">Floor {b.floor}</td>
-                        <td className="py-2 px-3 text-right font-black text-rose-700">₹{b.monthlyRent.toLocaleString('en-IN')}</td>
-                        <td className="py-2 px-3 text-right">
-                          <button
-                            onClick={() => openAssignModalForBed(b)}
-                            className="px-2.5 py-1 rounded-lg bg-[#06110c] text-white text-[10px] font-bold cursor-pointer"
-                          >
-                            Rent Bed
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
           {/* State Transition Modal */}
           {selectedBedForAction && (
             <div 

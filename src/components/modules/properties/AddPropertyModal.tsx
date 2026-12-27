@@ -572,8 +572,8 @@ export default function AddPropertyModal() {
   const generateUnitRoomsFromGrid = () => {
     const floors = Math.max(1, Math.min(50, Number(unitBuilderFloors) || 1));
     const rpf = Math.max(1, Math.min(50, Number(unitBuilderRoomsPerFloor) || 1));
-    const baseRent = Math.max(0, Number(flatMonthlyRent) || 25000);
-    const baseDeposit = flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit)) : baseRent * 2;
+    const baseRent = flatMonthlyRent !== '' ? Math.max(0, Number(flatMonthlyRent) || 0) : 0;
+    const baseDeposit = flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit) || 0) : 0;
     const generated: Array<{ unitNumber: string; floor: number; type: string; rentAmount: number; depositAmount: number }> = [];
     for (let f = 1; f <= floors; f++) {
       for (let r = 1; r <= rpf; r++) {
@@ -591,8 +591,8 @@ export default function AddPropertyModal() {
   };
 
   const addCustomUnitRoom = () => {
-    const baseRent = Math.max(0, Number(flatMonthlyRent) || 25000);
-    const baseDeposit = flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit)) : baseRent * 2;
+    const baseRent = flatMonthlyRent !== '' ? Math.max(0, Number(flatMonthlyRent) || 0) : 0;
+    const baseDeposit = flatSecurityDeposit !== '' ? Math.max(0, Number(flatSecurityDeposit) || 0) : 0;
     const last = unitRoomsConfig[unitRoomsConfig.length - 1];
     const nextFloor = last ? last.floor : (Math.max(1, Number(flatFloorNumber) || 1));
     const sameFloorCount = unitRoomsConfig.filter(r => r.floor === nextFloor).length;
