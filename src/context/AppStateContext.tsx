@@ -1909,7 +1909,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           status: 'Paid',
           paidAmount: inv.totalAmount,
           paymentMethod: method,
-          paidDate: '2026-10-01',
+          paidDate: new Date().toISOString().split('T')[0],
           transactionId: txId
         };
       }

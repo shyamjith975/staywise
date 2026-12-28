@@ -3487,7 +3487,13 @@ class DatabaseEngine {
         ? Math.round((totalMaintenance * primaryRentSharePct) / 100)
         : totalMaintenance;
 
-      // 4. Generate Initial Rent Invoice for Primary Tenant
+      // 4. Generate Initial Rent Invoice for Primary Tenant from chosen leaseStart (never hardcoded 2026-10!)
+      const parsedLeaseStart = data.leaseStart ? new Date(`${data.leaseStart}T00:00:00`) : new Date();
+      const baseDate = Number.isNaN(parsedLeaseStart.getTime()) ? new Date() : parsedLeaseStart;
+      const dueDay = Math.max(1, Math.min(28, Number(data.rentDueDate) || 5));
+      const initialDueIso = `${baseDate.getFullYear()}-${String(baseDate.getMonth() + 1).padStart(2, '0')}-${String(dueDay).padStart(2, '0')}`;
+      const initialPeriodLabel = baseDate.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+
       const newInvoice: RentInvoice = {
         id: generateInvoiceId(),
         invoiceNumber: generateInvoiceNumber(),
@@ -3496,12 +3502,12 @@ class DatabaseEngine {
         propertyId: resolvedPropertyId,
         propertyName: propName,
         unitNumber: data.unitNumber,
-        period: 'October 2026',
+        period: initialPeriodLabel,
         baseRent: primaryMonthlyRent,
         camCharges: primaryMaintenance,
         totalAmount: primaryMonthlyRent + primaryMaintenance,
         paidAmount: 0,
-        dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
+        dueDate: initialDueIso,
         status: 'Due'
       };
       await this.invoices.create(newInvoice);
@@ -3518,12 +3524,12 @@ class DatabaseEngine {
           propertyId: resolvedPropertyId,
           propertyName: propName,
           unitNumber: data.unitNumber,
-          period: 'October 2026',
+          period: initialPeriodLabel,
           baseRent: ct.monthlyRent,
           camCharges: ctMaint,
           totalAmount: ct.monthlyRent + ctMaint,
           paidAmount: 0,
-          dueDate: `2026-10-${data.rentDueDate.toString().padStart(2, '0')}`,
+          dueDate: initialDueIso,
           status: 'Due'
         };
         await this.invoices.create(ci);

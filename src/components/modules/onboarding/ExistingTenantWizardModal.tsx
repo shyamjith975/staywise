@@ -258,7 +258,7 @@ export default function ExistingTenantWizardModal() {
     unitNumber: '',
     monthlyRent: '' as string | number,
     deposit: '' as string | number,
-    leaseStart: '2026-10-01',
+    leaseStart: new Date().toISOString().split('T')[0],
     leaseEnd: '2027-09-30',
     rentDueDate: 5,
     tenancyType: 'PG' as TenancyType,
@@ -628,7 +628,7 @@ export default function ExistingTenantWizardModal() {
       unitNumber: '',
       monthlyRent: '',
       deposit: '',
-      leaseStart: '2026-10-01',
+      leaseStart: new Date().toISOString().split('T')[0],
       leaseEnd: '2027-09-30',
       rentDueDate: 5,
       tenancyType: cfg.key as TenancyType,
@@ -1678,6 +1678,12 @@ export default function ExistingTenantWizardModal() {
                   <label className="block text-[#171717] font-semibold mb-1.5">Lease Start</label>
                   <input
                     type="date"
+                    min={(() => {
+                      const d = new Date();
+                      d.setMonth(d.getMonth() - 1);
+                      d.setDate(1);
+                      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+                    })()}
                     value={formData.leaseStart}
                     onChange={(e) => setFormData({ ...formData, leaseStart: e.target.value })}
                     className="block w-full min-w-0 max-w-full h-10 px-3.5 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] text-[#171717] text-xs font-medium appearance-none focus:outline-none focus:border-[#06110c]"
