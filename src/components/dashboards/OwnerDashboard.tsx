@@ -1411,7 +1411,7 @@ export default function OwnerDashboard() {
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <div>
                         <h3 className="text-sm font-extrabold text-[#171717]">Owner Verification Checklist</h3>
-                        <p className="text-[11px] text-[#546E7A]">Live status from database — complete Identity KYC and Bank Account before adding properties.</p>
+                        <p className="text-[11px] text-[#546E7A]">Complete Identity KYC and Bank Account before adding properties.</p>
                       </div>
                       <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
                         completedCount === ownerChecks.length

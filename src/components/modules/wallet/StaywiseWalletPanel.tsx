@@ -184,7 +184,7 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   if (!data) {
     return standalone ? (
       <div className="bg-white rounded-3xl border border-[#D2DDD7] p-8 text-center text-xs text-[#546E7A]">
-        Loading wallet data from database...
+        Loading wallet details...
       </div>
     ) : null;
   }
@@ -433,12 +433,6 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
             </p>
           </div>
         </div>
-        <div className="text-left sm:text-right shrink-0">
-          <div className="text-[10px] font-bold uppercase text-[#546E7A]">Unique Wallet ID</div>
-          <div className="font-mono text-xs font-black px-2.5 py-1 rounded-lg bg-[#E8F0EC] text-[#06110c] border border-[#D2DDD7]">
-            {data.walletId}
-          </div>
-        </div>
       </div>
 
       {isTenant ? (
@@ -672,10 +666,10 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
       </div>
 
       <div className="space-y-1.5 pt-2 border-t border-[#EEF2F0]">
-        <div className="text-[10px] font-black uppercase text-[#546E7A]">Transaction History • {data.walletId}</div>
+        <div className="text-[10px] font-black uppercase text-[#546E7A]">Transaction History</div>
         {data.transactions.length === 0 ? (
           <div className="py-5 text-center text-xs text-[#546E7A] bg-[#F7F8F6] rounded-2xl border border-dashed border-[#D2DDD7]">
-            No transactions recorded for {data.walletId} yet.
+            No transactions recorded yet.
           </div>
         ) : (
           <div className="divide-y divide-[#EEF2F0] text-xs max-h-64 overflow-y-auto">

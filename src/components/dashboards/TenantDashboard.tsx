@@ -3897,7 +3897,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
                 <h3 className="text-sm font-extrabold text-[#171717]">Tenant Verification Checklist</h3>
-                <p className="text-[11px] text-[#546E7A]">Live status from database. For CIBIL eligibility checks &amp; activating Rent Protection, visit the Rent Protect tab.</p>
+                <p className="text-[11px] text-[#546E7A]">For CIBIL eligibility checks &amp; Rent Protection details, visit the Rent Protect tab.</p>
               </div>
               <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
                 doneCount === tenantChecks.length

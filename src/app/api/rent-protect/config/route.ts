@@ -201,7 +201,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || '').toUpperCase();
 
-    // 1. Tenant-only toggle Rent Protection Activate / Deactivate
+    // 1. Tenant-only activate Rent Protection (Mandatory once active — cannot be deactivated)
     if (action === 'TOGGLE_PROTECTION') {
       if (auth.user.role !== 'tenant') {
         return NextResponse.json(
@@ -210,10 +210,22 @@ export async function POST(req: NextRequest) {
         );
       }
       const enabled = Boolean(body.enabled);
+      const currentSettings = await db.settings.getForUser(auth.user.id);
+      if (!enabled && Boolean(currentSettings?.preferences?.rentProtectionActive)) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'RENT_PROTECTION_LOCKED',
+            error: 'Rent Protection is mandatory and cannot be deactivated once enabled. If unpaid after the due date, Rent Protect settles the owner and collects via bank Auto-Pay with a ₹100 service fee.'
+          },
+          { status: 403 }
+        );
+      }
       await db.settings.save({
         userId: auth.user.id,
         preferences: {
           rentProtectionActive: enabled,
+          rentProtectServiceFee: 100,
           backgroundConsent: body.backgroundConsent !== undefined ? Boolean(body.backgroundConsent) : undefined
         }
       });
@@ -222,7 +234,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         protectionActive: enabled,
-        message: enabled ? 'Rent Protection activated and saved to database.' : 'Rent Protection deactivated.'
+        serviceFee: 100,
+        message: 'Rent Protection activated (mandatory). Unpaid rent after the due date is settled to the owner via Auto-Pay with a ₹100 service fee.'
       });
     }
 

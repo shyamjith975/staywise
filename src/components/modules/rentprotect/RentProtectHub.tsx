@@ -179,31 +179,34 @@ export default function RentProtectHub() {
           </h1>
           <p className="text-xs text-[#546E7A]">
             {isTenant
-              ? 'Activate or deactivate Rent Protection, check your CIBIL eligibility, and review your tenant verification status.'
+              ? 'Mandatory protection: if rent is unpaid after the due date, Rent Protect settles the owner and deducts from your bank via Auto-Pay (₹100 service fee). Once enabled, protection cannot be deactivated.'
               : isAdmin
-              ? 'Configure the third-party CIBIL / Guarantee API key and monitor tenant protection activation across the platform.'
-              : 'Read-only overview showing which of your active tenants have activated Rent Protection. Activation and CIBIL checks are completed directly by tenants.'}
+              ? 'Configure the third-party CIBIL / Guarantee API key and monitor tenant protection coverage across the platform.'
+              : 'Read-only overview showing which of your active tenants have Rent Protection active. Rent Protect ensures on-time payouts via Auto-Pay (₹100 tenant service fee on late recovery).'}
           </p>
         </div>
 
-        {isTenant && (
+            {isTenant && (
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <div className="text-right">
               <div className="text-[10px] font-bold uppercase text-[#546E7A]">Rental Score</div>
               <div className="text-lg font-black text-[#06110c] font-tabular">{rentalScore} / 100</div>
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleToggleProtection()}
-              className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
-                protectionActive
-                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                  : 'bg-[#06110c] hover:bg-[#171717] text-white'
-              }`}
-            >
-              {protectionActive ? 'Deactivate Protection' : 'Activate Protection'}
-            </button>
+            {protectionActive ? (
+              <div className="px-4 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex flex-col items-end leading-tight">
+                <span>Active • Mandatory Protection</span>
+                <span className="text-[10px] text-emerald-700 font-semibold">Auto-Pay recovery • ₹100 service fee</span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleToggleProtection()}
+                className="px-4 py-2.5 rounded-2xl text-xs font-bold transition cursor-pointer disabled:opacity-50 bg-[#06110c] hover:bg-[#171717] text-white"
+              >
+                Activate Mandatory Protection
+              </button>
+            )}
           </div>
         )}
       </div>

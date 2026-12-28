@@ -126,7 +126,8 @@ export async function POST(req: NextRequest) {
         preferences: {
           emergencyContactName: ecName,
           emergencyContactPhone: ecPhoneDigits,
-          emergencyContact: combinedEmergency
+          emergencyContact: combinedEmergency,
+          ...(targetUser.role === 'tenant' ? { rentProtectionActive: true, rentProtectServiceFee: 100 } : {})
         }
       });
       // Update matching tenant record(s) so Owner Hostel Guardians & Resident Log fetches it live
