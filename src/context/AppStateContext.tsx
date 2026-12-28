@@ -3386,9 +3386,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     description?: string
   ): Promise<{ success: boolean; voucherCode?: string; error?: string }> => {
     try {
+      const token =
+        typeof window !== 'undefined'
+          ? (sessionStorage.getItem('staywise_token') || localStorage.getItem('staywise_token'))
+          : null;
       const res = await fetch('/api/rewards/redeem', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({
           userId: currentUser?.id,
           actionType,
@@ -3407,6 +3415,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (json.data.ledgerEntry) {
           setRewardsLedger(prev => [json.data.ledgerEntry, ...prev]);
         }
+        broadcastSync('REWARDS_UPDATED', json.data);
+        await loadDatabaseData(undefined, true);
         addNotification('WisePoints Redeemed! ✦', `Redeemed ${points} WisePoints. Voucher: ${json.data.voucherCode}`, 'RENT');
         broadcastSync('WISEPOINTS_REDEEMED', { points, actionType });
         return { success: true, voucherCode: json.data.voucherCode };
