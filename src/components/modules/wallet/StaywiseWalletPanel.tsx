@@ -81,6 +81,14 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
   const [yieldRateInput, setYieldRateInput] = useState('');
   const [adminRoleFilter, setAdminRoleFilter] = useState<'ALL' | 'owner' | 'tenant'>('ALL');
   const [adminSortBy, setAdminSortBy] = useState<'role' | 'name' | 'available' | 'escrow' | 'yield'>('role');
+  const [isEditingBank, setIsEditingBank] = useState(false);
+  const [bankForm, setBankForm] = useState({
+    holderName: '',
+    bankName: '',
+    accountNumber: '',
+    confirmAccountNumber: '',
+    ifsc: ''
+  });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -125,6 +133,68 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         setMsg({ type: 'err', text: json.error || 'Could not update yield rate.' });
       } else {
         setMsg({ type: 'ok', text: json.message });
+        await loadWallet();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveBankDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const acct = bankForm.accountNumber.replace(/\D/g, '');
+    const confirmAcct = bankForm.confirmAccountNumber.replace(/\D/g, '');
+    const ifsc = bankForm.ifsc.trim().toUpperCase();
+    if (!bankForm.bankName.trim() || acct.length < 9 || acct.length > 18) {
+      setMsg({ type: 'err', text: 'Enter a valid Bank Name and Account Number (9–18 digits).' });
+      return;
+    }
+    if (acct !== confirmAcct) {
+      setMsg({ type: 'err', text: 'Account Number and Confirm Account Number do not match.' });
+      return;
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+      setMsg({ type: 'err', text: 'Enter a valid 11-character IFSC code (e.g. HDFC0001234).' });
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const token = getToken();
+      const masked = `•••• •••• ${acct.slice(-4)}`;
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          userId: data?.userId,
+          ownerName: bankForm.holderName.trim() || data?.ownerName || '',
+          bankName: bankForm.bankName.trim(),
+          bankAccount: acct,
+          ifsc,
+          preferences: {
+            ownerBankAccounts: [
+              {
+                id: `bank-${Date.now()}`,
+                bankName: bankForm.bankName.trim(),
+                accountNumber: masked,
+                ifsc,
+                holderName: bankForm.holderName.trim() || data?.ownerName || 'Property Owner',
+                status: 'Verified',
+                isPrimary: true
+              }
+            ]
+          }
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMsg({ type: 'err', text: json.error || 'Could not update bank account.' });
+      } else {
+        setIsEditingBank(false);
+        setBankForm({ holderName: '', bankName: '', accountNumber: '', confirmAccountNumber: '', ifsc: '' });
+        setMsg({ type: 'ok', text: `Payout bank account updated (${bankForm.bankName.trim()} ${masked}).` });
+        addNotification('Bank Account Updated', `Payout account changed to ${bankForm.bankName.trim()} (${masked}).`, 'SYSTEM');
         await loadWallet();
       }
     } finally {
@@ -513,25 +583,94 @@ export default function StaywiseWalletPanel({ standalone = false }: { standalone
         </div>
       )}
 
-      <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <Landmark className="h-4 w-4 text-[#06110c] shrink-0 mt-0.5" />
-          <div className="min-w-0">
-            <div className="font-extrabold text-[#171717]">My Linked Bank Account</div>
-            {data.bankDetails ? (
-              <div className="text-[11px] text-[#546E7A] mt-0.5 space-y-0.5">
-                <div><b className="text-[#171717]">{data.bankDetails.bankName}</b> • {data.bankDetails.accountMasked}</div>
-                <div>Holder: {data.bankDetails.holderName || data.ownerName}{data.bankDetails.ifsc ? ` • IFSC: ${data.bankDetails.ifsc}` : ''}</div>
-              </div>
-            ) : (
-              <div className="text-[11px] text-amber-800 mt-0.5">No verified bank account linked to wallet {data.walletId} yet.</div>
-            )}
+      <div className="p-4 rounded-2xl bg-[#F7F8F6] border border-[#D2DDD7] space-y-3 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Landmark className="h-4 w-4 text-[#06110c] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="font-extrabold text-[#171717]">My Linked Bank Account</div>
+              {data.bankDetails ? (
+                <div className="text-[11px] text-[#546E7A] mt-0.5 space-y-0.5">
+                  <div><b className="text-[#171717]">{data.bankDetails.bankName}</b> • {data.bankDetails.accountMasked}</div>
+                  <div>Holder: {data.bankDetails.holderName || data.ownerName}{data.bankDetails.ifsc ? ` • IFSC: ${data.bankDetails.ifsc}` : ''}</div>
+                </div>
+              ) : (
+                <div className="text-[11px] text-amber-800 mt-0.5">No verified bank account linked yet.</div>
+              )}
+            </div>
           </div>
-        </div>
-        {!data.hasVerifiedBank && (
-          <button type="button" onClick={() => setActiveView('dashboard')} className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer">
-            Connect Bank
+          <button
+            type="button"
+            onClick={() => {
+              setIsEditingBank(v => !v);
+              setBankForm({
+                holderName: data.bankDetails?.holderName || data.ownerName || '',
+                bankName: data.bankDetails?.bankName || '',
+                accountNumber: '',
+                confirmAccountNumber: '',
+                ifsc: data.bankDetails?.ifsc || ''
+              });
+              setMsg(null);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-[#06110c] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+          >
+            {isEditingBank ? 'Cancel' : data.hasVerifiedBank ? 'Change Bank Account' : 'Connect Bank'}
           </button>
+        </div>
+
+        {isEditingBank && (
+          <form onSubmit={handleSaveBankDetails} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#D2DDD7]">
+            <input
+              type="text"
+              required
+              placeholder="Account Holder Name"
+              value={bankForm.holderName}
+              onChange={e => setBankForm(prev => ({ ...prev, holderName: e.target.value }))}
+              className="px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-semibold"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Bank Name (e.g. HDFC Bank)"
+              value={bankForm.bankName}
+              onChange={e => setBankForm(prev => ({ ...prev, bankName: e.target.value }))}
+              className="px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-semibold"
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              placeholder="Account Number (9–18 digits)"
+              value={bankForm.accountNumber}
+              onChange={e => setBankForm(prev => ({ ...prev, accountNumber: e.target.value.replace(/\D/g, '') }))}
+              className="px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-mono font-bold"
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              placeholder="Confirm Account Number"
+              value={bankForm.confirmAccountNumber}
+              onChange={e => setBankForm(prev => ({ ...prev, confirmAccountNumber: e.target.value.replace(/\D/g, '') }))}
+              className="px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-mono font-bold"
+            />
+            <input
+              type="text"
+              required
+              maxLength={11}
+              placeholder="IFSC Code (e.g. HDFC0001234)"
+              value={bankForm.ifsc}
+              onChange={e => setBankForm(prev => ({ ...prev, ifsc: e.target.value.toUpperCase() }))}
+              className="px-3 py-2 rounded-xl border border-[#D2DDD7] bg-white font-mono font-bold uppercase"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-50"
+            >
+              {busy ? 'Saving...' : 'Save Bank Account'}
+            </button>
+          </form>
         )}
       </div>
 
