@@ -124,7 +124,7 @@ export default function StaywiseRewardsHub() {
       setAdminOffers(prev => [json.data, ...prev]);
       setNewOffer({ partnerName: '', category: 'Dining & Cafes', offerTitle: '', discountDescription: '', pointsRequired: '500', voucherCode: '', terms: '', expiryDate: '' });
       setShowAddOffer(false);
-      addNotification('Voucher Added', `${json.data.partnerName} voucher "${json.data.voucherCode}" added to database.`, 'SYSTEM');
+      addNotification('Voucher Added', `${json.data.partnerName} voucher "${json.data.voucherCode}" added.`, 'SYSTEM');
     } finally {
       setOfferSaving(false);
     }
@@ -138,7 +138,7 @@ export default function StaywiseRewardsHub() {
     });
     if (res.ok) {
       setAdminOffers(prev => prev.filter(o => o.id !== id));
-      addNotification('Voucher Removed', 'Partner voucher deleted from database.', 'SYSTEM');
+      addNotification('Voucher Removed', 'Partner voucher deleted.', 'SYSTEM');
     }
   };
 
@@ -187,7 +187,7 @@ export default function StaywiseRewardsHub() {
         <div className="bg-white rounded-3xl border border-[#D2DDD7] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
           <div>
             <h1 className="text-xl font-black text-[#171717]">Partner Voucher Management (Admin)</h1>
-            <p className="text-xs text-[#546E7A] mt-0.5">Add or remove real tenant reward vouchers stored in SQLite (duplicate codes blocked automatically).</p>
+            <p className="text-xs text-[#546E7A] mt-0.5">Add or remove real tenant reward vouchers (duplicate codes blocked automatically).</p>
           </div>
           <button
             type="button"

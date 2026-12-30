@@ -1418,7 +1418,7 @@ export default function LoginView({ onBackToLanding }: LoginViewProps) {
 
                     {tenantKycVerifiedUnique && (
                       <div className="text-[11px] font-bold text-emerald-300">
-                        ✓ Aadhaar &amp; PAN verified unique in database
+                        ✓ Aadhaar &amp; PAN verified unique
                       </div>
                     )}
                   </div>

@@ -1019,13 +1019,13 @@ export default function AddPropertyModal() {
     });
 
     if (!result?.success) {
-      setValidationError(result?.error || 'Failed to save property to database. Please check your inputs and try again.');
+      setValidationError(result?.error || 'Failed to save property. Please check your inputs and try again.');
       return;
     }
 
     addNotification(
       'Property Published & Live',
-      `"${finalPropertyName}" (${selectedAsset.label}) is now saved in database with ${totalUnits} units/beds.`,
+      `"${finalPropertyName}" (${selectedAsset.label}) is now saved with ${totalUnits} units/beds.`,
       'SYSTEM'
     );
 
@@ -3054,8 +3054,8 @@ export default function AddPropertyModal() {
                   <h3 className="text-xs font-extrabold text-[#171717]">Parking Capacity &amp; Allocation</h3>
                   <p className="text-[11px] text-[#666666]">
                     {(selectedAsset.type === 'Commercial' || selectedAsset.type === 'Office' || selectedAsset.type === 'Warehouse')
-                      ? 'Configure Bike, Car, and Heavy Vehicle / Truck bays — slots auto-create in SQLite for tenant allocation.'
-                      : 'Configure Bike / 2-Wheeler and Car / 4-Wheeler slots — slots auto-create in SQLite for tenant allocation.'}
+                      ? 'Configure Bike, Car, and Heavy Vehicle / Truck bays — slots auto-create for tenant allocation.'
+                      : 'Configure Bike / 2-Wheeler and Car / 4-Wheeler slots — slots auto-create for tenant allocation.'}
                   </p>
                 </div>
 

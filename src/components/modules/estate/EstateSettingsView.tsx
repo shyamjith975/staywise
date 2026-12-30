@@ -149,7 +149,7 @@ export default function EstateSettingsView() {
       const data = await res.json();
       if (data.success) {
         setIsSavedToast(true);
-        addNotification('Settings Saved', 'EstateOS preferences saved to database successfully.', 'SYSTEM');
+        addNotification('Settings Saved', 'EstateOS preferences saved successfully.', 'SYSTEM');
         setTimeout(() => setIsSavedToast(false), 2500);
       } else {
         alert(data.error || 'Failed to save settings.');

@@ -298,14 +298,14 @@ export default function SettingsView() {
       const data = await res.json();
       if (data.success) {
         setIsSavedToast(true);
-        addNotification('Settings Updated', 'Platform configurations and rent automation rules saved to SQLite database successfully.', 'SYSTEM');
+        addNotification('Settings Updated', 'Platform configurations and rent automation rules saved successfully.', 'SYSTEM');
         setTimeout(() => setIsSavedToast(false), 3000);
       } else {
-        alert(data.error || 'Failed to save settings to database.');
+        alert(data.error || 'Failed to save settings.');
       }
     } catch (e) {
       console.error(e);
-      alert('Network error while saving settings to database.');
+      alert('Network error while saving settings.');
     } finally {
       setIsSavingSettings(false);
     }

@@ -247,7 +247,7 @@ export default function DepositSettlementsPanel({
         setFormError(json.error || 'Failed to save deposit settlement.');
         return;
       }
-      addNotification('Deposit Settlement Saved', json.message || 'Settlement recorded in database.', 'RENT');
+      addNotification('Deposit Settlement Saved', json.message || 'Settlement recorded.', 'RENT');
       setIsModalOpen(false);
       await refreshData();
     } catch {

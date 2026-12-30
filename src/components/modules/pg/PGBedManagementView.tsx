@@ -1624,7 +1624,7 @@ export default function PGBedManagementView() {
                       Commercial &amp; Residential Rooms Grid
                     </h3>
                     <p className="text-xs text-[#546E7A]">
-                      Live unit-by-unit status fetched from database — occupied tenants, vacant units, and monthly rent.
+                      Live unit-by-unit status — occupied tenants, vacant units, and monthly rent.
                     </p>
                   </div>
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#E8F0EC] text-[#06110c] shrink-0">

@@ -25,7 +25,7 @@ interface ParkingManagementPanelProps {
 
 export default function ParkingManagementPanel({
   title = 'Parking & Vehicle Slot Allocation',
-  subtitle = 'Manage Bike, Car, and Heavy Vehicle slots synced directly with SQLite and verified against active tenants.',
+  subtitle = 'Manage Bike, Car, and Heavy Vehicle slots verified against active tenants.',
   filterMode = 'ALL'
 }: ParkingManagementPanelProps) {
   const { currentUser, activeRole, properties, tenants, addNotification } = useAppState();
@@ -85,7 +85,7 @@ export default function ParkingManagementPanel({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        setError(json.error || 'Failed to load parking slots from database.');
+        setError(json.error || 'Failed to load parking slots.');
       } else {
         setSlots(Array.isArray(json.data) ? json.data : []);
       }
@@ -162,8 +162,8 @@ export default function ParkingManagementPanel({
       if (!res.ok || !json.success) {
         setError(json.error || 'Failed to save parking slot(s).');
       } else {
-        setFeedback(json.message || 'Parking saved to database.');
-        addNotification('Parking Updated', json.message || 'Parking slot saved to database.', 'SYSTEM');
+        setFeedback(json.message || 'Parking saved.');
+        addNotification('Parking Updated', json.message || 'Parking slot saved.', 'SYSTEM');
         setIsAddModalOpen(false);
         setFormSlotNumber('');
         setFormTenantId('');
@@ -258,7 +258,7 @@ export default function ParkingManagementPanel({
       if (!res.ok || !json.success) {
         setError(json.error || 'Failed to delete parking slot.');
       } else {
-        setFeedback('Parking slot removed from database.');
+        setFeedback('Parking slot removed.');
         setConfirmDeleteId(null);
         await loadSlots();
       }

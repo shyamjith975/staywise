@@ -67,7 +67,7 @@ export default function AdminSubscriptionsPanel() {
             <span>Subscriptions &amp; Member Directory (Admin Only)</span>
           </h3>
           <p className="text-xs text-[#546E7A]">
-            Live breakdown of paid subscribers, free trial accounts, and free members from SQLite.
+            Live breakdown of paid subscribers, free trial accounts, and free members.
           </p>
         </div>
         <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#E8F0EC] border border-[#D2DDD7] self-start sm:self-auto">

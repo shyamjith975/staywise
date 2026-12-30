@@ -377,7 +377,7 @@ export default function CommercialCAMView() {
         <ParkingManagementPanel
           filterMode="COMMERCIAL"
           title="Commercial & Warehouse Parking & Heavy Vehicle Bays"
-          subtitle="Allocate Bike, Car, and Heavy Vehicle / Truck bays directly to active commercial tenants — synced with SQLite."
+          subtitle="Allocate Bike, Car, and Heavy Vehicle / Truck bays directly to active commercial tenants."
         />
       )}
 

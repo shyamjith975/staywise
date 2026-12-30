@@ -2399,7 +2399,7 @@ export default function TenantDashboard() {
                   <span>1. Tenant Identity / eKYC (Aadhaar &amp; PAN)</span>
                 </div>
                 <p className="text-xs text-[#546E7A] mt-0.5">
-                  {ekycStatus === 'Verified' ? 'Verified and permanently recorded in database.' : 'Required to verify your identity as a Staywise tenant.'}
+                  {ekycStatus === 'Verified' ? 'Verified and permanently recorded.' : 'Required to verify your identity as a Staywise tenant.'}
                 </p>
               </div>
               {ekycStatus !== 'Verified' ? (
@@ -2456,7 +2456,7 @@ export default function TenantDashboard() {
               <span>Welcome home, {currentTenant.name.split(' ')[0]}!</span>
               <span 
                 className={`text-xs px-2.5 py-1 rounded-full font-extrabold border inline-flex items-center gap-1.5 shadow-2xs ${categoryDetails.badgeClass}`}
-                title={`Tenancy Category: ${categoryDetails.label} (Database Record)`}
+                title={`Tenancy Category: ${categoryDetails.label}`}
               >
                 {categoryDetails.icon}
                 <span>{categoryDetails.label}</span>
@@ -3570,7 +3570,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                     <div>
                       <h3 className="text-base font-extrabold text-[#171717]">Commercial Lease &amp; Business GST</h3>
                       <p className="text-xs text-[#546E7A]">
-                        {commercialCompany ? `${commercialCompany} • ` : ''}Registered GSTIN, maintenance / CAM schedule, and property compliance from database
+                        {commercialCompany ? `${commercialCompany} • ` : ''}Registered GSTIN, maintenance / CAM schedule, and property compliance
                       </p>
                     </div>
                   </div>
@@ -3846,7 +3846,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
           {
             label: 'Identity / KYC (Aadhaar & PAN)',
             ok: tIdentityOk,
-            detail: tIdentityOk ? 'Verified in database' : 'Pending KYC submission',
+            detail: tIdentityOk ? 'Verified' : 'Pending KYC submission',
             action: !tIdentityOk ? () => setIsEKYCModalOpen(true) : undefined,
             actionLabel: 'Verify KYC'
           },
@@ -3979,7 +3979,7 @@ Official copy registered in the Staywise Tenancy Portal.`;
                 <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
                   <div className="font-extrabold flex items-center gap-1.5">
                     <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                    <span>{roommateInviteResult.name} saved to database!</span>
+                    <span>{roommateInviteResult.name} saved successfully!</span>
                   </div>
                   <p className="text-[11px]">
                     Send this link to your {peerSingular.toLowerCase()} so they can set their password, connect to the unit, and complete Aadhaar/PAN eKYC.

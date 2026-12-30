@@ -1104,7 +1104,7 @@ export default function OwnerDashboard() {
                     <span>1. Owner eKYC (Aadhaar &amp; PAN)</span>
                   </div>
                   <p className="text-[10px] text-[#546E7A] mt-0.5">
-                    {ownerKycVerified ? 'Identity verified in database' : 'Mandatory identity verification for property owners'}
+                    {ownerKycVerified ? 'Identity verified' : 'Mandatory identity verification for property owners'}
                   </p>
                 </div>
                 {!ownerKycVerified && (
@@ -1364,7 +1364,7 @@ export default function OwnerDashboard() {
                   {
                     label: 'Identity / KYC (Aadhaar & PAN)',
                     ok: ownerKycVerified,
-                    detail: ownerKycVerified ? 'Verified in database' : 'Required before adding properties',
+                    detail: ownerKycVerified ? 'Verified' : 'Required before adding properties',
                     action: !ownerKycVerified ? () => { setOwnerKycError(null); setIsOwnerKycModalOpen(true); } : undefined,
                     actionLabel: 'Verify KYC'
                   },
@@ -1806,7 +1806,7 @@ export default function OwnerDashboard() {
                           </span>
                         </div>
                         <p className="text-xs text-[#666666] mt-1 font-medium">
-                          Real-time rent collection pace compared against prior period from your SQLite database
+                          Real-time rent collection pace compared against prior period
                         </p>
                       </div>
 
@@ -2326,7 +2326,7 @@ export default function OwnerDashboard() {
                                 ? 'bg-[#E8F0EC] border-[#D2DDD7] text-[#06110c]'
                                 : 'bg-[#F7F8F6] border-[#D2DDD7] text-[#546E7A]'
                             }`}
-                            title={`Live Occupancy from database: ${occScore.occupiedUnits} / ${occScore.totalUnits} ${occScore.unitLabel}`}
+                            title={`Live Occupancy: ${occScore.occupiedUnits} / ${occScore.totalUnits} ${occScore.unitLabel}`}
                           >
                             <span className="text-xs font-black font-tabular">{realOccupancyPct}%</span>
                             <span className="text-[9px] font-bold uppercase opacity-75">Occ.</span>
