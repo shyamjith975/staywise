@@ -287,7 +287,7 @@ export default function ParkingManagementPanel({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider bg-sky-50 px-2.5 py-0.5 rounded-full">
-            Live SQLite Parking Registry
+            Parking Registry
           </span>
           <h2 className="text-base font-extrabold text-[#171717] mt-1">{title}</h2>
           <p className="text-xs text-[#546E7A]">{subtitle}</p>

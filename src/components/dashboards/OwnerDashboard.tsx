@@ -1802,7 +1802,7 @@ export default function OwnerDashboard() {
                           <span className="text-[10px] sm:text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#06110c] text-white border border-[#171717]/20 shrink-0">
                             {growthPct !== null
                               ? `${growthPct >= 0 ? '+' : ''}${growthPct}% vs Prior`
-                              : 'Live Database'}
+                              : 'Live'}
                           </span>
                         </div>
                         <p className="text-xs text-[#666666] mt-1 font-medium">
@@ -1915,9 +1915,6 @@ export default function OwnerDashboard() {
                             <div className="flex items-center justify-between gap-1">
                               <span className="text-[11px] sm:text-xs font-black text-emerald-300 truncate">
                                 {selectedPt.label} {selectedPt.sub}
-                              </span>
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-white/10 text-white font-bold shrink-0">
-                                Live DB
                               </span>
                             </div>
 

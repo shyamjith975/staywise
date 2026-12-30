@@ -1239,7 +1239,7 @@ This is a computer-generated tax invoice verified by digital certificate.
               };
               return (
                 <div className="p-3.5 rounded-2xl bg-[#E8F0EC]/60 border border-[#D2DDD7] space-y-2">
-                  <span className="text-[11px] font-bold text-[#171717] block">Your Properties &amp; State DISCOMs (Live from DB):</span>
+                  <span className="text-[11px] font-bold text-[#171717] block">Your Properties &amp; State DISCOMs:</span>
                   <div className="space-y-1.5 max-h-48 overflow-y-auto">
                     {userProperties.map(p => {
                       const fallback = getStateDefaultDiscom(p.state);
