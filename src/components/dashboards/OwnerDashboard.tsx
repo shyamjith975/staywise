@@ -267,6 +267,7 @@ export default function OwnerDashboard() {
 
   // Bank Accounts State (SQLite /api/settings is authoritative source of truth)
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [ownerSettingsLoaded, setOwnerSettingsLoaded] = useState(false);
   const [bankSaving, setBankSaving] = useState(false);
   const [bankError, setBankError] = useState<string | null>(null);
   const [confirmDeleteBankId, setConfirmDeleteBankId] = useState<string | null>(null);
@@ -384,7 +385,10 @@ export default function OwnerDashboard() {
           setBankAccounts([]);
         }
       })
-      .catch(() => { });
+      .catch(() => { })
+      .finally(() => {
+        if (!cancelled) setOwnerSettingsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -1071,8 +1075,8 @@ export default function OwnerDashboard() {
           </div>
         )}
 
-        {/* Mandatory Compliance Banner: Owner eKYC & Bank Account Setup Before Adding Properties */}
-        {!isDemoAccount && (!ownerKycVerified || bankAccounts.length === 0) && activeRole === 'owner' && (
+        {/* Mandatory Compliance Banner: Wait for settings load so verified owners never see a pending flash */}
+        {ownerSettingsLoaded && !isDemoAccount && (!ownerKycVerified || bankAccounts.length === 0) && activeRole === 'owner' && (
           <div className="p-4 sm:p-5 rounded-3xl bg-amber-50 border-2 border-amber-300 shadow-sm space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-start gap-2.5">
@@ -1346,8 +1350,8 @@ export default function OwnerDashboard() {
                 </div>
               )}
 
-              {/* Owner Verification Checklist (Live from Database) */}
-              {activeRole === 'owner' && (() => {
+              {/* Owner Verification Checklist (Wait for settings load to prevent pending flash) */}
+              {ownerSettingsLoaded && activeRole === 'owner' && (() => {
                 const approvedPropsCount = activeProperties.filter(p => p.verificationStatus === 'APPROVED').length;
                 const docsCount = activeProperties.reduce(
                   (sum, p) => sum + (Array.isArray(p.submittedDocs) ? p.submittedDocs.length : 0),
@@ -2418,7 +2422,7 @@ export default function OwnerDashboard() {
             <ParkingManagementPanel
               filterMode="ALL"
               title="Parking & Vehicle Slot Allocation"
-              subtitle="Bike, Car, and Heavy Vehicle slots across your PG, Residential, Commercial, and Warehouse properties — synced to SQLite."
+              subtitle="Bike, Car, and Heavy Vehicle slots across your PG, Residential, Commercial, and Warehouse properties."
             />
           </div>
         )}

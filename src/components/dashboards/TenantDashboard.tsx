@@ -3832,8 +3832,8 @@ Official copy registered in the Staywise Tenancy Portal.`;
 
       </div>
 
-      {/* Tenant Verification Checklist (Live from Database) */}
-      {(() => {
+      {/* Tenant Verification Checklist (Wait for settings load to prevent pending flash) */}
+      {tenantBankLoaded && (() => {
         const tInvs = invoices.filter(
           i => i.tenantId === currentTenant.id || (currentTenant.email && (i as any).tenantEmail?.toLowerCase() === currentTenant.email.toLowerCase())
         );

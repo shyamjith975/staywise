@@ -2165,7 +2165,7 @@ export default function PGBedManagementView() {
         <ParkingManagementPanel
           filterMode="PG"
           title="PG Bike & Car Parking Allocation"
-          subtitle="Allocate 2-wheeler and car parking slots directly to active PG residents (synced to SQLite & tenant portal)."
+          subtitle="Allocate 2-wheeler and car parking slots directly to active PG residents."
         />
       )}
 

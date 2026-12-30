@@ -97,6 +97,27 @@ function MainAppShell() {
     } catch (e) {}
   }, []);
 
+  const [isHydrating, setIsHydrating] = React.useState(true);
+
+  React.useEffect(() => {
+    setIsHydrating(false);
+  }, []);
+
+  // Prevent landing page flash on refresh while auth state hydrates from storage
+  if (isHydrating) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F7F8F6] gap-3 font-sans">
+        <div className="h-11 w-11 rounded-2xl bg-[#06110c] text-[#a31c1b] flex items-center justify-center font-black text-lg shadow-sm animate-pulse">
+          ✦
+        </div>
+        <div className="flex items-center gap-2 text-xs font-bold text-[#546E7A]">
+          <span className="h-3.5 w-3.5 rounded-full border-2 border-[#06110c] border-t-transparent animate-spin" />
+          <span>Loading Staywise...</span>
+        </div>
+      </div>
+    );
+  }
+
   // If not logged in, render the modern high-converting Landing Page or LoginView
   if (!isAuthenticated) {
     if (unauthScreen === 'login') {
